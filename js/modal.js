@@ -1411,5 +1411,261 @@
     };
   }
 
-  Cal.modal = { openNew: openNew, openView: openView, close: close, openQuick: openQuick, openImport: openImport, openShortcuts: openShortcuts, openAddCategory: openAddCategory };
+  function formatBytesShort(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b < 1024) return b + " B";
+    const kb = b / 1024;
+    if (kb < 100) return kb.toFixed(1) + " KB";
+    return Math.round(kb) + " KB";
+  }
+
+  function openStorageCleanup() {
+    ensureRoot();
+    root.classList.remove("hidden");
+    root.innerHTML = "";
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    backdrop.addEventListener("click", close);
+
+    const box = document.createElement("div");
+    box.className = "modal-box modal-storage";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "modal-storage-title");
+
+    const h = document.createElement("h3");
+    h.id = "modal-storage-title";
+    h.textContent = "Dung lượng Firestore & Dọn dữ liệu cũ";
+    box.appendChild(h);
+
+    const info = (Cal.store && typeof Cal.store.getSyncPayloadSize === "function")
+      ? Cal.store.getSyncPayloadSize()
+      : { bytes: 0, maxBytes: 950000, warnBytes: 800000, ratio: 0, percent: 0, level: "green", color: "hsl(142, 82%, 52%)" };
+    const maxKb = Math.round(info.maxBytes / 1024);
+
+    // Storage meter summary card
+    const meter = document.createElement("div");
+    meter.className = "storage-meter-card";
+    meter.style.setProperty("--led-color", info.color);
+
+    const meterHead = document.createElement("div");
+    meterHead.className = "storage-meter-head";
+    const meterStatus = document.createElement("span");
+    meterStatus.className = "storage-meter-status";
+    const ledDot = document.createElement("span");
+    ledDot.className = "storage-led-dot";
+    const statusTxt = document.createElement("span");
+    statusTxt.textContent = info.level === "red"
+      ? "Gần đầy giới hạn đồng bộ!"
+      : (info.level === "yellow" ? "Dung lượng ở mức trung bình" : "Dung lượng an toàn");
+    meterStatus.appendChild(ledDot);
+    meterStatus.appendChild(statusTxt);
+
+    const meterNums = document.createElement("span");
+    meterNums.className = "storage-meter-nums";
+    meterNums.textContent = formatBytesShort(info.bytes) + " / " + maxKb + " KB (" + info.percent + "%)";
+    meterHead.appendChild(meterStatus);
+    meterHead.appendChild(meterNums);
+
+    const track = document.createElement("div");
+    track.className = "storage-meter-track";
+    const fill = document.createElement("div");
+    fill.className = "storage-meter-fill";
+    fill.style.width = Math.max(1.5, Math.min(100, info.percent)) + "%";
+    fill.style.background = info.color;
+    track.appendChild(fill);
+
+    const note = document.createElement("div");
+    note.className = "storage-meter-note";
+    note.textContent = "Firestore giới hạn 1 MiB (ngưỡng an toàn " + maxKb + " KB dữ liệu) mỗi tài khoản. Ảnh/video nền và file nhạc lưu riêng trên máy nên không tính vào đây.";
+
+    meter.appendChild(meterHead);
+    meter.appendChild(track);
+    meter.appendChild(note);
+    box.appendChild(meter);
+
+    // Cutoff date picker (default: 1 month ago)
+    const form = document.createElement("form");
+    form.className = "modal-form";
+    form.noValidate = true;
+
+    const defaultCutoff = Cal.date.toISODate(Cal.date.addMonths(new Date(), -1));
+    const cutoffPicker = Cal.pickers.createDatePicker({
+      id: "modal-purge-date",
+      name: "purgeDate",
+      value: defaultCutoff,
+      ariaDescribedBy: "modal-purge-error",
+      ariaRequired: true
+    });
+    const dateField = createPickerField("Xóa dữ liệu từ ngày này trở về trước", cutoffPicker, "modal-purge-error");
+
+    const presetRow = document.createElement("div");
+    presetRow.className = "storage-preset-row";
+    const presetButtons = [];
+    [
+      { label: "1 tháng trước", months: -1 },
+      { label: "3 tháng trước", months: -3 },
+      { label: "6 tháng trước", months: -6 },
+      { label: "1 năm trước", months: -12 }
+    ].forEach(function (pr) {
+      const targetIso = Cal.date.toISODate(Cal.date.addMonths(new Date(), pr.months));
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "storage-preset-btn";
+      b.dataset.iso = targetIso;
+      b.textContent = pr.label;
+      b.addEventListener("click", function () {
+        cutoffPicker.value = targetIso;
+        refreshPreview();
+      });
+      presetRow.appendChild(b);
+      presetButtons.push(b);
+    });
+    dateField.appendChild(presetRow);
+    form.appendChild(dateField);
+
+    // Scope checkboxes
+    const checksWrap = document.createElement("div");
+    checksWrap.className = "storage-checks";
+    function makeCheck(id, text, checked) {
+      const lab = document.createElement("label");
+      lab.className = "storage-check-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = id;
+      cb.checked = checked;
+      cb.addEventListener("change", refreshPreview);
+      const sp = document.createElement("span");
+      sp.textContent = text;
+      lab.appendChild(cb);
+      lab.appendChild(sp);
+      checksWrap.appendChild(lab);
+      return cb;
+    }
+    const cbEvents = makeCheck("purge-cb-events", "Sự kiện cũ (giữ nguyên các chuỗi lặp còn chạy sau ngày này)", true);
+    const cbLogs = makeCheck("purge-cb-logs", "Lịch sử tick thói quen & phút Focus cũ", true);
+    const cbCountdowns = makeCheck("purge-cb-countdowns", "Mốc đếm ngược đã qua", true);
+    const cbTasks = makeCheck("purge-cb-tasks", "Việc cần làm đã đánh dấu hoàn thành", false);
+    form.appendChild(checksWrap);
+
+    const previewBox = document.createElement("div");
+    previewBox.id = "storage-purge-preview";
+    previewBox.className = "storage-preview-box";
+    form.appendChild(previewBox);
+
+    const actions = document.createElement("div");
+    actions.className = "modal-actions";
+    const purgeBtn = document.createElement("button");
+    purgeBtn.type = "submit";
+    purgeBtn.id = "btn-confirm-purge";
+    purgeBtn.className = "btn btn-danger";
+    purgeBtn.textContent = "Xóa dữ liệu cũ";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn";
+    cancelBtn.textContent = "Đóng";
+    cancelBtn.addEventListener("click", close);
+    actions.appendChild(purgeBtn);
+    actions.appendChild(cancelBtn);
+    form.appendChild(actions);
+
+    function currentOpts() {
+      return {
+        includeEvents: cbEvents.checked,
+        includeLogs: cbLogs.checked,
+        includeCountdowns: cbCountdowns.checked,
+        includeCompletedTasks: cbTasks.checked
+      };
+    }
+
+    function refreshPreview() {
+      const errEl = document.getElementById("modal-purge-error");
+      if (errEl) errEl.textContent = "";
+      const cutoff = cutoffPicker.value;
+      presetButtons.forEach(function (b) {
+        b.classList.toggle("active", b.dataset.iso === cutoff);
+      });
+      const ro = Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
+      const prev = (Cal.store && typeof Cal.store.previewPurgeBefore === "function")
+        ? Cal.store.previewPurgeBefore(cutoff, currentOpts())
+        : null;
+      previewBox.textContent = "";
+      if (!prev) {
+        if (errEl) errEl.textContent = "Ngày không hợp lệ";
+        previewBox.textContent = "Vui lòng chọn ngày hợp lệ.";
+        purgeBtn.disabled = true;
+        return;
+      }
+      if (prev.totalRemoved === 0) {
+        previewBox.textContent = "Không có dữ liệu nào từ " + formatDateShort(cutoff) + " trở về trước phù hợp mục đã chọn.";
+        purgeBtn.disabled = true;
+        return;
+      }
+      const parts = [];
+      if (prev.removedEvents > 0) parts.push(prev.removedEvents + " sự kiện");
+      if (prev.trimmedExdates > 0) parts.push(prev.trimmedExdates + " ngoại lệ lặp cũ");
+      if (prev.removedHabitDays > 0) parts.push(prev.removedHabitDays + " ngày lịch sử thói quen");
+      if (prev.removedFocusDays > 0) parts.push(prev.removedFocusDays + " ngày nhật ký Focus");
+      if (prev.removedCountdowns > 0) parts.push(prev.removedCountdowns + " mốc đếm ngược");
+      if (prev.removedTasks > 0) parts.push(prev.removedTasks + " việc đã xong");
+
+      const line1 = document.createElement("div");
+      line1.textContent = "Từ " + formatDateShort(cutoff) + " trở về trước sẽ xóa: " + parts.join(", ") + ".";
+      const line2 = document.createElement("div");
+      line2.className = "storage-preview-savings";
+      line2.textContent = "Giảm ~" + formatBytesShort(prev.bytesSaved) + " (" + formatBytesShort(prev.bytesBefore) + " → " + formatBytesShort(prev.bytesAfter) + ")";
+      previewBox.appendChild(line1);
+      previewBox.appendChild(line2);
+      purgeBtn.disabled = ro;
+    }
+
+    cutoffPicker.addEventListener("change", refreshPreview);
+    refreshPreview();
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (Cal.store.isReadOnly()) {
+        showSaveFailure();
+        return;
+      }
+      const cutoff = cutoffPicker.value;
+      const res = Cal.store.purgeBefore(cutoff, currentOpts());
+      if (!res) {
+        showSaveFailure();
+        return;
+      }
+      if (res.totalRemoved === 0) {
+        close();
+        return;
+      }
+      close();
+      if (Cal.toast) {
+        Cal.toast.show(
+          "Đã xóa " + res.totalRemoved + " mục cũ (giảm " + formatBytesShort(res.bytesSaved) + ")",
+          {
+            type: "success",
+            timeout: 15000,
+            actionLabel: res.backupKey ? "Hoàn tác" : undefined,
+            onAction: res.backupKey ? function () {
+              if (Cal.store.restoreBackup(res.backupKey)) {
+                Cal.toast.show("Đã khôi phục dữ liệu vừa xóa", { type: "info" });
+              }
+            } : undefined
+          }
+        );
+      }
+    });
+
+    box.appendChild(form);
+    root.appendChild(backdrop);
+    root.appendChild(box);
+    setupFocusTrap(box);
+    cancelBtn.focus();
+    root.onkeydown = function (e) {
+      if (e.key === "Escape") close();
+      else if (e.key === "Tab") handleTabKey(e);
+    };
+  }
+
+  Cal.modal = { openNew: openNew, openView: openView, close: close, openQuick: openQuick, openImport: openImport, openShortcuts: openShortcuts, openAddCategory: openAddCategory, openStorageCleanup: openStorageCleanup };
 })();

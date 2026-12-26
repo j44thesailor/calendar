@@ -489,6 +489,30 @@
     el.appendChild(span);
   }
 
+  function formatStorageBytes(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b < 1024) return b + " B";
+    const kb = b / 1024;
+    if (kb < 100) return kb.toFixed(1) + " KB";
+    return Math.round(kb) + " KB";
+  }
+
+  function updateStorageLed() {
+    const btn = document.getElementById("btn-storage-led");
+    if (!btn || !Cal.store || typeof Cal.store.getSyncPayloadSize !== "function") return;
+    const info = Cal.store.getSyncPayloadSize();
+    btn.style.setProperty("--led-color", info.color);
+    btn.setAttribute("data-level", info.level);
+    const label = document.getElementById("storage-led-label");
+    const sizeText = formatStorageBytes(info.bytes);
+    const maxKb = Math.round(info.maxBytes / 1024);
+    if (label) label.textContent = sizeText + " / " + maxKb + " KB";
+    const statusWord = info.level === "red" ? "Gần đầy" : (info.level === "yellow" ? "Trung bình" : "Ổn định");
+    const tip = "Dung lượng Firestore: " + sizeText + " / " + maxKb + " KB (" + info.percent + "% · " + statusWord + ") — Bấm để xóa bớt dữ liệu cũ";
+    btn.title = tip;
+    btn.setAttribute("aria-label", tip);
+  }
+
   function renderAll() {
     const container = document.getElementById("view-container");
     const keepScroll = !state.searchQuery && (state.view === "week" || state.view === "day");
@@ -608,6 +632,7 @@
     document.getElementById("period-title").textContent = titleForView();
     const sl = document.getElementById("status-left");
     const sr = document.getElementById("status-right");
+    updateStorageLed();
     if (sl) sl.textContent = "đang xem: " + titleForView();
     if (sr) {
       if (Cal.store.isReadOnly()) {
@@ -957,6 +982,16 @@
     if (btnShortcuts) {
       btnShortcuts.addEventListener("click", function () {
         if (Cal.modal && Cal.modal.openShortcuts) Cal.modal.openShortcuts();
+      });
+    }
+
+    // Storage LED cleanup modal trigger (bottom-left)
+    const btnStorageLed = document.getElementById("btn-storage-led");
+    if (btnStorageLed) {
+      btnStorageLed.addEventListener("click", function () {
+        if (Cal.modal && typeof Cal.modal.openStorageCleanup === "function") {
+          Cal.modal.openStorageCleanup();
+        }
       });
     }
 

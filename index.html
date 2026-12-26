@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="css/styles.css?v=20261227b" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227c" />
 </head>
 <body>
   <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
@@ -205,34 +205,44 @@
           <button id="ai-settings" class="icon-btn" type="button" aria-label="Cài đặt AI" title="Cài đặt AI" data-icon="settings" data-icon-size="16"></button>
         </form>
       </section>
-      <footer id="status-bar"><span id="status-left"></span><span id="status-sync" class="status-sync" role="status" hidden></span><span id="status-right"></span></footer>
       <div id="aria-live-announcer" aria-live="polite" class="sr-only"></div>
     </main>
   </div>
+  <footer id="status-bar">
+    <div class="status-left-group">
+      <button id="btn-storage-led" class="storage-led-btn" type="button" data-level="green" title="Dung lượng đồng bộ Firestore — Bấm để dọn bớt dữ liệu cũ" aria-label="Dung lượng đồng bộ Firestore, bấm để dọn bớt dữ liệu cũ">
+        <span class="storage-led-dot" aria-hidden="true"></span>
+        <span id="storage-led-label" class="storage-led-label">0 KB / 928 KB</span>
+      </button>
+      <span id="status-left"></span>
+    </div>
+    <span id="status-sync" class="status-sync" role="status" hidden></span>
+    <span id="status-right"></span>
+  </footer>
   <div id="modal-root" class="modal-root hidden"></div>
 
-  <script defer src="js/date.js?v=20261227b"></script>
-  <script defer src="js/lunar.js?v=20261227b"></script>
-  <script defer src="js/icons.js?v=20261227b"></script>
-  <script defer src="js/store.js?v=20261227b"></script>
-  <script defer src="js/audio.js?v=20261227b"></script>
-  <script defer src="js/pixel-world.js?v=20261227b"></script>
-  <script defer src="js/calendar-views.js?v=20261227b"></script>
-  <script defer src="js/pickers.js?v=20261227b"></script>
-  <script defer src="js/modal.js?v=20261227b"></script>
-  <script defer src="js/interactions.js?v=20261227b"></script>
-  <script defer src="js/toast.js?v=20261227b"></script>
-  <script defer src="js/habits.js?v=20261227b"></script>
-  <script defer src="js/tasks.js?v=20261227b"></script>
-  <script defer src="js/analytics.js?v=20261227b"></script>
-  <script defer src="js/focus.js?v=20261227b"></script>
-  <script defer src="js/ai.js?v=20261227b"></script>
-  <script defer src="js/ai-ui.js?v=20261227b"></script>
-  <script defer src="js/cmdk.js?v=20261227b"></script>
-  <script defer src="js/firebase-config.js?v=20261227b"></script>
-  <script defer src="js/sync-core.js?v=20261227b"></script>
-  <script defer src="js/sync-ui.js?v=20261227b"></script>
-  <script defer src="js/app.js?v=20261227b"></script>
-  <script type="module" src="js/sync.js?v=20261227b"></script>
+  <script defer src="js/date.js?v=20261227c"></script>
+  <script defer src="js/lunar.js?v=20261227c"></script>
+  <script defer src="js/icons.js?v=20261227c"></script>
+  <script defer src="js/store.js?v=20261227c"></script>
+  <script defer src="js/audio.js?v=20261227c"></script>
+  <script defer src="js/pixel-world.js?v=20261227c"></script>
+  <script defer src="js/calendar-views.js?v=20261227c"></script>
+  <script defer src="js/pickers.js?v=20261227c"></script>
+  <script defer src="js/modal.js?v=20261227c"></script>
+  <script defer src="js/interactions.js?v=20261227c"></script>
+  <script defer src="js/toast.js?v=20261227c"></script>
+  <script defer src="js/habits.js?v=20261227c"></script>
+  <script defer src="js/tasks.js?v=20261227c"></script>
+  <script defer src="js/analytics.js?v=20261227c"></script>
+  <script defer src="js/focus.js?v=20261227c"></script>
+  <script defer src="js/ai.js?v=20261227c"></script>
+  <script defer src="js/ai-ui.js?v=20261227c"></script>
+  <script defer src="js/cmdk.js?v=20261227c"></script>
+  <script defer src="js/firebase-config.js?v=20261227c"></script>
+  <script defer src="js/sync-core.js?v=20261227c"></script>
+  <script defer src="js/sync-ui.js?v=20261227c"></script>
+  <script defer src="js/app.js?v=20261227c"></script>
+  <script type="module" src="js/sync.js?v=20261227c"></script>
 </body>
 </html>

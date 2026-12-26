@@ -4874,6 +4874,173 @@ test("Gate 2 regression: scheduleTask rolls back task atomically on invalid even
   assertEqual(expanded.length, 2, "overnight event expands across both days");
 });
 
+// ---------- Firestore Storage LED & Purge Before Date ----------
+test("Store: getStorageMeterStatus smooth green -> yellow -> red & getSyncPayloadSize ignores local-only settings", function () {
+  const { Cal } = fresh(EMPTY);
+  const g0 = Cal.store.getStorageMeterStatus(0);
+  assertEqual(g0.level, "green", "0 bytes is green");
+  assertEqual(g0.hue, 142, "0 bytes hue 142");
+  assertEqual(g0.percent, 0, "0 percent");
+
+  const yMid = Cal.store.getStorageMeterStatus(522500); // 55% of 950000
+  assertEqual(yMid.level, "yellow", "55% is yellow");
+  assertEqual(yMid.hue, 52, "55% hue 52");
+
+  const rWarn = Cal.store.getStorageMeterStatus(800000);
+  assertEqual(rWarn.level, "red", "800KB warning threshold is red");
+  assert(rWarn.hue <= 20, "800KB hue is reddish: " + rWarn.hue);
+
+  const rMax = Cal.store.getStorageMeterStatus(950000);
+  assertEqual(rMax.level, "red", "950KB is red");
+  assertEqual(rMax.hue, 0, "950KB hue 0");
+  assertEqual(rMax.percent, 100, "950KB percent 100");
+
+  const before = Cal.store.getSyncPayloadSize().bytes;
+  Cal.store.setSettings({ pixelScene: "lighthouse", theme: "light", sidebarCollapsed: true });
+  const afterLocal = Cal.store.getSyncPayloadSize().bytes;
+  assertEqual(afterLocal, before, "device-local settings do not change Firestore payload size");
+
+  Cal.store.createEvent({
+    title: "Big description event",
+    date: "2026-10-01",
+    start: "09:00",
+    end: "10:00",
+    categoryId: "work",
+    description: "a".repeat(1500)
+  });
+  const afterSync = Cal.store.getSyncPayloadSize().bytes;
+  assert(afterSync > before + 1400, "adding synced event increases Firestore payload size");
+});
+
+test("Store: previewPurgeBefore & purgeBefore remove old data safely, preserve active series, and support Undo via backup", function () {
+  const { Cal } = fresh(EMPTY);
+  // 1. Old single event (<= 2026-06-30) -> removed
+  const oldSingle = Cal.store.createEvent({ title: "Old Single", date: "2026-06-15", start: "09:00", end: "10:00", categoryId: "work", description: "x".repeat(400) });
+  // 2. Multi-day event spanning across cutoff -> preserved
+  const spanning = Cal.store.createEvent({ title: "Spanning Trip", date: "2026-06-29", endDate: "2026-07-02", start: "08:00", end: "18:00", categoryId: "personal" });
+  // 3. Future single event (> cutoff) -> preserved
+  const futureSingle = Cal.store.createEvent({ title: "Future Event", date: "2026-07-10", start: "14:00", end: "15:00", categoryId: "work" });
+  // 4. Finished recurring (until <= cutoff) -> removed
+  const recUntilDone = Cal.store.createEvent({
+    title: "Finished Until",
+    date: "2026-01-01",
+    start: "08:00",
+    end: "09:00",
+    categoryId: "study",
+    recurrence: { freq: "weekly", interval: 1, byWeekdays: [4], until: "2026-06-25" }
+  });
+  // 5. Finished recurring (count-limited ending before cutoff) -> removed
+  const recCountDone = Cal.store.createEvent({
+    title: "Finished Count",
+    date: "2026-05-01",
+    start: "07:00",
+    end: "08:00",
+    categoryId: "study",
+    recurrence: { freq: "daily", interval: 1, count: 5 }
+  });
+  // 6. Active unbounded recurring with old + future exdates -> preserved, old exdate trimmed
+  const recActive = Cal.store.createEvent({
+    title: "Active Weekly",
+    date: "2026-01-05",
+    start: "10:00",
+    end: "11:00",
+    categoryId: "work",
+    recurrence: { freq: "weekly", interval: 1, byWeekdays: [1], exdates: ["2026-03-02", "2026-06-29", "2026-07-13"] }
+  });
+  // 7. Active recurring whose only exdates are old -> exdates property deleted cleanly
+  const recActiveAllOldEx = Cal.store.createEvent({
+    title: "Active Clean Ex",
+    date: "2026-02-01",
+    start: "11:00",
+    end: "12:00",
+    categoryId: "work",
+    recurrence: { freq: "monthly", interval: 1, exdates: ["2026-03-01"] }
+  });
+
+  // Habits + logs
+  const h = Cal.store.addHabit({ title: "Read", color: "#22c55e" });
+  Cal.store.toggleHabitLog(h.id, "2026-06-01");
+  Cal.store.toggleHabitLog(h.id, "2026-06-30");
+  Cal.store.toggleHabitLog(h.id, "2026-07-01");
+
+  // Focus logs
+  Cal.store.logFocusMinutes("2026-06-10", 50);
+  Cal.store.logFocusMinutes("2026-07-05", 25);
+
+  // Countdowns
+  Cal.store.addCountdown({ title: "Old Exam", targetDate: "2026-06-20" });
+  Cal.store.addCountdown({ title: "Future Trip", targetDate: "2026-08-01" });
+
+  // Tasks: one scheduled onto an old event, one completed, one open
+  const tLinked = Cal.store.addTask({ title: "Linked Old Task", durationMin: 60, categoryId: "work" });
+  const schedRes = Cal.store.scheduleTask(tLinked.id, { date: "2026-06-12", start: "13:00", end: "14:00" });
+  const tDone = Cal.store.addTask({ title: "Done Task", durationMin: 30, categoryId: "personal" });
+  Cal.store.toggleTaskCompleted(tDone.id);
+  const tOpen = Cal.store.addTask({ title: "Open Task", durationMin: 30, categoryId: "personal" });
+
+  assertEqual(Cal.store.previewPurgeBefore("not-a-date"), null, "invalid cutoff returns null");
+  assertEqual(Cal.store.purgeBefore("not-a-date"), null, "purgeBefore invalid cutoff returns null");
+
+  const previewNoTasks = Cal.store.previewPurgeBefore("2026-06-30", { includeCompletedTasks: false });
+  assert(previewNoTasks !== null, "preview succeeds");
+  assertEqual(previewNoTasks.removedEvents, 4, "removes oldSingle, recUntilDone, recCountDone, scheduled old task event");
+  assertEqual(previewNoTasks.trimmedExdates, 3, "trims 2 old exdates from recActive + 1 from recActiveAllOldEx");
+  assertEqual(previewNoTasks.removedHabitDays, 2, "removes 2026-06-01 and 2026-06-30 habit logs");
+  assertEqual(previewNoTasks.removedFocusDays, 1, "removes 2026-06-10 focus log");
+  assertEqual(previewNoTasks.removedCountdowns, 1, "removes Old Exam countdown");
+  assertEqual(previewNoTasks.removedTasks, 0, "keeps completed task when includeCompletedTasks=false");
+  assert(previewNoTasks.bytesSaved > 0 && previewNoTasks.bytesAfter < previewNoTasks.bytesBefore, "preview reports real byte savings");
+
+  // Preview must not mutate state
+  assertEqual(Cal.store.allEvents().length, 8, "preview is read-only");
+
+  // Now purge WITH includeCompletedTasks: true
+  const beforeSnap = JSON.stringify(Cal.store.getSyncPayload());
+  const res = Cal.store.purgeBefore("2026-06-30", { includeCompletedTasks: true });
+  assert(res && res.backupKey, "purge returns backupKey");
+  assertEqual(res.removedEvents, 4, "4 events removed");
+  assertEqual(res.trimmedExdates, 3, "3 old exdates trimmed");
+  assertEqual(res.removedHabitDays, 2, "2 habit days removed");
+  assertEqual(res.removedFocusDays, 1, "1 focus day removed");
+  assertEqual(res.removedCountdowns, 1, "1 countdown removed");
+  assertEqual(res.removedTasks, 1, "1 completed task removed");
+  assert(Cal.store.getSyncPayloadSize().bytes === res.bytesAfter, "live payload size matches bytesAfter");
+
+  const remainingTitles = Cal.store.allEvents().map(function (e) { return e.title; }).sort();
+  assertEqual(remainingTitles.join("|"), "Active Clean Ex|Active Weekly|Future Event|Spanning Trip", "correct surviving events");
+
+  const activeEv = Cal.store.allEvents().find(function (e) { return e.id === recActive.id; });
+  assertEqual(activeEv.recurrence.exdates.join(","), "2026-07-13", "future exdate preserved");
+  const activeCleanEv = Cal.store.allEvents().find(function (e) { return e.id === recActiveAllOldEx.id; });
+  assertEqual(activeCleanEv.recurrence.exdates, undefined, "empty exdates cleaned up");
+
+  assertEqual(Object.keys(Cal.store.getHabitLogs()).join(","), "2026-07-01", "only future habit log remains");
+  assertEqual(Object.keys(Cal.store.getFocusMinutesByDate()).join(","), "2026-07-05", "only future focus log remains");
+  assertEqual(Cal.store.getCountdowns().map(function (c) { return c.title; }).join(","), "Future Trip", "only future countdown remains");
+
+  const remainingTasks = Cal.store.getTasks();
+  assertEqual(remainingTasks.length, 2, "completed task removed, 2 open tasks remain");
+  const unlinked = remainingTasks.find(function (t) { return t.id === tLinked.id; });
+  assertEqual(unlinked.scheduledEventId, null, "purged linked event unlinks task.scheduledEventId");
+  assert(remainingTasks.some(function (t) { return t.id === tOpen.id; }), "open task preserved");
+  assert(schedRes && oldSingle && spanning && futureSingle && recUntilDone && recCountDone, "all fixture refs valid");
+
+  // Undo via backup restores everything byte-for-byte
+  assertEqual(Cal.store.restoreBackup(res.backupKey), true, "restoreBackup succeeds");
+  assertEqual(JSON.stringify(Cal.store.getSyncPayload()), beforeSnap, "undo restores full pre-purge payload");
+});
+
+test("Store: purgeBefore in readOnly mode returns null and sets lastSaveReason='readonly'", function () {
+  const ro = fresh(JSON.stringify({
+    schemaVersion: 99,
+    events: [sevt("old1", "Old", 1, { date: "2020-01-01" })],
+    settings: { hiddenCategories: [], sidebarCollapsed: false }
+  }));
+  assertEqual(ro.Cal.store.purgeBefore("2026-01-01"), null, "purgeBefore blocked in readOnly");
+  assertEqual(ro.Cal.store.lastSaveReason(), "readonly", "lastSaveReason is readonly");
+  assertEqual(ro.Cal.store.allEvents().length, 1, "event untouched in readOnly");
+});
+
 Promise.all(pendingAsync).then(function () {
 let pass = 0, fail = 0, knownFail = 0, knownPass = 0;
 for (const r of results) {

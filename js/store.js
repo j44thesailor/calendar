@@ -1219,6 +1219,278 @@ function restoreSettings(snap) { state.settings = snap; }
   }
 
   // ===== Đồng bộ đám mây (Firebase) — store chỉ cung cấp API thuần; không biết gì về Firebase =====
+  const SYNC_WARN_BYTES = 800000;
+  const SYNC_MAX_BYTES = 950000;
+
+  function utf8ByteLength(str) {
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+
+  // Tính màu đèn mượt từ xanh lá (0%) -> vàng (~60%) -> đỏ (>=85% / đầy 950KB)
+  function getStorageMeterStatus(bytesInput) {
+    const bytes = Math.max(0, Math.round(Number(bytesInput) || 0));
+    const ratio = Math.max(0, Math.min(1, bytes / SYNC_MAX_BYTES));
+    const percent = Math.min(100, Math.round(ratio * 1000) / 10);
+    // Piece-wise hue: 0..0.55 => 142deg (green) -> 52deg (yellow); 0.55..0.90 => 52deg -> 4deg (red); >=0.90 => 0deg
+    let hue;
+    if (ratio <= 0.55) {
+      hue = 142 - (ratio / 0.55) * 90;
+    } else if (ratio <= 0.90) {
+      hue = 52 - ((ratio - 0.55) / 0.35) * 48;
+    } else {
+      hue = 4 - ((ratio - 0.90) / 0.10) * 4;
+    }
+    hue = Math.max(0, Math.min(142, Math.round(hue)));
+    const level = bytes >= SYNC_WARN_BYTES ? "red" : (ratio >= 0.50 ? "yellow" : "green");
+    const color = "hsl(" + hue + ", 82%, 52%)";
+    return {
+      bytes: bytes,
+      warnBytes: SYNC_WARN_BYTES,
+      maxBytes: SYNC_MAX_BYTES,
+      ratio: ratio,
+      percent: percent,
+      hue: hue,
+      level: level,
+      color: color
+    };
+  }
+
+  function getSyncPayloadSize(payloadOverride) {
+    const payload = payloadOverride || getSyncPayload();
+    const bytes = utf8ByteLength(JSON.stringify(payload));
+    return getStorageMeterStatus(bytes);
+  }
+
+  function hasFutureOccurrenceAfter(ev, cutoffISO) {
+    if (!ev || !ev.recurrence) return false;
+    const rec = ev.recurrence;
+    if (rec.until && rec.until <= cutoffISO) return false;
+    const nextDay = Cal.date.toISODate(Cal.date.addDays(Cal.date.parseISODate(cutoffISO), 1));
+    if (!rec.count) {
+      // Unbounded or until > cutoffISO -> still has future occurrences
+      return true;
+    }
+    // Count-limited recurrence: check if any occurrence lands on/after nextDay (scan up to a safe horizon)
+    const startD = Cal.date.parseISODate(ev.date);
+    if (!startD) return false;
+    const iv = Math.max(1, rec.interval || 1);
+    const maxDays = rec.freq === "yearly" ? rec.count * iv * 366 + 366
+      : (rec.freq === "monthly" ? rec.count * iv * 32 + 62
+        : (rec.freq === "weekly" ? rec.count * iv * 7 + 14 : rec.count * iv + 7));
+    const horizonISO = Cal.date.toISODate(Cal.date.addDays(startD, Math.min(maxDays, 36500)));
+    if (horizonISO < nextDay) return false;
+    const occs = expandEventInRange(ev, nextDay, horizonISO);
+    return occs.length > 0;
+  }
+
+  function computePurgePlan(cutoffISO, opts) {
+    if (!isValidISODate(cutoffISO)) return null;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const includeEvents = o.includeEvents !== false;
+    const includeLogs = o.includeLogs !== false;
+    const includeCountdowns = o.includeCountdowns !== false;
+    const includeCompletedTasks = o.includeCompletedTasks === true;
+
+    const removedEventIds = {};
+    let removedEvents = 0;
+    let trimmedExdates = 0;
+    const nextEvents = [];
+
+    for (let i = 0; i < state.events.length; i++) {
+      const ev = state.events[i];
+      if (!includeEvents) {
+        nextEvents.push(JSON.parse(JSON.stringify(ev)));
+        continue;
+      }
+      if (!ev.recurrence) {
+        const endIso = ev.endDate || ev.date;
+        if (endIso <= cutoffISO) {
+          removedEvents++;
+          removedEventIds[ev.id] = true;
+          continue;
+        }
+        nextEvents.push(JSON.parse(JSON.stringify(ev)));
+      } else {
+        if (!hasFutureOccurrenceAfter(ev, cutoffISO)) {
+          removedEvents++;
+          removedEventIds[ev.id] = true;
+          continue;
+        }
+        const copy = JSON.parse(JSON.stringify(ev));
+        if (Array.isArray(copy.recurrence.exdates) && copy.recurrence.exdates.length > 0) {
+          const beforeLen = copy.recurrence.exdates.length;
+          const kept = copy.recurrence.exdates.filter(function (d) { return d > cutoffISO; });
+          const removed = beforeLen - kept.length;
+          if (removed > 0) {
+            trimmedExdates += removed;
+            if (kept.length > 0) copy.recurrence.exdates = kept;
+            else delete copy.recurrence.exdates;
+            copy.updatedAt = Date.now();
+          }
+        }
+        nextEvents.push(copy);
+      }
+    }
+
+    let removedHabitDays = 0;
+    const nextHabitLogs = {};
+    const curLogs = state.settings.habitLogs || {};
+    Object.keys(curLogs).forEach(function (iso) {
+      if (includeLogs && iso <= cutoffISO) {
+        removedHabitDays++;
+      } else {
+        nextHabitLogs[iso] = Array.isArray(curLogs[iso]) ? curLogs[iso].slice() : [];
+      }
+    });
+
+    let removedFocusDays = 0;
+    const nextFocus = {};
+    const curFocus = state.settings.focusMinutesByDate || {};
+    Object.keys(curFocus).forEach(function (iso) {
+      if (includeLogs && iso <= cutoffISO) {
+        removedFocusDays++;
+      } else {
+        nextFocus[iso] = curFocus[iso];
+      }
+    });
+
+    let removedCountdowns = 0;
+    const nextCountdowns = [];
+    const curCds = state.settings.countdowns || [];
+    for (let i = 0; i < curCds.length; i++) {
+      const cd = curCds[i];
+      if (includeCountdowns && cd.targetDate <= cutoffISO) {
+        removedCountdowns++;
+      } else {
+        nextCountdowns.push(Object.assign({}, cd));
+      }
+    }
+
+    let removedTasks = 0;
+    const nextTasks = [];
+    const curTasks = state.settings.tasks || [];
+    for (let i = 0; i < curTasks.length; i++) {
+      const t = Object.assign({}, curTasks[i]);
+      if (includeCompletedTasks && t.completed === true) {
+        removedTasks++;
+        continue;
+      }
+      if (t.scheduledEventId && removedEventIds[t.scheduledEventId]) {
+        t.scheduledEventId = null;
+      }
+      nextTasks.push(t);
+    }
+
+    const beforePayload = getSyncPayload();
+    const afterPayload = {
+      schemaVersion: SCHEMA_VERSION,
+      events: nextEvents,
+      settings: {
+        hiddenCategories: (state.settings.hiddenCategories || []).slice(),
+        customCategories: JSON.parse(JSON.stringify(state.settings.customCategories || [])),
+        habits: JSON.parse(JSON.stringify(state.settings.habits || [])),
+        habitLogs: nextHabitLogs,
+        tasks: nextTasks,
+        countdowns: nextCountdowns,
+        focusMinutesByDate: nextFocus
+      }
+    };
+    const bytesBefore = utf8ByteLength(JSON.stringify(beforePayload));
+    const bytesAfter = utf8ByteLength(JSON.stringify(afterPayload));
+    const totalRemoved = removedEvents + trimmedExdates + removedHabitDays + removedFocusDays + removedCountdowns + removedTasks;
+
+    return {
+      cutoffISO: cutoffISO,
+      removedEvents: removedEvents,
+      trimmedExdates: trimmedExdates,
+      removedHabitDays: removedHabitDays,
+      removedFocusDays: removedFocusDays,
+      removedCountdowns: removedCountdowns,
+      removedTasks: removedTasks,
+      totalRemoved: totalRemoved,
+      bytesBefore: bytesBefore,
+      bytesAfter: bytesAfter,
+      bytesSaved: Math.max(0, bytesBefore - bytesAfter),
+      nextEvents: nextEvents,
+      nextHabitLogs: nextHabitLogs,
+      nextFocus: nextFocus,
+      nextCountdowns: nextCountdowns,
+      nextTasks: nextTasks
+    };
+  }
+
+  function previewPurgeBefore(cutoffISO, opts) {
+    const plan = computePurgePlan(cutoffISO, opts);
+    if (!plan) return null;
+    return {
+      cutoffISO: plan.cutoffISO,
+      removedEvents: plan.removedEvents,
+      trimmedExdates: plan.trimmedExdates,
+      removedHabitDays: plan.removedHabitDays,
+      removedFocusDays: plan.removedFocusDays,
+      removedCountdowns: plan.removedCountdowns,
+      removedTasks: plan.removedTasks,
+      totalRemoved: plan.totalRemoved,
+      bytesBefore: plan.bytesBefore,
+      bytesAfter: plan.bytesAfter,
+      bytesSaved: plan.bytesSaved
+    };
+  }
+
+  function purgeBefore(cutoffISO, opts) {
+    if (readOnly) { saveError = true; lastReason = "readonly"; return null; }
+    const plan = computePurgePlan(cutoffISO, opts);
+    if (!plan) return null;
+    if (plan.totalRemoved === 0) {
+      return {
+        cutoffISO: plan.cutoffISO,
+        removedEvents: 0,
+        trimmedExdates: 0,
+        removedHabitDays: 0,
+        removedFocusDays: 0,
+        removedCountdowns: 0,
+        removedTasks: 0,
+        totalRemoved: 0,
+        bytesBefore: plan.bytesBefore,
+        bytesAfter: plan.bytesAfter,
+        bytesSaved: 0,
+        backupKey: null
+      };
+    }
+    const backupKey = backupState();
+    const snap = snapshotState();
+    state.events = plan.nextEvents;
+    state.settings.habitLogs = plan.nextHabitLogs;
+    state.settings.focusMinutesByDate = plan.nextFocus;
+    state.settings.countdowns = plan.nextCountdowns;
+    state.settings.tasks = plan.nextTasks;
+    if (!save()) { restoreState(snap); return null; }
+    markUserModified();
+    notify();
+    return {
+      cutoffISO: plan.cutoffISO,
+      removedEvents: plan.removedEvents,
+      trimmedExdates: plan.trimmedExdates,
+      removedHabitDays: plan.removedHabitDays,
+      removedFocusDays: plan.removedFocusDays,
+      removedCountdowns: plan.removedCountdowns,
+      removedTasks: plan.removedTasks,
+      totalRemoved: plan.totalRemoved,
+      bytesBefore: plan.bytesBefore,
+      bytesAfter: plan.bytesAfter,
+      bytesSaved: plan.bytesSaved,
+      backupKey: backupKey
+    };
+  }
+
   function readSyncMeta() {
     const out = { uid: null, lastRemoteMs: 0, dirty: false, pristineSeed: false };
     try {
@@ -1395,6 +1667,10 @@ function restoreSettings(snap) { state.settings = snap; }
     reload: reload,
     applyRemoteState: applyRemoteState,
     getSyncPayload: getSyncPayload,
+    getSyncPayloadSize: getSyncPayloadSize,
+    getStorageMeterStatus: getStorageMeterStatus,
+    previewPurgeBefore: previewPurgeBefore,
+    purgeBefore: purgeBefore,
     getSyncMeta: getSyncMeta,
     setSyncMeta: setSyncMeta,
     isPristineSeed: isPristineSeed,
