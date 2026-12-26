@@ -45,9 +45,12 @@
   const MUSIC_STORE_NAME = "tracks";
   const MUSIC_MAX_BYTES = 80 * 1024 * 1024;
 
+  let musicDbPromise = null;
+
   function openMusicDb() {
-    return new Promise(function (resolve, reject) {
-      if (typeof indexedDB === "undefined") { reject(new Error("no-idb")); return; }
+    if (musicDbPromise) return musicDbPromise;
+    musicDbPromise = new Promise(function (resolve, reject) {
+      if (typeof indexedDB === "undefined") { musicDbPromise = null; reject(new Error("no-idb")); return; }
       try {
         const req = indexedDB.open(MUSIC_DB_NAME, 1);
         req.onupgradeneeded = function () {
@@ -56,10 +59,21 @@
             db.createObjectStore(MUSIC_STORE_NAME, { keyPath: "id" });
           }
         };
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error || new Error("idb-err")); };
-      } catch (e) { reject(e); }
+        req.onsuccess = function () {
+          const db = req.result;
+          db.onversionchange = function () {
+            try { db.close(); } catch (e) {}
+            musicDbPromise = null;
+          };
+          db.onclose = function () {
+            musicDbPromise = null;
+          };
+          resolve(db);
+        };
+        req.onerror = function () { musicDbPromise = null; reject(req.error || new Error("idb-err")); };
+      } catch (e) { musicDbPromise = null; reject(e); }
     });
+    return musicDbPromise;
   }
 
   function idbSaveLocalMusic(rec) {

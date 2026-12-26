@@ -55,9 +55,13 @@
   const BG_STORE_NAME = "backgrounds";
   const BG_MAX_BYTES = 50 * 1024 * 1024;
 
+  let bgDbPromise = null;
+
   function openBgDb() {
-    return new Promise(function (resolve, reject) {
+    if (bgDbPromise) return bgDbPromise;
+    bgDbPromise = new Promise(function (resolve, reject) {
       if (typeof indexedDB === "undefined") {
+        bgDbPromise = null;
         reject(new Error("no-idb"));
         return;
       }
@@ -69,12 +73,27 @@
             db.createObjectStore(BG_STORE_NAME, { keyPath: "id" });
           }
         };
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error || new Error("idb-open-failed")); };
+        req.onsuccess = function () {
+          const db = req.result;
+          db.onversionchange = function () {
+            try { db.close(); } catch (e) {}
+            bgDbPromise = null;
+          };
+          db.onclose = function () {
+            bgDbPromise = null;
+          };
+          resolve(db);
+        };
+        req.onerror = function () {
+          bgDbPromise = null;
+          reject(req.error || new Error("idb-open-failed"));
+        };
       } catch (e) {
+        bgDbPromise = null;
         reject(e);
       }
     });
+    return bgDbPromise;
   }
 
   function idbListBackgrounds() {
@@ -128,11 +147,16 @@
     return customBgs[customBgs.length - 1] || null;
   }
 
+  let lastPeekCustomSig = null;
+
   function renderPeekCustomList() {
     const host = document.getElementById("peek-custom-list");
     if (!host) return;
-    host.textContent = "";
     const activeCustom = state.pixelScene === "custom" ? getActiveCustomBg() : null;
+    const sig = (activeCustom ? activeCustom.id : "") + "|" + customBgs.map(function (b) { return b.id + ":" + (b.name || ""); }).join(",");
+    if (sig === lastPeekCustomSig) return;
+    lastPeekCustomSig = sig;
+    host.textContent = "";
     customBgs.forEach(function (bg) {
       const chip = document.createElement("span");
       chip.className = "peek-custom-chip";
@@ -497,10 +521,15 @@
     return Math.round(kb) + " KB";
   }
 
+  let lastStorageLedSig = null;
+
   function updateStorageLed() {
     const btn = document.getElementById("btn-storage-led");
     if (!btn || !Cal.store || typeof Cal.store.getSyncPayloadSize !== "function") return;
     const info = Cal.store.getSyncPayloadSize();
+    const sig = info.bytes + "|" + info.level + "|" + info.color;
+    if (sig === lastStorageLedSig) return;
+    lastStorageLedSig = sig;
     btn.style.setProperty("--led-color", info.color);
     btn.setAttribute("data-level", info.level);
     const label = document.getElementById("storage-led-label");
@@ -518,6 +547,9 @@
     const keepScroll = !state.searchQuery && (state.view === "week" || state.view === "day");
     const bodyOld = document.querySelector(".tg-body");
     const savedScrollTop = keepScroll && bodyOld ? bodyOld.scrollTop : null;
+    let monthRangeStartISO = null;
+    let monthRangeEndISO = null;
+    let monthRangeEvents = null;
 
     if (state.searchQuery && state.searchQuery.trim()) {
       Cal.views.renderSearchResults(container, state.searchQuery.trim(), searchEvents(state.searchQuery));
@@ -546,6 +578,11 @@
         rangeEndISO = rangeStartISO;
       }
       const events = Cal.store.eventsInRange(rangeStartISO, rangeEndISO);
+      if (state.view === "month") {
+        monthRangeStartISO = rangeStartISO;
+        monthRangeEndISO = rangeEndISO;
+        monthRangeEvents = events;
+      }
 
       if (state.view === "month") Cal.views.renderMonth(container, state, events);
       else if (state.view === "week") Cal.views.renderWeek(container, state, events);
@@ -558,7 +595,10 @@
     const miniStart = Cal.date.startOfWeek(miniFirst);
     const miniStartISO = Cal.date.toISODate(miniStart);
     const miniEndISO = Cal.date.toISODate(Cal.date.addDays(miniStart, 41));
-    Cal.views.renderMiniCal(mini, state, Cal.store.eventsInRange(miniStartISO, miniEndISO));
+    const miniEvents = (monthRangeEvents && miniStartISO === monthRangeStartISO && miniEndISO === monthRangeEndISO)
+      ? monthRangeEvents
+      : Cal.store.eventsInRange(miniStartISO, miniEndISO);
+    Cal.views.renderMiniCal(mini, state, miniEvents);
 
     if (Cal.habits && typeof Cal.habits.render === "function") {
       Cal.habits.render(
@@ -581,8 +621,14 @@
     cbContainer.innerHTML = "";
     const allCats = (typeof Cal.store.getCategories === "function") ? Cal.store.getCategories() : Cal.store.CATEGORIES;
     const allEvs = Cal.store.allEvents();
+    const catCounts = Object.create(null);
+    for (let i = 0; i < allEvs.length; i++) {
+      const cid = allEvs[i].categoryId;
+      catCounts[cid] = (catCounts[cid] || 0) + 1;
+    }
+    const ro = Cal.store.isReadOnly();
     allCats.forEach(function (c) {
-      const count = allEvs.filter(function (e) { return e.categoryId === c.id; }).length;
+      const count = catCounts[c.id] || 0;
       const wrap = document.createElement("label");
       wrap.className = "cat-filter";
       if (state.hiddenCategories.indexOf(c.id) !== -1) wrap.classList.add("dimmed");
@@ -607,7 +653,7 @@
       cnt.className = "cat-count";
       cnt.textContent = count;
       wrap.appendChild(cb); wrap.appendChild(dot); wrap.appendChild(name); wrap.appendChild(cnt);
-      if (c.custom && !Cal.store.isReadOnly()) {
+      if (c.custom && !ro) {
         const del = document.createElement("button");
         del.type = "button";
         del.className = "cat-del-btn";
@@ -629,25 +675,25 @@
       cbContainer.appendChild(wrap);
     });
 
-    document.getElementById("period-title").textContent = titleForView();
+    const viewTitle = titleForView();
+    document.getElementById("period-title").textContent = viewTitle;
     const sl = document.getElementById("status-left");
     const sr = document.getElementById("status-right");
     updateStorageLed();
-    if (sl) sl.textContent = "đang xem: " + titleForView();
+    if (sl) sl.textContent = "đang xem: " + viewTitle;
     if (sr) {
-      if (Cal.store.isReadOnly()) {
+      if (ro) {
         renderStatusIconText(sr, "lock", "chỉ đọc (dữ liệu từ phiên bản mới hơn)", "[chỉ đọc]");
         sr.style.color = "";
       } else if (Cal.store.saveError()) {
         renderStatusIconText(sr, "close", "chưa lưu được (bộ nhớ đầy hoặc chế độ riêng tư)", "!");
         sr.style.color = "#ff6b6b";
       } else {
-        sr.textContent = "đã lưu: " + Cal.store.allEvents().length + " sự kiện";
+        sr.textContent = "đã lưu: " + allEvs.length + " sự kiện";
         sr.style.color = "";
       }
     }
 
-    const ro = Cal.store.isReadOnly();
     const btnNew = document.getElementById("btn-new-event");
     if (btnNew) {
       btnNew.disabled = ro;
@@ -665,7 +711,7 @@
     // Announce view change via aria-live region
     const liveRegion = document.getElementById("aria-live-announcer");
     if (liveRegion) {
-      liveRegion.textContent = "Đang xem " + titleForView();
+      liveRegion.textContent = "Đang xem " + viewTitle;
     }
 
     // giữ vị trí cuộn của .tg-body qua mỗi lần render (Tuần/Ngày)
@@ -938,15 +984,33 @@
     document.getElementById("btn-export").addEventListener("click", exportData);
     document.getElementById("btn-import").addEventListener("change", importData);
 
-    // Search input
+    // Search input (debounced 150ms when typing, immediate clear on empty/Escape)
     const searchInput = document.getElementById("search-input");
     if (searchInput) {
+      let searchDebounce = null;
       searchInput.addEventListener("input", function () {
-        state.searchQuery = searchInput.value;
-        renderAll();
+        if (searchDebounce !== null) {
+          clearTimeout(searchDebounce);
+          searchDebounce = null;
+        }
+        const nextQuery = searchInput.value;
+        if (!nextQuery.trim()) {
+          state.searchQuery = "";
+          renderAll();
+          return;
+        }
+        searchDebounce = setTimeout(function () {
+          searchDebounce = null;
+          state.searchQuery = nextQuery;
+          renderAll();
+        }, 150);
       });
       searchInput.addEventListener("keydown", function (e) {
         if (e.key === "Escape") {
+          if (searchDebounce !== null) {
+            clearTimeout(searchDebounce);
+            searchDebounce = null;
+          }
           searchInput.value = "";
           state.searchQuery = "";
           searchInput.blur();

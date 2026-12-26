@@ -22,13 +22,16 @@
     return e;
   }
 
+  const FMT_SHORT = new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "2-digit", month: "2-digit" });
+  const FMT_FULL = new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+
   function fmtDate(iso) {
     const d = Cal.date.parseISODate(iso);
-    return new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "2-digit", month: "2-digit" }).format(d);
+    return FMT_SHORT.format(d);
   }
   function fmtDateFull(iso) {
     const d = Cal.date.parseISODate(iso);
-    return new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" }).format(d);
+    return FMT_FULL.format(d);
   }
 
   function recurrenceLabel(r) {

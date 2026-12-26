@@ -180,8 +180,13 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - **Month navigation**: `app.js monthStepDate(from, delta)` lands on day 1 of the target month (or today if current month) to avoid `31/1 → 28/2 → 28/3` drift.
 - **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height with zero document overflow, sticky `.tg-timecol`, full-screen `#pixel-bg-canvas`, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
 
+## Performance & Runtime Optimizations
+- **Store & Sync size cache (`js/store.js`)**: `getSyncPayloadSize()` caches live byte counts by monotonic `syncRevision` (bumped only on synced mutations, ignored on device-local settings), uses shallow payload serialization for sizing, `O(1)` cached category ID lookups, and `structuredClone` (with JSON fallback) for rollback snapshots.
+- **Render & Formatting caches (`js/date.js`, `js/lunar.js`, `js/calendar-views.js`, `js/app.js`, `js/ai-ui.js`, `js/interactions.js`, `js/modal.js`)**: shared module-level `Intl.DateTimeFormat("vi-VN")` instances, bounded `Cal.lunar` astronomical conversion cache (`2048` dates + yearly new-moon/leap caches returning independent copies), `O(1)` per-render category lookup map, debounced search input (`150ms`, instant clear), reused 42-day month `eventsInRange` data for `#mini-cal`, single-pass category counting, and signature-guarded `#peek-custom-list` & `#btn-storage-led` DOM updates.
+- **Canvas, CSS & Media (`js/pixel-world.js`, `js/app.js`, `js/focus.js`, `css/styles.css`, `index.html`)**: automatic `document.visibilitychange` `rAF` pause/resume (cleaned up on `destroy()`), hoisted invariants and odd-row `Math.sin` short-circuiting in `lakeside` water reflection loop, cached IndexedDB connections (`sanctuary.media.v1`, `sanctuary.music.v1`), removal of redundant nested `backdrop-filter` passes inside `.tg-body`, `contain: layout style` on `.tg-daycol`, and a single combined Google Fonts request (`Inter` + `JetBrains Mono`).
+
 ## Testing
-- Run `node tests/run.js` (no npm, no browser required): **301 passing tests** (`pass=301 fail=0 known-failing=0 known-passed=0`).
+- Run `node tests/run.js` (no npm, no browser required): **304 passing tests** (`pass=304 fail=0 known-failing=0 known-passed=0`).
 - `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 19 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
 - `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 

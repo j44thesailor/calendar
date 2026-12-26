@@ -97,6 +97,10 @@
     return Math.round((utcB - utcA) / 86400000);
   }
 
+  const FMT_DAY_MONTH = new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "numeric" });
+  const FMT_DAY_MONTH_YEAR = new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "numeric", year: "numeric" });
+  const FMT_DAY_TITLE = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
   function monthTitle(d) {
     return "Tháng " + (d.getMonth() + 1) + ", " + d.getFullYear();
   }
@@ -104,12 +108,11 @@
   function weekRangeTitle(d) {
     const s = startOfWeek(d);
     const e = addDays(s, 6);
-    const f = new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "numeric" });
-    return f.format(s) + " – " + new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "numeric", year: "numeric" }).format(e);
+    return FMT_DAY_MONTH.format(s) + " – " + FMT_DAY_MONTH_YEAR.format(e);
   }
 
   function dayTitle(d) {
-    return new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(d);
+    return FMT_DAY_TITLE.format(d);
   }
 
   function snap30(mins) {

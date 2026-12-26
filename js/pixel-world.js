@@ -3007,6 +3007,18 @@
         ? packRGB(12, 24, 48)
         : (isDusk ? packRGB(46, 36, 62) : (targetSeason === "winter" ? packRGB(34, 58, 86) : packRGB(24, 64, 92)));
       const iceStage = winterP * 0.58;
+      const iceMultR = lerp(1, multR + 0.16, 0.85);
+      const iceMultG = lerp(1, multG + 0.16, 0.85);
+      const iceMultB = lerp(1, multB + 0.16, 0.85);
+      const tShimmer = paused ? 0 : animTimeSec * 2.1;
+      const tSpec = paused ? 0 : animTimeSec * 3.1;
+      const tPierTick = Math.floor(animTimeSec * 5);
+      const tWinWave = animTimeSec * 2.6;
+      const pierGlowRGB = packRGB(255, 198, 92);
+      const winGlowRGB = packRGB(255, 186, 82);
+      const shimmerMix = isNight ? 0.20 : 0.26;
+      const winMinX = world.cabinWinX - 16;
+      const winMaxX = world.cabinWinX + 16;
 
       for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
         const dy = y - HORIZON_Y;
@@ -3021,6 +3033,19 @@
             );
         const rowOff = y * VIRTUAL_W;
         const srcRowOff = srcY * VIRTUAL_W;
+        const tintMix = 0.28 + depthT * 0.34;
+        const evenY = (y & 1) === 0;
+        const evenDy = (dy & 1) === 0;
+        const shimmerRowPhase = dy * 0.8 + tShimmer;
+        const celRefX = celX + rippleShift * 1.4;
+        const specWidth = 4 + depthT * 14;
+        const specRowPhase = dy * 0.65 - tSpec;
+        const pierRowActive = cabinWinGlow && dy > 18 && dy < 78 && ((dy + tPierTick) % 3 !== 0);
+        const pierRefX = liveLanternX + rippleShift;
+        const pierRowFactor = pierRowActive ? (1 - (dy - 18) / 60) : 0;
+        const winRowActive = cabinWinGlow && evenDy && dy > 32 && dy < 84;
+        const winRowFactor = winRowActive ? (1 - (dy - 32) / 52) * 0.45 : 0;
+        const winRowPhase = dy * 0.6 + tWinWave;
 
         for (let x = 0; x < VIRTUAL_W; x++) {
           const i = rowOff + x;
@@ -3031,52 +3056,47 @@
             const sd = shoreD[i];
             const isShoreEdge = sd < 0.08;
             const isIceRim = (sd + wNoise[i]) > iceStage - 0.055;
-            const sheenPatch = Math.sin(x * 0.045 - y * 0.06) + Math.cos(x * 0.025 + y * 0.04);
-            const diagGlint = sheenPatch > 1.45 && (((x + y) % 11) === 0);
+            const diagGlint = (((x + y) % 11) === 0) && (Math.sin(x * 0.045 - y * 0.06) + Math.cos(x * 0.025 + y * 0.04) > 1.45);
             let iceCol;
             if (isIceRim || diagGlint) iceCol = ICE_PALETTE[3];
             else if (isShoreEdge) iceCol = ICE_PALETTE[2];
             else iceCol = (sd + bayerAt(x, y) * 0.14 < 0.28) ? ICE_PALETTE[2] : ICE_PALETTE[1];
 
             rgbBuf[i] = packRGB(
-              Math.round(((iceCol >> 16) & 255) * lerp(1, multR + 0.16, 0.85)),
-              Math.round(((iceCol >> 8) & 255) * lerp(1, multG + 0.16, 0.85)),
-              Math.round((iceCol & 255) * lerp(1, multB + 0.16, 0.85))
+              Math.round(((iceCol >> 16) & 255) * iceMultR),
+              Math.round(((iceCol >> 8) & 255) * iceMultG),
+              Math.round((iceCol & 255) * iceMultB)
             );
           } else {
             const rx = clamp(x + rippleShift, 0, VIRTUAL_W - 1);
             const reflected = rgbBuf[srcRowOff + rx];
-            const tintMix = 0.28 + depthT * 0.34;
             let wCol = mixRGB(reflected, waterTint, tintMix);
 
-            const shimmerWave = Math.sin(x * 0.11 + dy * 0.8 + (paused ? 0 : animTimeSec * 2.1));
-            if (shimmerWave > 0.91 && (y % 2 === 0)) {
-              wCol = mixRGB(wCol, celCoreCol, isNight ? 0.20 : 0.26);
+            if (evenY && Math.sin(x * 0.11 + shimmerRowPhase) > 0.91) {
+              wCol = mixRGB(wCol, celCoreCol, shimmerMix);
             }
 
-            const distCelX = Math.abs(x - (celX + rippleShift * 1.4));
-            const specWidth = 4 + depthT * 14;
-            if (distCelX < specWidth && (dy % 2 === 0)) {
-              const sWave = Math.sin(dy * 0.65 - (paused ? 0 : animTimeSec * 3.1) + x * 0.22);
-              if (sWave > 0.25 + (distCelX / specWidth) * 0.55) {
-                wCol = mixRGB(wCol, celCoreCol, 0.72 * (1 - distCelX / specWidth));
-              }
-            }
-
-            if (cabinWinGlow && dy > 18 && dy < 78) {
-              const distPier = Math.abs(x - (liveLanternX + rippleShift));
-              if (distPier < 3.5 && ((dy + Math.floor(animTimeSec * 5)) % 3 !== 0)) {
-                const lf = (1 - (dy - 18) / 60) * (1 - distPier / 3.8);
-                wCol = mixRGB(wCol, packRGB(255, 198, 92), clamp(lf * 0.85, 0, 0.85));
-              }
-            }
-
-            if (cabinWinGlow && dy > 32 && dy < 84) {
-              if (x >= world.cabinWinX - 16 && x <= world.cabinWinX + 16 && (dy % 2 === 0)) {
-                const wf = 1 - (dy - 32) / 52;
-                if (Math.sin(x * 0.35 + dy * 0.6 + animTimeSec * 2.6) > -0.1) {
-                  wCol = mixRGB(wCol, packRGB(255, 186, 82), wf * 0.45);
+            if (evenDy) {
+              const distCelX = Math.abs(x - celRefX);
+              if (distCelX < specWidth) {
+                const sWave = Math.sin(specRowPhase + x * 0.22);
+                if (sWave > 0.25 + (distCelX / specWidth) * 0.55) {
+                  wCol = mixRGB(wCol, celCoreCol, 0.72 * (1 - distCelX / specWidth));
                 }
+              }
+            }
+
+            if (pierRowActive) {
+              const distPier = Math.abs(x - pierRefX);
+              if (distPier < 3.5) {
+                const lf = pierRowFactor * (1 - distPier / 3.8);
+                wCol = mixRGB(wCol, pierGlowRGB, clamp(lf * 0.85, 0, 0.85));
+              }
+            }
+
+            if (winRowActive && x >= winMinX && x <= winMaxX) {
+              if (Math.sin(x * 0.35 + winRowPhase) > -0.1) {
+                wCol = mixRGB(wCol, winGlowRGB, winRowFactor);
               }
             }
 
@@ -3383,9 +3403,14 @@
       }
 
       for (let i = 0; i < PIXEL_COUNT; i++) {
-        buf32[i] = toABGR(rgbBuf[i]);
+        const rgb = rgbBuf[i];
+        buf32[i] = (0xFF000000 | ((rgb & 255) << 16) | (rgb & 0x00FF00) | ((rgb >> 16) & 255)) >>> 0;
       }
       ctx.putImageData(imgData, 0, 0);
+    }
+
+    function isPageHidden() {
+      return typeof document !== "undefined" && document.hidden === true;
     }
 
     function renderFrame(nowMs, dtSec) {
@@ -3401,7 +3426,7 @@
     }
 
     function loop(nowMs) {
-      if (destroyed || !state.animate) {
+      if (destroyed || !state.animate || isPageHidden()) {
         rafId = null;
         return;
       }
@@ -3418,11 +3443,28 @@
       }
     }
 
+    function handleVisibilityChange() {
+      if (destroyed) return;
+      if (isPageHidden()) {
+        if (rafId !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rafId);
+        }
+        rafId = null;
+      } else if (state.animate && rafId === null && typeof requestAnimationFrame === "function") {
+        lastFrameMs = 0;
+        rafId = requestAnimationFrame(loop);
+      }
+    }
+
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
     function startLoop() {
       if (destroyed) return;
       const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
       renderFrame(now, 0.034);
-      if (state.animate && typeof requestAnimationFrame === "function") {
+      if (state.animate && !isPageHidden() && typeof requestAnimationFrame === "function") {
         if (rafId !== null && typeof cancelAnimationFrame === "function") {
           cancelAnimationFrame(rafId);
         }
@@ -3446,7 +3488,7 @@
         if (!state.animate && rafId !== null && typeof cancelAnimationFrame === "function") {
           cancelAnimationFrame(rafId);
           rafId = null;
-        } else if (state.animate && rafId === null && typeof requestAnimationFrame === "function") {
+        } else if (state.animate && !isPageHidden() && rafId === null && typeof requestAnimationFrame === "function") {
           lastFrameMs = 0;
           rafId = requestAnimationFrame(loop);
         }
@@ -3518,6 +3560,9 @@
 
     function destroy() {
       destroyed = true;
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId);
       }

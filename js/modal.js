@@ -106,15 +106,17 @@
     return mins + " phút";
   }
 
+  const FMT_MODAL_DATE_VN = new Intl.DateTimeFormat("vi-VN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric"
+  });
+
   function formatDateVN(isoDate) {
     const d = Cal.date.parseISODate(isoDate);
     if (!d) return isoDate;
-    return new Intl.DateTimeFormat("vi-VN", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      year: "numeric"
-    }).format(d);
+    return FMT_MODAL_DATE_VN.format(d);
   }
 
   var WEEKDAY_NAMES = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];

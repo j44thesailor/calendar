@@ -5041,6 +5041,90 @@ test("Store: purgeBefore in readOnly mode returns null and sets lastSaveReason='
   assertEqual(ro.Cal.store.allEvents().length, 1, "event untouched in readOnly");
 });
 
+test("Perf: Lunar cache returns independent copies and matches repeated lookups", function () {
+  const { Cal } = fresh();
+  const a = Cal.lunar.fromISODate("2026-02-17");
+  assert(a && a.day === 1 && a.month === 1, "first lookup Tết 2026");
+  a.day = 99; // mutate returned object
+  const b = Cal.lunar.fromISODate("2026-02-17");
+  assertEqual(b.day, 1, "cached result unaffected by caller mutation");
+  assertEqual(b.month, 1, "month preserved");
+  const leap1 = Cal.lunar.fromISODate("2023-03-22");
+  const leap2 = Cal.lunar.fromISODate("2023-03-22");
+  assertEqual(leap1.leap, true, "leap month first lookup");
+  assertEqual(leap2.leap, true, "leap month cached lookup");
+  assertEqual(leap2.month, 2, "leap month value preserved");
+});
+
+test("Perf: cached getSyncPayloadSize tracks every synced mutation accurately", function () {
+  const { Cal } = fresh(JSON.stringify({ schemaVersion: 1, events: [], settings: { hiddenCategories: [], sidebarCollapsed: false } }));
+  function assertSizeMatchesFresh(label) {
+    const cached = Cal.store.getSyncPayloadSize().bytes;
+    const direct = Cal.store.getSyncPayloadSize(Cal.store.getSyncPayload()).bytes;
+    assertEqual(cached, direct, label);
+  }
+  assertSizeMatchesFresh("initial empty");
+  const ev = Cal.store.createEvent({ title: "Họp dự án", date: "2026-12-27", start: "09:00", end: "10:00", categoryId: "work", description: "Chi tiết" });
+  assertSizeMatchesFresh("after createEvent");
+  Cal.store.updateEvent(ev.id, { description: "Chi tiết dài hơn nhiều để đổi byte" });
+  assertSizeMatchesFresh("after updateEvent");
+  const cat = Cal.store.addCategory({ name: "Sức khỏe", color: "#f472b6" });
+  assertSizeMatchesFresh("after addCategory");
+  const hab = Cal.store.addHabit({ title: "Đọc sách" });
+  assertSizeMatchesFresh("after addHabit");
+  Cal.store.toggleHabitLog(hab.id, "2026-12-27");
+  assertSizeMatchesFresh("after toggleHabitLog");
+  const task = Cal.store.addTask({ title: "Tối ưu app", categoryId: cat.id });
+  assertSizeMatchesFresh("after addTask");
+  Cal.store.toggleTaskCompleted(task.id);
+  assertSizeMatchesFresh("after toggleTaskCompleted");
+  const cd = Cal.store.addCountdown({ title: "Tết", targetDate: "2027-02-06" });
+  assertSizeMatchesFresh("after addCountdown");
+  Cal.store.logFocusMinutes("2026-12-27", 50);
+  assertSizeMatchesFresh("after logFocusMinutes");
+  const bytesBeforeLocal = Cal.store.getSyncPayloadSize().bytes;
+  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, pixelScene: "rain" });
+  assertEqual(Cal.store.getSyncPayloadSize().bytes, bytesBeforeLocal, "local-only setSettings preserves cached byte count");
+  Cal.store.deleteCategory(cat.id);
+  assertSizeMatchesFresh("after deleteCategory");
+  Cal.store.deleteCountdown(cd.id);
+  assertSizeMatchesFresh("after deleteCountdown");
+  Cal.store.deleteEvent(ev.id);
+  assertSizeMatchesFresh("after deleteEvent");
+});
+
+test("Perf: PixelWorld pauses rAF on visibilitychange hidden, resumes when visible, and cleans up on destroy", function () {
+  const env = fresh();
+  const { Cal, window } = env;
+  const doc = window.document;
+  const listeners = {};
+  let rafCount = 0;
+  let cancelCount = 0;
+  doc.hidden = false;
+  doc.addEventListener = function (t, fn) { (listeners[t] = listeners[t] || []).push(fn); };
+  doc.removeEventListener = function (t, fn) { if (listeners[t]) listeners[t] = listeners[t].filter(function (x) { return x !== fn; }); };
+  window.requestAnimationFrame = function () { return ++rafCount; };
+  window.cancelAnimationFrame = function () { cancelCount++; };
+  env.sandbox.requestAnimationFrame = window.requestAnimationFrame;
+  env.sandbox.cancelAnimationFrame = window.cancelAnimationFrame;
+
+  const canvas = doc.createElement("canvas");
+  const ctl = Cal.pixelWorld.mount(canvas, { scene: "lakeside", month: 6, animate: true });
+  assertEqual((listeners.visibilitychange || []).length, 1, "registers visibilitychange listener");
+  assertEqual(rafCount, 1, "starts initial rAF when visible");
+
+  doc.hidden = true;
+  listeners.visibilitychange.forEach(function (fn) { fn(); });
+  assertEqual(cancelCount, 1, "cancels rAF when tab hidden");
+
+  doc.hidden = false;
+  listeners.visibilitychange.forEach(function (fn) { fn(); });
+  assertEqual(rafCount, 2, "resumes rAF when tab visible again");
+
+  ctl.destroy();
+  assertEqual((listeners.visibilitychange || []).length, 0, "removes visibilitychange listener on destroy");
+});
+
 Promise.all(pendingAsync).then(function () {
 let pass = 0, fail = 0, knownFail = 0, knownPass = 0;
 for (const r of results) {

@@ -213,12 +213,14 @@
     scrollTimer = requestAnimationFrame(autoScrollTick);
   }
 
+  const FMT_WEEKDAY_LONG = new Intl.DateTimeFormat("vi-VN", { weekday: "long" });
+
   function openQuickCreate(date, startMin, endMin, anchorRect) {
     const displayEnd = endMin === 24 * 60 ? 24 * 60 - 1 : endMin;
     const startStr = Cal.date.minutesToHHmm(startMin);
     const endStr = Cal.date.minutesToHHmm(displayEnd);
     const d = Cal.date.parseISODate(date);
-    const dayName = new Intl.DateTimeFormat("vi-VN", { weekday: "long" }).format(d);
+    const dayName = FMT_WEEKDAY_LONG.format(d);
     const dayNum = d.getDate();
     const monthNum = d.getMonth() + 1;
     const dateLabel = dayName + ", " + dayNum + " th\u00e1ng " + monthNum + " \u00b7 " + startStr + " \u2013 " + endStr;

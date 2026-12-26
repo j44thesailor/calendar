@@ -64,22 +64,35 @@
     return btn;
   }
 
+  const FMT_DATE_LONG = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const FMT_MONTH_YEAR = new Intl.DateTimeFormat("vi-VN", { month: "long", year: "numeric" });
+  const FMT_DAYHEAD = new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "numeric", month: "numeric" });
+  const FMT_DATE_SHORT = new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+  let activeCatMap = null;
+  function buildCatMap() {
+    const list = getCats();
+    const map = Object.create(null);
+    for (let i = 0; i < list.length; i++) map[list[i].id] = list[i];
+    return map;
+  }
+
   function getCats() {
     return (Cal.store && typeof Cal.store.getCategories === "function") ? Cal.store.getCategories() : Cal.store.CATEGORIES;
   }
 
   function catColor(id) {
-    const c = getCats().find(function (x) { return x.id === id; });
+    const c = activeCatMap ? activeCatMap[id] : getCats().find(function (x) { return x.id === id; });
     return c ? c.color : "#999";
   }
 
   function catName(id) {
-    const c = getCats().find(function (x) { return x.id === id; });
+    const c = activeCatMap ? activeCatMap[id] : getCats().find(function (x) { return x.id === id; });
     return c ? c.name : id;
   }
 
   function formatDateVN(d) {
-    return new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(d);
+    return FMT_DATE_LONG.format(d);
   }
 
   function eventAriaLabel(ev, occDate) {
@@ -117,7 +130,7 @@
     next.setAttribute("aria-label", "Tháng sau");
     if (Cal.icons && typeof Cal.icons.svg === "function") next.appendChild(Cal.icons.svg("chevron-right", { size: 12 }));
     else next.textContent = "›";
-    const t = document.createElement("span"); t.textContent = new Intl.DateTimeFormat("vi-VN", { month: "long", year: "numeric" }).format(state.currentDate);
+    const t = document.createElement("span"); t.textContent = FMT_MONTH_YEAR.format(state.currentDate);
     head.appendChild(prev); head.appendChild(t); head.appendChild(next);
     wrap.appendChild(head);
 
@@ -224,6 +237,7 @@
 
   function renderMonth(container, state, events) {
     container.innerHTML = "";
+    activeCatMap = buildCatMap();
     const year = state.currentDate.getFullYear();
     const month = state.currentDate.getMonth();
     const first = new Date(year, month, 1);
@@ -432,6 +446,7 @@
     }
     renderEmptyHint(container, state, visibleEvents);
     container.appendChild(grid);
+    activeCatMap = null;
   }
 
   function layoutOverlaps(items) {
@@ -601,6 +616,7 @@
 
   function renderTimeGrid(container, state, events, mode) {
     container.innerHTML = "";
+    activeCatMap = buildCatMap();
     const hh = getHourHeight();
     const showLunar = isLunarEnabled(state);
     const hidden = state.hiddenCategories || [];
@@ -683,7 +699,7 @@
       h.className = "tg-dayhead";
       if (d.getDay() === 0 || d.getDay() === 6) h.classList.add("weekend");
       if (Cal.date.isSameDay(d, today)) h.classList.add("today");
-      const baseLabel = new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "numeric", month: "numeric" }).format(d);
+      const baseLabel = FMT_DAYHEAD.format(d);
       if (mode === "day" && showLunar) {
         const lunar = Cal.lunar.fromISODate(Cal.date.toISODate(d));
         if (lunar) {
@@ -848,10 +864,12 @@
 
     wrap.appendChild(body);
     container.appendChild(wrap);
+    activeCatMap = null;
   }
 
   function renderAgenda(container, state, events) {
     container.innerHTML = "";
+    activeCatMap = buildCatMap();
     const hidden = state.hiddenCategories || [];
     const visibleEvents = events.filter(function (e) { return hidden.indexOf(e.categoryId) === -1; });
     const wrap = document.createElement("div");
@@ -859,6 +877,7 @@
     renderEmptyHint(wrap, state, visibleEvents);
     if (visibleEvents.length === 0) {
       container.appendChild(wrap);
+      activeCatMap = null;
       return;
     }
     const byDate = groupEventsByDate(visibleEvents);
@@ -923,10 +942,12 @@
       wrap.appendChild(group);
     });
     container.appendChild(wrap);
+    activeCatMap = null;
   }
 
   function renderSearchResults(container, query, events) {
     container.innerHTML = "";
+    activeCatMap = buildCatMap();
     const wrap = document.createElement("div");
     wrap.className = "agenda-view search-results";
     const bar = document.createElement("div");
@@ -939,6 +960,7 @@
       empty.textContent = "Không tìm thấy sự kiện nào khớp với từ khóa của bạn.";
       wrap.appendChild(empty);
       container.appendChild(wrap);
+      activeCatMap = null;
       return;
     }
     const list = document.createElement("div");
@@ -956,7 +978,7 @@
       const time = document.createElement("span");
       time.className = "agenda-time";
       const d = Cal.date.parseISODate(e.date);
-      const dateStr = d ? new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" }).format(d) : e.date;
+      const dateStr = d ? FMT_DATE_SHORT.format(d) : e.date;
       time.textContent = dateStr + " · " + (e.allDay ? "Cả ngày" : (e.start + " – " + e.end));
       const main = document.createElement("div");
       main.className = "agenda-main";
@@ -983,6 +1005,7 @@
     });
     wrap.appendChild(list);
     container.appendChild(wrap);
+    activeCatMap = null;
   }
 
   function renderWeek(container, state, events) { renderTimeGrid(container, state, events, "week"); }

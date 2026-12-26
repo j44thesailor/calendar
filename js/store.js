@@ -190,19 +190,46 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
       pixelCustomBgId: (typeof s.pixelCustomBgId === "string" && s.pixelCustomBgId.trim()) ? s.pixelCustomBgId.trim().slice(0, 80) : null
     };
   }
-  function getCategories() {
+  function cloneDeep(val) {
+    if (typeof structuredClone === "function") {
+      try { return structuredClone(val); } catch (e) {}
+    }
+    return JSON.parse(JSON.stringify(val));
+  }
+
+  let cachedCustomCatRef = null;
+  let cachedCatList = null;
+  let cachedCatIdMap = null;
+  function rebuildCatCache() {
     const custom = (state && state.settings && Array.isArray(state.settings.customCategories)) ? state.settings.customCategories : [];
-    return CATEGORIES.concat(custom);
+    if (cachedCustomCatRef === custom && cachedCatList && cachedCatIdMap) return;
+    cachedCustomCatRef = custom;
+    cachedCatList = CATEGORIES.concat(custom);
+    const map = Object.create(null);
+    for (let i = 0; i < cachedCatList.length; i++) map[cachedCatList[i].id] = true;
+    cachedCatIdMap = map;
+  }
+  function getCategories() {
+    rebuildCatCache();
+    return cachedCatList.slice();
+  }
+  function hasCategoryId(id) {
+    rebuildCatCache();
+    return Boolean(typeof id === "string" && cachedCatIdMap[id]);
   }
   function filterEvents(parsed){const events=Array.isArray(parsed.events)?parsed.events:[];const valid=[];let dropped=0;events.forEach(function(e){const copy=(e&&typeof e==="object")?Object.assign({},e):e;if(copy&&typeof copy==="object"){if(typeof copy.description!=="string")copy.description="";if(typeof copy.createdAt!=="number")copy.createdAt=Date.now();if(typeof copy.updatedAt!=="number")copy.updatedAt=Date.now();if(copy.taskId===null||copy.taskId==="")delete copy.taskId;}if(validateEvent(copy))valid.push(copy);else dropped++;});return {events:valid,dropped:dropped};}
 
 let state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
 const subscribers = [];
+let syncRevision = 1;
+let cachedSyncSizeRev = -1;
+let cachedSyncSize = null;
+function bumpSyncRevision() { syncRevision++; cachedSyncSize = null; }
 
-function snapshotState() { return JSON.parse(JSON.stringify(state)); }
-function restoreState(snap) { state = snap; }
-function snapshotSettings() { return JSON.parse(JSON.stringify(state.settings)); }
-function restoreSettings(snap) { state.settings = snap; }
+function snapshotState() { return cloneDeep(state); }
+function restoreState(snap) { state = snap; cachedCustomCatRef = null; }
+function snapshotSettings() { return cloneDeep(state.settings); }
+function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = null; }
 
   function load() {
     // returns object with special flags handled by init/reload
@@ -266,6 +293,8 @@ function restoreSettings(snap) { state.settings = snap; }
       seedSampleEvents(); save();
       pristineSeed = true; setSyncMeta({ pristineSeed: true });
     }
+    cachedCustomCatRef = null;
+    bumpSyncRevision();
   }
 
   function seedSampleEvents() {
@@ -341,7 +370,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (Cal.date.parseTime(e.start) === null) return false;
     if (Cal.date.parseTime(e.end) === null) return false;
     if (!isAllDay && !isMultiDay && Cal.date.parseTime(e.end) <= Cal.date.parseTime(e.start)) return false;
-    if (!getCategories().some(function (c) { return c.id === e.categoryId; })) return false;
+    if (!hasCategoryId(e.categoryId)) return false;
     if (typeof e.description !== "string") return false;
     if (e.description.length > 2000) return false;
     if (typeof e.createdAt !== "number") return false;
@@ -506,6 +535,7 @@ function restoreSettings(snap) { state.settings = snap; }
       ev.recurrence.exdates.push(isoDate);
       ev.updatedAt = Date.now();
       if (!save()) { restoreState(snap); return false; }
+      bumpSyncRevision();
       markUserModified();
       notify();
     }
@@ -522,6 +552,7 @@ function restoreSettings(snap) { state.settings = snap; }
     ev.recurrence.exdates.splice(idx, 1);
     ev.updatedAt = Date.now();
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -541,6 +572,7 @@ function restoreSettings(snap) { state.settings = snap; }
       }
     }
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -576,6 +608,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotState();
     state.events.push(ev);
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return ev;
@@ -618,6 +651,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotState();
     state.events[idx] = copy;
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return copy;
@@ -639,6 +673,7 @@ function restoreSettings(snap) { state.settings = snap; }
       });
     }
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -649,6 +684,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotSettings();
     state.settings.hiddenCategories = Array.isArray(arr) ? arr.slice() : [];
     if (!save()) { restoreSettings(snap); return; }
+    bumpSyncRevision();
     notify();
   }
 
@@ -690,6 +726,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (partial.countdowns !== undefined) { state.settings.countdowns = normalizeCountdowns(partial.countdowns); userDataChanged = true; }
     if (partial.focusMinutesByDate !== undefined) { state.settings.focusMinutesByDate = normalizeFocusMinutes(partial.focusMinutesByDate); userDataChanged = true; }
     if (!save()) { restoreSettings(snap); return; }
+    if (userDataChanged || partial.hiddenCategories !== undefined) bumpSyncRevision();
     if (userDataChanged) markUserModified();
     notify();
   }
@@ -705,7 +742,9 @@ function restoreSettings(snap) { state.settings = snap; }
     if (!Array.isArray(state.settings.customCategories)) state.settings.customCategories = [];
     const created = { id: id, name: name, color: color, custom: true };
     state.settings.customCategories.push(created);
+    cachedCustomCatRef = null;
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return created;
@@ -719,6 +758,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotState();
     const now = Date.now();
     state.settings.customCategories = list.filter(function (c) { return c.id !== id; });
+    cachedCustomCatRef = null;
     state.settings.hiddenCategories = (state.settings.hiddenCategories || []).filter(function (x) { return x !== id; });
     state.events.forEach(function (ev) {
       if (ev.categoryId === id) { ev.categoryId = "personal"; ev.updatedAt = now; }
@@ -729,6 +769,7 @@ function restoreSettings(snap) { state.settings = snap; }
       });
     }
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -759,6 +800,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (!Array.isArray(state.settings.habits)) state.settings.habits = [];
     state.settings.habits.push(habit);
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, habit);
@@ -786,6 +828,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotSettings();
     state.settings.habits[idx] = copy;
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, copy);
@@ -803,6 +846,7 @@ function restoreSettings(snap) { state.settings = snap; }
       else delete logs[iso];
     });
     if (!save()) { restoreSettings(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -828,6 +872,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (cur.length > 0) logs[isoDate] = cur;
     else delete logs[isoDate];
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return checked;
@@ -862,6 +907,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (!Array.isArray(state.settings.tasks)) state.settings.tasks = [];
     state.settings.tasks.push(task);
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, task);
@@ -905,6 +951,7 @@ function restoreSettings(snap) { state.settings = snap; }
       }
     }
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, copy);
@@ -924,6 +971,7 @@ function restoreSettings(snap) { state.settings = snap; }
       }
     });
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -945,6 +993,7 @@ function restoreSettings(snap) { state.settings = snap; }
       }
     }
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, task);
@@ -1007,6 +1056,7 @@ function restoreSettings(snap) { state.settings = snap; }
     task.scheduledEventId = ev.id;
     task.updatedAt = now;
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return { task: Object.assign({}, task), event: Object.assign({}, ev) };
@@ -1027,6 +1077,7 @@ function restoreSettings(snap) { state.settings = snap; }
       }
     }
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, ev);
@@ -1047,6 +1098,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (!Array.isArray(state.settings.countdowns)) state.settings.countdowns = [];
     state.settings.countdowns.push(item);
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, item);
@@ -1075,6 +1127,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotSettings();
     state.settings.countdowns[idx] = copy;
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return Object.assign({}, copy);
@@ -1086,6 +1139,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotSettings();
     state.settings.countdowns = list.filter(function (c) { return c.id !== id; });
     if (!save()) { restoreSettings(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;
@@ -1105,6 +1159,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const next = Math.min(1440, cur + add);
     state.settings.focusMinutesByDate[isoDate] = next;
     if (!save()) { restoreSettings(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return next;
@@ -1119,6 +1174,8 @@ function restoreSettings(snap) { state.settings = snap; }
       state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
       readOnly = false;
     }
+    cachedCustomCatRef = null;
+    bumpSyncRevision();
     notify("storage");
   }
   function getSettings() { return state.settings; }
@@ -1188,6 +1245,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (mode === "replace") {
       state.events = deduped.slice();
       if (!save()) return failImport();
+      bumpSyncRevision();
       markUserModified();
       notify();
       return { added: deduped.length, updated: 0, skipped: skipped, duplicatesInFile: duplicatesInFile, saved: true };
@@ -1201,6 +1259,7 @@ function restoreSettings(snap) { state.settings = snap; }
     });
     state.events = Object.keys(map).map(function (k) { return map[k]; });
     if (!save()) return failImport();
+    bumpSyncRevision();
     markUserModified();
     notify();
     return { added: added, updated: updated, skipped: skipped, duplicatesInFile: duplicatesInFile, saved: true };
@@ -1263,10 +1322,40 @@ function restoreSettings(snap) { state.settings = snap; }
     };
   }
 
+  function buildSyncPayloadShallow() {
+    const events = [];
+    for (let i = 0; i < state.events.length; i++) {
+      const e = state.events[i];
+      if (validateEvent(e)) events.push(e);
+    }
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      events: events,
+      settings: {
+        hiddenCategories: state.settings.hiddenCategories || [],
+        customCategories: state.settings.customCategories || [],
+        habits: state.settings.habits || [],
+        habitLogs: state.settings.habitLogs || {},
+        tasks: state.settings.tasks || [],
+        countdowns: state.settings.countdowns || [],
+        focusMinutesByDate: state.settings.focusMinutesByDate || {}
+      }
+    };
+  }
+
   function getSyncPayloadSize(payloadOverride) {
-    const payload = payloadOverride || getSyncPayload();
+    if (!payloadOverride && cachedSyncSize && cachedSyncSizeRev === syncRevision) {
+      return Object.assign({}, cachedSyncSize);
+    }
+    const payload = payloadOverride || buildSyncPayloadShallow();
     const bytes = utf8ByteLength(JSON.stringify(payload));
-    return getStorageMeterStatus(bytes);
+    const status = getStorageMeterStatus(bytes);
+    if (!payloadOverride) {
+      cachedSyncSize = status;
+      cachedSyncSizeRev = syncRevision;
+      return Object.assign({}, status);
+    }
+    return status;
   }
 
   function hasFutureOccurrenceAfter(ev, cutoffISO) {
@@ -1473,6 +1562,7 @@ function restoreSettings(snap) { state.settings = snap; }
     state.settings.countdowns = plan.nextCountdowns;
     state.settings.tasks = plan.nextTasks;
     if (!save()) { restoreState(snap); return null; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return {
@@ -1543,21 +1633,7 @@ function restoreSettings(snap) { state.settings = snap; }
   // Dữ liệu được phép đẩy lên đám mây: CHỈ events hợp lệ + 7 khóa settings đồng bộ.
   // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, view, theme, hourHeight, showLunar, soundSfx, seasonMode, pixelScene, pixelCustomBgId.
   function getSyncPayload() {
-    const events = [];
-    state.events.forEach(function (e) { if (validateEvent(e)) events.push(JSON.parse(JSON.stringify(e))); });
-    return {
-      schemaVersion: SCHEMA_VERSION,
-      events: events,
-      settings: {
-        hiddenCategories: (state.settings.hiddenCategories || []).slice(),
-        customCategories: JSON.parse(JSON.stringify(state.settings.customCategories || [])),
-        habits: JSON.parse(JSON.stringify(state.settings.habits || [])),
-        habitLogs: JSON.parse(JSON.stringify(state.settings.habitLogs || {})),
-        tasks: JSON.parse(JSON.stringify(state.settings.tasks || [])),
-        countdowns: JSON.parse(JSON.stringify(state.settings.countdowns || [])),
-        focusMinutesByDate: JSON.parse(JSON.stringify(state.settings.focusMinutesByDate || {}))
-      }
-    };
+    return cloneDeep(buildSyncPayloadShallow());
   }
 
   // Áp dụng trạng thái từ đám mây: chuẩn hóa customCategories trước khi validate sự kiện, giữ tương thích ngược nếu bản cũ thiếu trường Life OS.
@@ -1572,6 +1648,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const rs = (remote.settings && typeof remote.settings === "object") ? remote.settings : {};
     if (rs.customCategories !== undefined) {
       state.settings.customCategories = normalizeCustomCategories(rs.customCategories);
+      cachedCustomCatRef = null;
     }
     const clean = sanitizeRecords(remote.events);
     if (remote.events.length > 0 && clean.events.length === 0) {
@@ -1586,6 +1663,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (rs.countdowns !== undefined) state.settings.countdowns = normalizeCountdowns(rs.countdowns);
     if (rs.focusMinutesByDate !== undefined) state.settings.focusMinutesByDate = normalizeFocusMinutes(rs.focusMinutesByDate);
     if (!save()) { restoreState(snap); return { applied: false, reason: lastReason || "save" }; }
+    bumpSyncRevision();
     markUserModified();
     notify("remote");
     return { applied: true, count: clean.events.length, skipped: clean.skipped };
@@ -1602,6 +1680,7 @@ function restoreSettings(snap) { state.settings = snap; }
     const snap = snapshotState();
     const ps = (p.settings && typeof p.settings === "object") ? p.settings : {};
     state.settings.customCategories = normalizeCustomCategories(ps.customCategories);
+    cachedCustomCatRef = null;
     const clean = sanitizeRecords(p.events);
     state.events = clean.events;
     state.settings.hiddenCategories = Array.isArray(ps.hiddenCategories) ? cleanHidden(ps.hiddenCategories) : [];
@@ -1611,6 +1690,7 @@ function restoreSettings(snap) { state.settings = snap; }
     state.settings.countdowns = normalizeCountdowns(ps.countdowns);
     state.settings.focusMinutesByDate = normalizeFocusMinutes(ps.focusMinutesByDate);
     if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
     markUserModified();
     notify();
     return true;

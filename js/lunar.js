@@ -105,7 +105,15 @@
     return INT((SunLongitude(dayNumber - 0.5 - timeZone / 24) / PI) * 6);
   }
 
+  const MONTH11_CACHE = Object.create(null);
+  const LEAP_OFFSET_CACHE = Object.create(null);
+  const SOLAR_CACHE = Object.create(null);
+  let solarCacheSize = 0;
+  const SOLAR_CACHE_MAX = 2048;
+
   function getLunarMonth11(yy, timeZone) {
+    const key = yy + "|" + timeZone;
+    if (MONTH11_CACHE[key] !== undefined) return MONTH11_CACHE[key];
     const off = jdFromDate(31, 12, yy) - 2415021;
     const k = INT(off / 29.530588853);
     let nm = getNewMoonDay(k, timeZone);
@@ -113,10 +121,13 @@
     if (sunLong >= 9) {
       nm = getNewMoonDay(k - 1, timeZone);
     }
+    MONTH11_CACHE[key] = nm;
     return nm;
   }
 
   function getLeapMonthOffset(a11, timeZone) {
+    const key = a11 + "|" + timeZone;
+    if (LEAP_OFFSET_CACHE[key] !== undefined) return LEAP_OFFSET_CACHE[key];
     const k = INT((a11 - 2415021.076998695) / 29.530588853 + 0.5);
     let last = 0;
     let i = 1;
@@ -126,7 +137,9 @@
       i++;
       arc = getSunLongitude(getNewMoonDay(k + i, timeZone), timeZone);
     } while (arc !== last && i < 14);
-    return i - 1;
+    const res = i - 1;
+    LEAP_OFFSET_CACHE[key] = res;
+    return res;
   }
 
   function convertSolar2Lunar(dd, mm, yy, timeZone) {
@@ -176,7 +189,24 @@
 
   function solarToLunar(dd, mm, yy) {
     if (!isValidSolarDate(dd, mm, yy)) return null;
-    return convertSolar2Lunar(dd, mm, yy, TIMEZONE);
+    const key = yy * 10000 + mm * 100 + dd;
+    let cached = SOLAR_CACHE[key];
+    if (!cached) {
+      if (solarCacheSize >= SOLAR_CACHE_MAX) {
+        for (const k in SOLAR_CACHE) delete SOLAR_CACHE[k];
+        solarCacheSize = 0;
+      }
+      cached = convertSolar2Lunar(dd, mm, yy, TIMEZONE);
+      SOLAR_CACHE[key] = cached;
+      solarCacheSize++;
+    }
+    return {
+      day: cached.day,
+      month: cached.month,
+      year: cached.year,
+      leap: cached.leap,
+      jd: cached.jd
+    };
   }
 
   function fromISODate(iso) {
