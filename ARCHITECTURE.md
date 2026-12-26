@@ -109,17 +109,18 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ## Subsystems (Stages 1–6)
 
-### Cozy Pixel-Modern Hybrid (70/30) Design & Icons (`js/icons.js`, `css/styles.css`, `js/app.js`, `js/sync-ui.js`)
-- Typography: `Inter` (`--font-sans`) for 70% Vietnamese legibility, `JetBrains Mono` (`--font-mono`) for Vietnamese HUD/status text, and `Pixelify Sans` (`--font-pixel`) strictly for ASCII/numeric tokens (clock `MM:SS`, day numbers, `Ctrl+K`, zoom badge).
+### Cozy Pixel-Modern Hybrid (70/30) Design, Full-Screen Frosted Glass & Icons (`js/icons.js`, `css/styles.css`, `js/app.js`, `js/sync-ui.js`)
+- Typography: `Inter` (`--font-sans`) for crisp Vietnamese readability paired with tabular `JetBrains Mono` (`--font-mono` / `--font-pixel`) for timers (`MM:SS`), day numbers, `Ctrl+K`, zoom badge, and HUD metadata (never using ambiguous pixel display glyphs).
+- Full-screen Frosted Glass: `#pixel-bg-canvas` (`position: fixed; inset: 0; z-index: 0; object-fit: cover; image-rendering: pixelated`) renders the living pixel world across the full viewport while `#app-header`, `#sidebar`, calendar grids, `#ai-dock`, `#status-bar`, modals, and Focus HUD float above in translucent frosted glass (`backdrop-filter: blur(...)`). `html` and `body` lock strictly to `100dvh` with `overflow: hidden`, and `.sr-only` pins to `top: 0; left: 0` inside relative containers so zero blank vertical scroll void can occur.
+- Peek World (`P` / `#btn-peek-world` "Ngắm cảnh"): toggles `body.peek-world` to smoothly fade out calendar chrome and reveal the full unobstructed pixel world with a floating `#pixel-peek-bar` exit pill.
 - Crisp 16×16 SVG icons (`Cal.icons.svg` / `renderInto` / `has` / `list`) use `shape-rendering="crispEdges"` and integer `<rect>` geometry across header, sidebar, views, modals, AI dock, and sync status.
-- Themes & Seasons: `data-theme="dark|light"` and `data-season="spring|summer|autumn|winter"` on `<html>`.
+- Themes & Seasons: `data-theme="dark|light"` and `data-season="spring|summer|autumn|winter"` on `<html>`; single-row desktop header (`~49px`) at `>= 1200px`.
 
 ### Living Pixel Sanctuary (`js/pixel-world.js`)
-- Renders a `208×104` virtual canvas (`imageSmoothingEnabled = false`, `image-rendering: pixelated`) depicting sky, woodland horizon, oaks/pines, white-barked birches, reeds, winding path, central pond, cabin with chimney/window, and campfire ring.
+- Renders a `480×270` 16:9 virtual canvas (`imageSmoothingEnabled = false`, `image-rendering: pixelated`, ~24fps studio pixel cadence) mounted full-screen on `#pixel-bg-canvas`.
+- Combines `@asynkimo` per-pixel `stageThreshold` seasonal transitions & BFS `shoreDistance` inward lake freezing (retaining a reflective central mirror pool), `pixelcore`-style computed 2D lighting (4×4 Bayer ordered dithered sky bands, jagged alpine ridges with solar/lunar rim-lighting, atmospheric valley haze, real-time rippled lake reflections, radial warm point lights for cabin windows, pier lantern, shore lanterns, and flickering campfire), and `pixelfx`-style seeded weather particles (Spring sakura petals, Summer fireflies, Autumn leaves, 3-depth Winter snowfall, chimney smoke, campfire sparks).
 - Pure testable helpers: `getSeasonForMonth(month1to12, seasonMode)`, `getDayPhase(hourFloat)` (`dawn`/`day`/`dusk`/`night` + `nightFactor` + `windowsLit`), `computePixelActive(threshold, progress)`, `computeIceFrozen(shoreDist, noise, winterProgress)`.
-- Precomputes static pixel grid layers with per-pixel `stageThreshold` (canopy/edges transition first) and pond `shoreDistance` + deterministic hash noise. `seasonProgress` smoothly animates `0 → 1` on season/month transitions (snaps to `1` under `prefers-reduced-motion: reduce`).
-- Multi-instance safe (`mount(canvasEl, opts)` / `createScene(opts)` returning `{ setState, destroy, renderNow }`) so sidebar `#sanctuary-canvas` (`1×` `208×104`) and Focus Mode `#focus-canvas` (integer-scaled) run independently.
-- Reactive hooks: `habitDoneCount` blooms wildflowers along the pond bank and lights warm bank lanterns when all habits are complete; `focusActive: true` ignites flickering campfire flames and rising chimney smoke.
+- Supports `seasonMode` (`auto|spring|summer|autumn|winter`), `timeMode` (`auto|dawn|day|dusk|night`, harmonizing `auto` with Dark/Light UI theme), `habitDoneCount` wildflowers & shore lanterns, `focusActive` roaring campfire & chimney smoke, and `prefers-reduced-motion: reduce`.
 
 ### Vietnamese Lunar Calendar (`js/lunar.js`)
 - Offline Ho Ngoc Duc astronomical calculation (`TIMEZONE = 7` GMT+7) supporting leap months.
@@ -141,8 +142,8 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - `computeCategoryBreakdown(events, categories, hiddenCategories)`: aggregates scheduled minutes (treating `allDay` as 480m and splitting multi-day/overnight ranges accurately) and percentages per category.
 
 ### Zen Focus Mode & Web Audio (`js/focus.js` + `js/audio.js`)
-- `Cal.focus` (`#focus-overlay`, opened via `F`, `#btn-focus`, or Command Palette): renders expanded `Cal.pixelWorld` (`focusActive: true`), offers `25p` Pomodoro / `50p` Deep Work / `Theo sự kiện` timer modes, soundscape mixer, `soundSfx` toggle, and `#focus-notes`. Completing or finishing with `>= 60s` elapsed logs minutes via `Cal.store.logFocusMinutes(todayISO, mins)` and plays `Cal.audio.playSfx("chime")`.
-- `Cal.audio`: procedural Web Audio API soundscapes (`rain`, `campfire`, `brown` noise) muted by default, plus short synthesized micro-SFX (`check`, `drop`, `chime`) gated by `settings.soundSfx`. Safely no-ops in headless/Node environments without `AudioContext`.
+- `Cal.focus` (`#focus-overlay`, opened via `F`, `#btn-focus`, or Command Palette): fades out calendar chrome (`body.focus-mode-open`) and notifies `onFocusChange(true)` so the full-screen `#pixel-bg-canvas` shines unobstructed with roaring campfire and chimney smoke, floating translucent frosted-glass HUD panels (with a "Thu gọn bảng" minimal toggle), `25p` Pomodoro / `50p` Deep Work / `Theo sự kiện` timer modes in crisp tabular `JetBrains Mono`, 3-channel soundscape mixer (`input` + `change` listeners), `soundSfx` toggle, and `#focus-notes`. Completing or finishing with `>= 60s` elapsed logs minutes via `Cal.store.logFocusMinutes(todayISO, mins)` and plays `Cal.audio.playSfx("chime")`.
+- `Cal.audio`: procedural Web Audio API soundscapes (`rain`, `campfire` + crackle bursts, `brown` noise) muted by default, ramping the real `GainNode.gain` (`AudioParam`) live on every channel adjustment, plus short synthesized micro-SFX (`check`, `drop`, `chime`) gated by `settings.soundSfx`. Safely no-ops in headless/Node environments without `AudioContext`.
 
 ### Command Palette (`js/cmdk.js`)
 - Global `Ctrl+K` / `Cmd+K` and `#btn-cmdk` trigger opening `#cmdk-overlay`.
@@ -168,10 +169,10 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - **Quota / Save Rollback**: all mutating store methods (`createEvent`, `updateEvent`, `deleteEvent`, `excludeOccurrence`, `unexcludeOccurrence`, `restoreEvent`, `importEvents`, `setSettings`, `addHabit`/`updateHabit`/`deleteHabit`/`toggleHabitLog`, `addTask`/`updateTask`/`deleteTask`/`toggleTaskCompleted`/`scheduleTask`, `toggleEventCompleted`, `addCountdown`/`updateCountdown`/`deleteCountdown`, `logFocusMinutes`) capture `snapshotState()`/`snapshotSettings()` before mutating and restore on `save() === false` without calling `notify()`.
 - **Modal & Interactions**: single `#modal-root` with focus trap & ARIA validation; `interactions.js` handles pointer drag create/move/resize, 300ms touch long-press (canceling if moved `>10px` to preserve mobile scroll), and task drag-to-timeblock.
 - **Month navigation**: `app.js monthStepDate(from, delta)` lands on day 1 of the target month (or today if current month) to avoid `31/1 → 28/2 → 28/3` drift.
-- **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height, sticky `.tg-timecol`, responsive Pixel Sanctuary `2:1` frame, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
+- **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height with zero document overflow, sticky `.tg-timecol`, full-screen `#pixel-bg-canvas`, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
 
 ## Testing
-- Run `node tests/run.js` (no npm, no browser required): **295 passing tests** (`pass=295 fail=0 known-failing=0 known-passed=0`).
+- Run `node tests/run.js` (no npm, no browser required): **296 passing tests** (`pass=296 fail=0 known-failing=0 known-passed=0`).
 - `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 19 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
 - `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 

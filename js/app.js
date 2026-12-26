@@ -4,6 +4,7 @@
 
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
+  const VALID_TIMES = ["auto", "dawn", "day", "dusk", "night"];
   const SEASON_LABELS = {
     spring: "Xuân",
     summer: "Hạ",
@@ -19,8 +20,11 @@
     theme: "dark",
     showLunar: true,
     seasonMode: "auto",
+    timeMode: "auto",
     searchQuery: "",
-    sanctuaryCollapsed: false
+    sanctuaryCollapsed: false,
+    focusActive: false,
+    peekWorld: false
   };
 
   let updateHeaderAria = null; // gán trong init() (cần các phần tử header); renderAll gọi lại mỗi lần render
@@ -80,11 +84,15 @@
     const effective = getEffectiveSeason();
     document.documentElement.dataset.season = effective;
     const labelEl = document.getElementById("sanctuary-season-label");
+    const seasonName = SEASON_LABELS[effective] || effective;
     if (labelEl) {
-      const seasonName = SEASON_LABELS[effective] || effective;
       labelEl.textContent = state.seasonMode === "auto"
-        ? ("Tự động · " + seasonName)
+        ? ("Nền · " + seasonName)
         : ("Mùa " + seasonName);
+    }
+    const peekLabel = document.getElementById("peek-scene-label");
+    if (peekLabel) {
+      peekLabel.textContent = "Sanctuary · Mùa " + seasonName;
     }
     const bar = document.getElementById("sanctuary-season-bar");
     if (bar) {
@@ -93,6 +101,26 @@
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-pressed", active ? "true" : "false");
       });
+    }
+    const timeBar = document.getElementById("sanctuary-time-bar");
+    if (timeBar) {
+      timeBar.querySelectorAll("[data-time-btn]").forEach(function (btn) {
+        const active = btn.getAttribute("data-time-btn") === state.timeMode;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+  }
+
+  function setPeekWorld(next) {
+    state.peekWorld = Boolean(next);
+    if (document.body) {
+      document.body.classList.toggle("peek-world", state.peekWorld);
+    }
+    const peekBar = document.getElementById("pixel-peek-bar");
+    if (peekBar) {
+      peekBar.classList.toggle("hidden", !state.peekWorld);
+      peekBar.setAttribute("aria-hidden", state.peekWorld ? "false" : "true");
     }
   }
 
@@ -117,10 +145,12 @@
     sanctuaryController.setState({
       month: state.currentDate.getMonth() + 1,
       seasonMode: state.seasonMode,
+      timeMode: state.timeMode,
+      theme: state.theme,
       hourFloat: now.getHours() + now.getMinutes() / 60,
       habitDoneCount: stats.habitDoneCount,
       habitTotalCount: stats.habitTotalCount,
-      focusActive: false
+      focusActive: state.focusActive
     });
   }
 
@@ -433,14 +463,16 @@
       if (!narrowMedia.matches) closeSidebarDrawer();
     });
 
-    // Mount Pixel Sanctuary diorama
-    const sanctuaryCanvas = document.getElementById("sanctuary-canvas");
+    // Mount Full-Screen Pixel Sanctuary Background
+    const sanctuaryCanvas = document.getElementById("pixel-bg-canvas") || document.getElementById("sanctuary-canvas");
     if (sanctuaryCanvas && Cal.pixelWorld && typeof Cal.pixelWorld.mount === "function") {
       const now = new Date();
       const stats = getTodayHabitStats();
       sanctuaryController = Cal.pixelWorld.mount(sanctuaryCanvas, {
         month: state.currentDate.getMonth() + 1,
         seasonMode: state.seasonMode,
+        timeMode: state.timeMode,
+        theme: state.theme,
         hourFloat: now.getHours() + now.getMinutes() / 60,
         habitDoneCount: stats.habitDoneCount,
         habitTotalCount: stats.habitTotalCount,
@@ -448,7 +480,7 @@
       });
     }
 
-    // Sanctuary collapse toggle & season bar
+    // Sanctuary collapse toggle, peek world, season & time bars
     const sanctuaryCard = document.getElementById("sanctuary-card");
     const btnSanctuaryToggle = document.getElementById("btn-sanctuary-toggle");
     if (sanctuaryCard && btnSanctuaryToggle) {
@@ -456,6 +488,18 @@
         state.sanctuaryCollapsed = !state.sanctuaryCollapsed;
         sanctuaryCard.classList.toggle("collapsed", state.sanctuaryCollapsed);
         btnSanctuaryToggle.setAttribute("aria-expanded", state.sanctuaryCollapsed ? "false" : "true");
+      });
+    }
+    const btnPeekWorld = document.getElementById("btn-peek-world");
+    if (btnPeekWorld) {
+      btnPeekWorld.addEventListener("click", function () {
+        setPeekWorld(!state.peekWorld);
+      });
+    }
+    const btnPeekExit = document.getElementById("btn-peek-exit");
+    if (btnPeekExit) {
+      btnPeekExit.addEventListener("click", function () {
+        setPeekWorld(false);
       });
     }
     const seasonBar = document.getElementById("sanctuary-season-bar");
@@ -468,6 +512,17 @@
         state.seasonMode = mode;
         syncSanctuaryWorld();
         if (!Cal.store.isReadOnly()) saveSettings();
+      });
+    }
+    const timeBar = document.getElementById("sanctuary-time-bar");
+    if (timeBar) {
+      timeBar.addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-time-btn]");
+        if (!btn) return;
+        const mode = btn.getAttribute("data-time-btn");
+        if (VALID_TIMES.indexOf(mode) === -1) return;
+        state.timeMode = mode;
+        syncSanctuaryWorld();
       });
     }
 
@@ -573,6 +628,7 @@
       btnTheme.addEventListener("click", function () {
         state.theme = state.theme === "light" ? "dark" : "light";
         applyTheme();
+        syncSanctuaryWorld();
         saveSettings();
       });
     }
@@ -601,8 +657,18 @@
           const s = Cal.store.getSettings();
           return {
             month: state.currentDate.getMonth() + 1,
-            seasonMode: s.seasonMode || state.seasonMode || "auto"
+            seasonMode: s.seasonMode || state.seasonMode || "auto",
+            timeMode: state.timeMode,
+            theme: state.theme
           };
+        },
+        onFocusChange: function (isOpen) {
+          state.focusActive = Boolean(isOpen);
+          if (state.focusActive && state.peekWorld) setPeekWorld(false);
+          if (document.body) {
+            document.body.classList.toggle("focus-mode-open", state.focusActive);
+          }
+          syncSanctuaryWorld();
         }
       });
     }
@@ -690,15 +756,23 @@
       });
     }
 
-    // Global keyboard shortcuts (T, M, W, D, A, F, ArrowLeft/K, ArrowRight/J, C, /, ?)
+    // Global keyboard shortcuts (T, M, W, D, A, F, P, ArrowLeft/K, ArrowRight/J, C, /, ?)
     document.addEventListener("keydown", function (e) {
+      if (state.peekWorld && (e.key === "Escape" || e.key.toLowerCase() === "p")) {
+        e.preventDefault();
+        setPeekWorld(false);
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isAnyOverlayOpen()) return;
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
       const key = e.key;
       const lower = key.toLowerCase();
-      if (lower === "t") {
+      if (lower === "p") {
+        e.preventDefault();
+        setPeekWorld(!state.peekWorld);
+      } else if (lower === "t") {
         e.preventDefault();
         state.currentDate = new Date();
         renderAll();

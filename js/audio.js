@@ -9,10 +9,10 @@
   };
 
   const CHANNEL_GAINS = {
-    rain: 0.45,
-    campfire: 0.65,
-    campfireCrackle: 0.35,
-    brown: 0.55
+    rain: 0.55,
+    campfire: 0.72,
+    campfireCrackle: 0.52,
+    brown: 0.58
   };
 
   const RAMP_SEC = 0.08;
@@ -72,6 +72,12 @@
 
   function rampGain(param, target, durationSec) {
     if (!ctx || !param) return;
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      try {
+        const p = ctx.resume();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      } catch (e) {}
+    }
     const now = ctx.currentTime;
     const dur = typeof durationSec === "number" ? durationSec : RAMP_SEC;
     try {
@@ -241,7 +247,7 @@
       filter.Q.setValueAtTime(2.0 + Math.random() * 1.5, now);
 
       const burstGain = ctx.createGain();
-      const peak = 0.18 + Math.random() * 0.25;
+      const peak = 0.28 + Math.random() * 0.36;
       burstGain.gain.setValueAtTime(0, now);
       burstGain.gain.linearRampToValueAtTime(peak, now + 0.003);
       burstGain.gain.linearRampToValueAtTime(0, now + dur);
@@ -324,7 +330,7 @@
 
     const campfireLowpass = audioCtx.createBiquadFilter();
     campfireLowpass.type = "lowpass";
-    campfireLowpass.frequency.setValueAtTime(120, now);
+    campfireLowpass.frequency.setValueAtTime(165, now);
     campfireLowpass.Q.setValueAtTime(0.85, now);
 
     const campfireGain = audioCtx.createGain();
@@ -381,10 +387,10 @@
 
   function applyChannelGains() {
     if (!graph) return;
-    rampGain(graph.rain.gain, volumes.rain * CHANNEL_GAINS.rain, RAMP_SEC);
-    rampGain(graph.campfire.gain, volumes.campfire * CHANNEL_GAINS.campfire, RAMP_SEC);
-    rampGain(graph.campfire.crackleGain, volumes.campfire * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
-    rampGain(graph.brown.gain, volumes.brown * CHANNEL_GAINS.brown, RAMP_SEC);
+    rampGain(graph.rain.gain.gain, volumes.rain * CHANNEL_GAINS.rain, RAMP_SEC);
+    rampGain(graph.campfire.gain.gain, volumes.campfire * CHANNEL_GAINS.campfire, RAMP_SEC);
+    rampGain(graph.campfire.crackleGain.gain, volumes.campfire * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+    rampGain(graph.brown.gain.gain, volumes.brown * CHANNEL_GAINS.brown, RAMP_SEC);
   }
 
   function setMasterEnabled(enabled) {
@@ -450,12 +456,12 @@
 
     if (graph && ctx) {
       if (channel === "rain") {
-        rampGain(graph.rain.gain, clamped * CHANNEL_GAINS.rain, RAMP_SEC);
+        rampGain(graph.rain.gain.gain, clamped * CHANNEL_GAINS.rain, RAMP_SEC);
       } else if (channel === "campfire") {
-        rampGain(graph.campfire.gain, clamped * CHANNEL_GAINS.campfire, RAMP_SEC);
-        rampGain(graph.campfire.crackleGain, clamped * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+        rampGain(graph.campfire.gain.gain, clamped * CHANNEL_GAINS.campfire, RAMP_SEC);
+        rampGain(graph.campfire.crackleGain.gain, clamped * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
       } else if (channel === "brown") {
-        rampGain(graph.brown.gain, clamped * CHANNEL_GAINS.brown, RAMP_SEC);
+        rampGain(graph.brown.gain.gain, clamped * CHANNEL_GAINS.brown, RAMP_SEC);
       }
     }
 

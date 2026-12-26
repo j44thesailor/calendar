@@ -4443,6 +4443,71 @@ test("Audio: default muted, setChannelVolume clamping, and playSfx safe no-op wi
   Cal.audio.setMasterEnabled(false);
 });
 
+test("Audio regression: setChannelVolume updates AudioParam (gainNode.gain), not GainNode expando", function () {
+  const { Cal, window } = fresh(EMPTY);
+  const createdGains = [];
+  function FakeParam(initial) {
+    this.value = initial || 0;
+    this.ramps = [];
+  }
+  FakeParam.prototype.cancelScheduledValues = function () {};
+  FakeParam.prototype.setValueAtTime = function (v) { this.value = v; };
+  FakeParam.prototype.linearRampToValueAtTime = function (v) { this.ramps.push(v); this.value = v; };
+
+  function FakeAudioContext() {
+    this.currentTime = 1.0;
+    this.sampleRate = 44100;
+    this.state = "running";
+    this.destination = {};
+  }
+  FakeAudioContext.prototype.resume = function () { return Promise.resolve(); };
+  FakeAudioContext.prototype.createGain = function () {
+    const g = { gain: new FakeParam(1), connect: function () {}, disconnect: function () {} };
+    createdGains.push(g);
+    return g;
+  };
+  FakeAudioContext.prototype.createBuffer = function (ch, len) {
+    return {
+      duration: len / 44100,
+      getChannelData: function () { return new Float32Array(len); }
+    };
+  };
+  FakeAudioContext.prototype.createBufferSource = function () {
+    return { buffer: null, loop: false, connect: function () {}, start: function () {}, stop: function () {}, disconnect: function () {} };
+  };
+  FakeAudioContext.prototype.createBiquadFilter = function () {
+    return { type: "lowpass", frequency: new FakeParam(1000), Q: new FakeParam(1), connect: function () {}, disconnect: function () {} };
+  };
+  FakeAudioContext.prototype.createOscillator = function () {
+    return { type: "sine", frequency: new FakeParam(1), connect: function () {}, start: function () {}, stop: function () {}, disconnect: function () {} };
+  };
+
+  window.AudioContext = FakeAudioContext;
+  Cal.audio.setMasterEnabled(true);
+  // Gains order in buildGraph: [0] master, [1] dropletGain, [2] rainLfoGain, [3] rainGain, [4] campfireGain, [5] crackleGain, [6] brownGain
+  const rainGain = createdGains[3];
+  const campfireGain = createdGains[4];
+  const crackleGain = createdGains[5];
+  const brownGain = createdGains[6];
+
+  Cal.audio.setChannelVolume("rain", 0.9);
+  assert(rainGain.gain.ramps.length > 0 && rainGain.gain.value > 0.45, "rain GainNode.gain ramped");
+  assertEqual(rainGain.value, undefined, "no expando set on rain GainNode");
+
+  Cal.audio.setChannelVolume("rain", 0);
+  assertEqual(rainGain.gain.value, 0, "rain GainNode.gain mutes cleanly to 0");
+
+  Cal.audio.setChannelVolume("campfire", 0.8);
+  assert(campfireGain.gain.ramps.length > 0 && crackleGain.gain.ramps.length > 0, "campfire + crackle GainNode.gain ramped");
+  assertEqual(campfireGain.value, undefined, "no expando set on campfire GainNode");
+
+  Cal.audio.setChannelVolume("brown", 1.0);
+  assert(brownGain.gain.ramps.length > 0 && brownGain.gain.value > 0.5, "brown GainNode.gain ramped");
+  assertEqual(brownGain.value, undefined, "no expando set on brown GainNode");
+
+  Cal.audio.setMasterEnabled(false);
+});
+
 // ---------- Cal.views (zoom, spanning bars, lunar, task checkbox, AI ghost preview) ----------
 test("Views: setHourHeight clamping + live HOUR_HEIGHT, multi-day spanning bars, lunar badges, task check, AI ghosts", function () {
   const { Cal, document } = fresh(EMPTY);

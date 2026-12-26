@@ -9,11 +9,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
+  <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
+  <div id="pixel-peek-bar" class="pixel-peek-bar hidden" aria-hidden="true">
+    <span id="peek-scene-label" class="peek-scene-label">Sanctuary</span>
+    <button id="btn-peek-exit" class="btn btn-primary btn-xs" type="button">Quay lại lịch (Esc)</button>
+  </div>
   <header id="app-header">
     <button id="btn-sidebar" class="icon-btn" type="button" title="Thu gọn thanh bên" aria-label="Thu gọn thanh bên" data-icon="menu" data-icon-size="16"></button>
     <button id="btn-today" class="btn" type="button">Hôm nay</button>
@@ -67,16 +71,16 @@
         <span class="brand-sub">Sanctuary · Life OS</span>
       </div>
 
-      <section id="sanctuary-card" class="sanctuary-card" aria-label="Pixel Sanctuary">
+      <section id="sanctuary-card" class="sanctuary-card" aria-label="Điều khiển khung cảnh nền Pixel">
         <div class="sanctuary-header">
           <span id="sanctuary-season-label" class="sanctuary-season-label">Tự động</span>
-          <button id="btn-sanctuary-toggle" class="icon-btn icon-btn-xs sanctuary-toggle-btn" type="button" title="Thu gọn / mở rộng Pixel Sanctuary" aria-label="Thu gọn / mở rộng Pixel Sanctuary" aria-expanded="true" data-icon="chevron-down" data-icon-size="12"></button>
+          <div class="sanctuary-header-actions">
+            <button id="btn-peek-world" class="btn btn-xs sanctuary-peek-btn" type="button" title="Ẩn lịch để ngắm trọn nền Pixel (P)" aria-label="Ẩn lịch để ngắm trọn nền Pixel">Ngắm cảnh</button>
+            <button id="btn-sanctuary-toggle" class="icon-btn icon-btn-xs sanctuary-toggle-btn" type="button" title="Thu gọn / mở rộng điều khiển nền" aria-label="Thu gọn / mở rộng điều khiển nền" aria-expanded="true" data-icon="chevron-down" data-icon-size="12"></button>
+          </div>
         </div>
         <div class="sanctuary-body">
-          <div class="sanctuary-canvas-wrap">
-            <canvas id="sanctuary-canvas" width="208" height="104" aria-label="Khung cảnh Pixel Sanctuary theo mùa và thói quen"></canvas>
-          </div>
-          <div id="sanctuary-season-bar" class="sanctuary-season-bar" role="group" aria-label="Chọn mùa Pixel Sanctuary">
+          <div id="sanctuary-season-bar" class="sanctuary-season-bar" role="group" aria-label="Chọn mùa nền Pixel">
             <button type="button" class="sanctuary-season-btn" data-season-btn="auto" title="Mùa tự động theo tháng" aria-label="Mùa tự động" aria-pressed="true">
               <span class="season-btn-icon" data-icon="spark" data-icon-size="12" aria-hidden="true"></span>
               <span class="season-btn-txt">Auto</span>
@@ -97,6 +101,13 @@
               <span class="season-btn-icon" data-icon="snowflake" data-icon-size="12" aria-hidden="true"></span>
               <span class="season-btn-txt">Đông</span>
             </button>
+          </div>
+          <div id="sanctuary-time-bar" class="sanctuary-time-bar" role="group" aria-label="Chọn thời điểm ánh sáng nền">
+            <button type="button" class="sanctuary-time-btn active" data-time-btn="auto" aria-pressed="true">Auto</button>
+            <button type="button" class="sanctuary-time-btn" data-time-btn="dawn" aria-pressed="false">Sáng</button>
+            <button type="button" class="sanctuary-time-btn" data-time-btn="day" aria-pressed="false">Trưa</button>
+            <button type="button" class="sanctuary-time-btn" data-time-btn="dusk" aria-pressed="false">Chiều</button>
+            <button type="button" class="sanctuary-time-btn" data-time-btn="night" aria-pressed="false">Đêm</button>
           </div>
         </div>
       </section>

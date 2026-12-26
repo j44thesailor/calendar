@@ -2,34 +2,49 @@
   "use strict";
   const Cal = (window.Cal = window.Cal || {});
 
-  const VIRTUAL_W = 208;
-  const VIRTUAL_H = 104;
+  // 16:9 HD pixel-art virtual canvas (Celeste / Pixelcore standard)
+  const VIRTUAL_W = 480;
+  const VIRTUAL_H = 270;
   const PIXEL_COUNT = VIRTUAL_W * VIRTUAL_H;
-  const TRANSITION_MS = 1400;
+  const HORIZON_Y = 162;
+  const TRANSITION_MS = 1600;
+  const FRAME_INTERVAL_MS = 42; // ~24fps crisp studio pixel cadence
 
   // Layer IDs
   const L_SKY = 0;
-  const L_HORIZON = 1;
-  const L_MEADOW = 2;
-  const L_TRAIL = 3;
-  const L_POND = 4;
-  const L_ROCK = 5;
-  const L_TRUNK = 6;
-  const L_BIRCH = 7;
-  const L_OAK = 8;
-  const L_PINE = 9;
-  const L_BUSH = 10;
-  const L_REED = 11;
+  const L_MTN_FAR = 1;
+  const L_MTN_MID = 2;
+  const L_DIST_PINE = 3;
+  const L_LAKE = 4;
+  const L_BANK = 5;
+  const L_ROCK = 6;
+  const L_PIER = 7;
+  const L_TRUNK = 8;
+  const L_BIRCH = 9;
+  const L_FOLIAGE = 10;
+  const L_PINE = 11;
   const L_CABIN_WALL = 12;
   const L_CABIN_ROOF = 13;
   const L_CABIN_CHIMNEY = 14;
-  const L_CABIN_WINDOW = 15;
+  const L_CABIN_WIN = 15;
   const L_FIRE_STONE = 16;
   const L_FIRE_WOOD = 17;
-  const L_LANTERN_POST = 18;
-  const L_LANTERN_BULB = 19;
+  const L_LANTERN = 18;
+  const L_REED = 19;
+  const L_FG_SILH = 20;
 
-  // Deterministic integer spatial hash -> [0, 1)
+  // 4x4 Bayer ordered dither matrix normalized to [-0.5, 0.5)
+  const BAYER4 = new Float32Array([
+    0 / 16 - 0.5,  8 / 16 - 0.5,  2 / 16 - 0.5, 10 / 16 - 0.5,
+   12 / 16 - 0.5,  4 / 16 - 0.5, 14 / 16 - 0.5,  6 / 16 - 0.5,
+    3 / 16 - 0.5, 11 / 16 - 0.5,  1 / 16 - 0.5,  9 / 16 - 0.5,
+   15 / 16 - 0.5,  7 / 16 - 0.5, 13 / 16 - 0.5,  5 / 16 - 0.5
+  ]);
+
+  function bayerAt(x, y) {
+    return BAYER4[((y & 3) << 2) | (x & 3)];
+  }
+
   function hash01(x, y, seed) {
     let h = ((x * 374761393) + (y * 668265263) + ((seed || 0) * 1442695041)) | 0;
     h = ((h ^ (h >>> 13)) * 1274126177) | 0;
@@ -46,7 +61,7 @@
   }
 
   function packRGB(r, g, b) {
-    return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
+    return ((clamp(r | 0, 0, 255)) << 16) | ((clamp(g | 0, 0, 255)) << 8) | clamp(b | 0, 0, 255);
   }
 
   function mixRGB(c1, c2, t) {
@@ -54,6 +69,14 @@
     const g = Math.round(((c1 >> 8) & 255) + (((c2 >> 8) & 255) - ((c1 >> 8) & 255)) * t);
     const b = Math.round((c1 & 255) + ((c2 & 255) - (c1 & 255)) * t);
     return packRGB(r, g, b);
+  }
+
+  function ditherBand(stops, t, x, y) {
+    const scaled = clamp(t, 0, 0.9999) * (stops.length - 1);
+    const i0 = Math.floor(scaled);
+    const i1 = Math.min(stops.length - 1, i0 + 1);
+    const frac = scaled - i0;
+    return (frac + bayerAt(x, y) * 0.85 > 0.5) ? stops[i1] : stops[i0];
   }
 
   // --- Pure Exported Helpers ---
@@ -91,7 +114,7 @@
       return {
         phase: "dawn",
         nightFactor: clamp(lerp(0.55, 0.08, t), 0, 1),
-        windowsLit: h < 6.2
+        windowsLit: h < 6.4
       };
     }
     if (h >= 7 && h < 17) {
@@ -105,18 +128,17 @@
       const t = (h - 17) / 2.5;
       return {
         phase: "dusk",
-        nightFactor: clamp(lerp(0.08, 0.68, t), 0, 1),
-        windowsLit: h >= 17.4
+        nightFactor: clamp(lerp(0.12, 0.68, t), 0, 1),
+        windowsLit: h >= 17.2
       };
     }
-    // night: 19.5..24 or 0..5
-    let nf = 0.78;
+    let nf = 0.82;
     if (h >= 19.5 && h < 21) {
-      nf = lerp(0.68, 0.82, (h - 19.5) / 1.5);
+      nf = lerp(0.68, 0.86, (h - 19.5) / 1.5);
     } else if (h >= 3.5 && h < 5) {
-      nf = lerp(0.82, 0.55, (h - 3.5) / 1.5);
+      nf = lerp(0.86, 0.55, (h - 3.5) / 1.5);
     } else {
-      nf = 0.82;
+      nf = 0.86;
     }
     return {
       phase: "night",
@@ -135,48 +157,90 @@
     return (shoreDist + noise) <= winterProgress;
   }
 
-  // --- Palettes ---
+  // --- Curated Studio Pixel Palettes ---
 
-  const PALETTE = {
-    skySpring: [packRGB(134, 196, 232), packRGB(172, 220, 242), packRGB(205, 235, 245)],
-    skySummer: [packRGB(92, 168, 228), packRGB(136, 198, 238), packRGB(178, 222, 246)],
-    skyAutumn: [packRGB(122, 166, 204), packRGB(176, 188, 202), packRGB(218, 196, 174)],
-    skyWinter: [packRGB(82, 108, 148), packRGB(118, 146, 184), packRGB(156, 182, 214)],
-    skyNight: [packRGB(11, 17, 34), packRGB(18, 28, 52), packRGB(28, 40, 72)],
-
-    horizonSpring: [packRGB(54, 98, 76), packRGB(74, 124, 92)],
-    horizonSummer: [packRGB(38, 84, 62), packRGB(54, 106, 74)],
-    horizonAutumn: [packRGB(82, 76, 56), packRGB(122, 88, 56)],
-    horizonWinter: [packRGB(56, 74, 102), packRGB(84, 106, 138)],
-
-    meadowSpring: [packRGB(64, 132, 68), packRGB(86, 162, 82), packRGB(116, 188, 96)],
-    meadowSummer: [packRGB(46, 110, 56), packRGB(66, 136, 68), packRGB(92, 164, 82)],
-    meadowAutumn: [packRGB(84, 106, 56), packRGB(128, 122, 58), packRGB(166, 132, 64)],
-    meadowWinter: [packRGB(122, 146, 184), packRGB(159, 180, 217), packRGB(244, 248, 255)], // #9FB4D9 / #F4F8FF
-
-    trailSpring: [packRGB(126, 98, 72), packRGB(156, 126, 94), packRGB(178, 148, 114)],
-    trailSummer: [packRGB(132, 102, 74), packRGB(164, 130, 96), packRGB(188, 156, 118)],
-    trailAutumn: [packRGB(118, 88, 66), packRGB(146, 112, 82), packRGB(168, 134, 96)],
-    trailWinter: [packRGB(110, 102, 116), packRGB(159, 180, 217), packRGB(234, 242, 252)],
-
-    pondSpring: [packRGB(46, 106, 132), packRGB(64, 134, 162), packRGB(92, 164, 188)],
-    pondSummer: [packRGB(38, 96, 134), packRGB(56, 128, 168), packRGB(84, 162, 196)],
-    pondAutumn: [packRGB(48, 88, 112), packRGB(68, 112, 134), packRGB(94, 136, 152)],
-    pondWinterOpen: [packRGB(64, 106, 140), packRGB(90, 133, 168), packRGB(114, 156, 188)], // #5A85A8
-    pondIce: [packRGB(158, 196, 220), packRGB(184, 215, 232), packRGB(217, 238, 247)], // #B8D7E8 / #D9EEF7
-
-    oakSpring: [packRGB(42, 92, 54), packRGB(66, 134, 72), packRGB(104, 174, 92), packRGB(246, 182, 204)],
-    oakSummer: [packRGB(28, 74, 48), packRGB(46, 106, 62), packRGB(74, 144, 78), packRGB(112, 176, 94)],
-    oakAutumn: [packRGB(92, 46, 38), packRGB(201, 74, 56), packRGB(224, 144, 60), packRGB(240, 194, 84)], // #C94A38 #E0903C #F0C254
-    oakWinter: [packRGB(36, 54, 74), packRGB(64, 88, 114), packRGB(159, 180, 217), packRGB(244, 248, 255)],
-
-    pineSpring: [packRGB(28, 68, 52), packRGB(44, 96, 68), packRGB(68, 128, 86)],
-    pineSummer: [packRGB(22, 58, 46), packRGB(36, 86, 60), packRGB(56, 116, 76)],
-    pineAutumn: [packRGB(28, 62, 48), packRGB(44, 88, 62), packRGB(72, 114, 74)],
-    pineWinter: [packRGB(28, 46, 64), packRGB(52, 74, 98), packRGB(159, 180, 217), packRGB(244, 248, 255)]
+  const SKY_RAMPS = {
+    night: [
+      packRGB(8, 12, 26),
+      packRGB(13, 21, 44),
+      packRGB(21, 34, 66),
+      packRGB(31, 50, 88),
+      packRGB(46, 70, 108)
+    ],
+    dusk: [
+      packRGB(20, 18, 46),
+      packRGB(52, 34, 72),
+      packRGB(118, 52, 82),
+      packRGB(196, 94, 72),
+      packRGB(246, 174, 96)
+    ],
+    dawn: [
+      packRGB(26, 36, 68),
+      packRGB(64, 82, 126),
+      packRGB(142, 114, 146),
+      packRGB(220, 152, 134),
+      packRGB(248, 206, 152)
+    ],
+    daySpring: [
+      packRGB(66, 134, 198),
+      packRGB(106, 172, 224),
+      packRGB(154, 206, 238),
+      packRGB(198, 230, 246),
+      packRGB(228, 244, 250)
+    ],
+    daySummer: [
+      packRGB(46, 114, 188),
+      packRGB(86, 154, 218),
+      packRGB(134, 194, 236),
+      packRGB(184, 222, 246),
+      packRGB(218, 240, 252)
+    ],
+    dayAutumn: [
+      packRGB(78, 114, 158),
+      packRGB(124, 152, 182),
+      packRGB(178, 186, 198),
+      packRGB(222, 204, 184),
+      packRGB(242, 222, 194)
+    ],
+    dayWinter: [
+      packRGB(70, 96, 134),
+      packRGB(106, 134, 168),
+      packRGB(148, 174, 202),
+      packRGB(192, 212, 232),
+      packRGB(224, 236, 248)
+    ]
   };
 
-  // --- Static Geometry & Precomputation ---
+  // Curated foliage & terrain ramps (4 shades: deep shadow, shadow, mid, highlight, accent/blossom)
+  const FOLIAGE_RAMP = {
+    spring: [packRGB(20, 46, 38), packRGB(38, 80, 54), packRGB(74, 128, 72), packRGB(122, 176, 98), packRGB(244, 172, 196)],
+    summer: [packRGB(14, 38, 34), packRGB(28, 68, 48), packRGB(52, 108, 62), packRGB(94, 154, 78), packRGB(132, 186, 96)],
+    autumn: [packRGB(42, 24, 30), packRGB(106, 42, 38), packRGB(184, 74, 46), packRGB(224, 138, 54), packRGB(244, 196, 86)],
+    winter: [packRGB(18, 30, 48), packRGB(38, 56, 80), packRGB(112, 138, 172), packRGB(176, 200, 228), packRGB(242, 248, 255)]
+  };
+
+  const PINE_RAMP = {
+    spring: [packRGB(14, 34, 34), packRGB(26, 58, 50), packRGB(46, 90, 68), packRGB(78, 128, 86)],
+    summer: [packRGB(12, 30, 32), packRGB(22, 52, 46), packRGB(38, 82, 62), packRGB(64, 114, 78)],
+    autumn: [packRGB(16, 34, 34), packRGB(30, 56, 48), packRGB(52, 82, 62), packRGB(84, 110, 74)],
+    winter: [packRGB(14, 24, 40), packRGB(30, 46, 68), packRGB(154, 180, 214), packRGB(242, 248, 255)]
+  };
+
+  const BANK_RAMP = {
+    spring: [packRGB(24, 52, 40), packRGB(48, 92, 54), packRGB(82, 134, 68), packRGB(118, 168, 84)],
+    summer: [packRGB(20, 44, 36), packRGB(38, 78, 48), packRGB(66, 114, 60), packRGB(98, 148, 74)],
+    autumn: [packRGB(38, 36, 30), packRGB(76, 68, 42), packRGB(122, 98, 50), packRGB(162, 124, 62)],
+    winter: [packRGB(64, 82, 114), packRGB(126, 152, 188), packRGB(192, 212, 236), packRGB(244, 248, 255)]
+  };
+
+  const ICE_PALETTE = [
+    packRGB(132, 170, 202),
+    packRGB(168, 204, 228),
+    packRGB(206, 230, 244),
+    packRGB(238, 248, 255)
+  ];
+
+  // --- Static World Geometry & Computed Lighting Buffers ---
 
   function buildStaticWorld() {
     const layer = new Uint8Array(PIXEL_COUNT);
@@ -187,17 +251,17 @@
     const stageThreshold = new Float32Array(PIXEL_COUNT);
     const shoreDist = new Float32Array(PIXEL_COUNT);
     const noise = new Float32Array(PIXEL_COUNT);
-    const clusterShade = new Uint8Array(PIXEL_COUNT); // 0=deep shadow, 1=mid, 2=highlight, 3=blossom/tip
-
-    // Track pond mask for exact shoreDistance BFS
+    const rimLight = new Float32Array(PIXEL_COUNT); // 0..1 solar/lunar rim-light mask (Pixelcore!)
     const pondMask = new Uint8Array(PIXEL_COUNT);
-    const shadowMask = new Uint8Array(PIXEL_COUNT);
+    const bankMask = new Uint8Array(PIXEL_COUNT);
+    const mtnFarHeight = new Int16Array(VIRTUAL_W);
+    const mtnMidHeight = new Int16Array(VIRTUAL_W);
 
     function idxOf(x, y) {
       return y * VIRTUAL_W + x;
     }
 
-    function setPx(x, y, lyr, cSp, cSu, cAu, cWi, thr, shade) {
+    function setPx(x, y, lyr, cSp, cSu, cAu, cWi, thr, rim) {
       if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) return;
       const i = y * VIRTUAL_W + x;
       layer[i] = lyr;
@@ -206,155 +270,269 @@
       autumnCol[i] = cAu;
       winterCol[i] = cWi;
       stageThreshold[i] = clamp(thr, 0.02, 0.98);
-      if (shade !== undefined) clusterShade[i] = shade;
+      if (rim !== undefined) rimLight[i] = rim;
     }
 
-    // 1. Sky + Distant Horizon + Meadow base
+    // Initialize organic pixel noise
     for (let y = 0; y < VIRTUAL_H; y++) {
-      // Wavy horizon treeline height
       for (let x = 0; x < VIRTUAL_W; x++) {
         const i = idxOf(x, y);
-        const hNoise = hash01(x, y, 7);
-        noise[i] = (hNoise - 0.5) * 0.24;
+        noise[i] = (hash01(x, y, 17) - 0.5) * 0.22;
+      }
+    }
 
-        const ridge =
-          15 +
-          Math.sin(x * 0.06) * 2.2 +
-          Math.cos(x * 0.17) * 1.6 +
-          Math.sin(x * 0.41) * 1.1;
+    // 1. Multi-plane jagged Alpine Mountain ridges (with dramatic V-notch at x=204 like Pixelcore!)
+    function ridgeWave(x, seed, scale, amp) {
+      const s = x * scale + seed;
+      const a = 1 - Math.abs(Math.sin(s));
+      const b = 1 - Math.abs(Math.sin(s * 2.13 + 1.1));
+      const c = 1 - Math.abs(Math.sin(s * 4.47 + 2.6));
+      return (a * 0.62 + b * 0.26 + c * 0.12) * amp;
+    }
 
-        if (y < Math.floor(ridge)) {
-          // Sky band with soft pixel clouds
-          const band = y < 6 ? 0 : (y < 12 ? 1 : 2);
-          const cloudWave = Math.sin(x * 0.08 + y * 0.4) + Math.cos(x * 0.035 - y * 0.2);
-          const isCloud = y >= 3 && y <= 11 && cloudWave > 1.35 && hNoise > 0.25;
-          layer[i] = L_SKY;
-          springCol[i] = isCloud ? packRGB(236, 245, 252) : PALETTE.skySpring[band];
-          summerCol[i] = isCloud ? packRGB(240, 248, 255) : PALETTE.skySummer[band];
-          autumnCol[i] = isCloud ? packRGB(238, 224, 212) : PALETTE.skyAutumn[band];
-          winterCol[i] = isCloud ? packRGB(210, 224, 242) : PALETTE.skyWinter[band];
-          stageThreshold[i] = 0.2 + hNoise * 0.6;
-        } else if (y < Math.floor(ridge + 6)) {
-          // Distant woodland horizon
-          const topEdge = y - Math.floor(ridge) < 2;
-          const shade = topEdge ? 1 : 0;
-          setPx(
-            x, y, L_HORIZON,
-            PALETTE.horizonSpring[shade],
-            PALETTE.horizonSummer[shade],
-            PALETTE.horizonAutumn[shade],
-            PALETTE.horizonWinter[shade],
-            topEdge ? 0.22 + hNoise * 0.3 : 0.55 + hNoise * 0.35,
-            shade
-          );
-        } else {
-          // Meadow terrain with organic grass patches
-          const patch = Math.sin(x * 0.09 + y * 0.14) + Math.cos(x * 0.05 - y * 0.11);
-          let gIdx = 1;
-          if (patch < -0.55 || (hNoise < 0.14 && patch < 0.2)) gIdx = 0;
-          else if (patch > 0.62 || (hNoise > 0.86 && patch > -0.2)) gIdx = 2;
-          const thr = clamp(0.18 + (1 - (patch + 2) / 4) * 0.42 + hNoise * 0.3, 0.04, 0.96);
-          setPx(
-            x, y, L_MEADOW,
-            PALETTE.meadowSpring[gIdx],
-            PALETTE.meadowSummer[gIdx],
-            PALETTE.meadowAutumn[gIdx],
-            PALETTE.meadowWinter[gIdx],
-            thr,
-            gIdx
-          );
+    const PASS_X = 204;
+    for (let x = 0; x < VIRTUAL_W; x++) {
+      const distFromPass = Math.abs(x - PASS_X);
+      const notchFactor = clamp((distFromPass - 10) / 118, 0.14, 1.0);
+      const farPeak = 138 - ridgeWave(x, 0.65, 0.011, 74) * notchFactor - Math.sin(x * 0.007) * 8;
+      mtnFarHeight[x] = Math.round(clamp(farPeak, 52, 146));
+
+      const midNotch = clamp((Math.abs(x - 198) - 22) / 145, 0.24, 1.0);
+      const midPeak = 151 - ridgeWave(x, 2.85, 0.0145, 42) * midNotch;
+      mtnMidHeight[x] = Math.round(clamp(midPeak, 98, 154));
+    }
+
+    // Paint Far Alpine Mountain Plane with clean faceted slopes, solar/lunar rim-light, and snow ridges
+    for (let x = 0; x < VIRTUAL_W; x++) {
+      const topY = mtnFarHeight[x];
+      const slopeL = (x > 2 ? mtnFarHeight[x - 2] : topY) - topY;
+      const slopeR = (x < VIRTUAL_W - 3 ? mtnFarHeight[x + 2] : topY) - topY;
+      const facingPass = x < PASS_X ? slopeR : slopeL;
+      for (let y = topY; y < HORIZON_Y; y++) {
+        const depthFromRidge = y - topY;
+        const h = hash01(x, y, 29);
+        // Clean diagonal ridge facets flowing smoothly from summit
+        const facet = Math.sin((x + (x < PASS_X ? y * 0.65 : -y * 0.65)) * 0.055);
+        const isLitSlope = facingPass > 0 || (depthFromRidge < 12 && facet > 0.22);
+        const rim = (depthFromRidge <= 2 && facingPass >= 0) ? clamp(1.0 - depthFromRidge * 0.28, 0, 1)
+          : ((depthFromRidge <= 7 && facingPass > 1) ? 0.52 : 0);
+        const snowLine = 98 + Math.sin(x * 0.07) * 7 + (h - 0.5) * 3;
+        const snowCap = (y < snowLine && depthFromRidge < 24 && (isLitSlope || depthFromRidge < 6));
+        const cSp = snowCap ? packRGB(198, 216, 236) : (isLitSlope ? packRGB(74, 96, 128) : packRGB(40, 56, 84));
+        const cSu = snowCap ? packRGB(182, 202, 224) : (isLitSlope ? packRGB(66, 88, 122) : packRGB(34, 50, 78));
+        const cAu = snowCap ? packRGB(206, 202, 212) : (isLitSlope ? packRGB(88, 88, 114) : packRGB(46, 52, 76));
+        const cWi = (depthFromRidge < 18 || (isLitSlope && y < 122)) ? packRGB(216, 232, 248) : packRGB(66, 86, 118);
+        const thr = clamp((depthFromRidge / 36) * 0.65 + h * 0.3, 0.05, 0.95);
+        setPx(x, y, L_MTN_FAR, cSp, cSu, cAu, cWi, thr, rim);
+      }
+    }
+
+    // Paint Mid Alpine Ridge Plane (clean continuous silhouettes, zero detached blobs!)
+    for (let x = 0; x < VIRTUAL_W; x++) {
+      const topY = mtnMidHeight[x];
+      const slopeL = (x > 2 ? mtnMidHeight[x - 2] : topY) - topY;
+      const slopeR = (x < VIRTUAL_W - 3 ? mtnMidHeight[x + 2] : topY) - topY;
+      const facingPass = x < PASS_X ? slopeR : slopeL;
+      for (let y = topY; y < HORIZON_Y; y++) {
+        const depthFromRidge = y - topY;
+        const h = hash01(x, y, 41);
+        const isLit = facingPass > 0 && depthFromRidge < 14;
+        const rim = (depthFromRidge <= 2 && facingPass >= 0) ? 0.85 : ((depthFromRidge <= 5 && isLit) ? 0.42 : 0);
+        const cSp = isLit ? packRGB(42, 64, 86) : packRGB(22, 36, 56);
+        const cSu = isLit ? packRGB(36, 58, 78) : packRGB(18, 32, 52);
+        const cAu = isLit ? packRGB(64, 60, 76) : packRGB(32, 34, 52);
+        const cWi = (depthFromRidge < 6 && isLit) ? packRGB(178, 202, 230) : (isLit ? packRGB(58, 78, 108) : packRGB(32, 46, 72));
+        const thr = clamp((depthFromRidge / 24) * 0.65 + h * 0.3, 0.08, 0.94);
+        setPx(x, y, L_MTN_MID, cSp, cSu, cAu, cWi, thr, rim);
+      }
+    }
+
+    // 2. Organic Distant Far-Shore Conifer Treeline (smooth irregular spires, NO white T-cross artifacts!)
+    for (let tx = 1; tx < VIRTUAL_W; tx += 3) {
+      const hRand = hash01(tx, 1, 57);
+      const jitterX = Math.round((hash01(tx, 5, 59) - 0.5) * 2);
+      const cx = clamp(tx + jitterX, 0, VIRTUAL_W - 1);
+      const treeH = 7 + Math.floor(hRand * 13);
+      const baseY = HORIZON_Y - 1;
+      const topY = baseY - treeH;
+      for (let dy = 0; dy <= treeH; dy++) {
+        const y = topY + dy;
+        const frac = dy / Math.max(1, treeH);
+        const halfW = Math.max(0, Math.floor(frac * 2.6 + (dy % 3 === 2 ? 0.6 : 0)));
+        for (let dx = -halfW; dx <= halfW; dx++) {
+          const px = cx + dx;
+          if (px < 0 || px >= VIRTUAL_W) continue;
+          const h = hash01(px, y, 63);
+          const isCrownTip = dy <= 2 && Math.abs(dx) === 0;
+          const cSp = isCrownTip ? packRGB(30, 56, 58) : packRGB(16, 32, 44);
+          const cSu = isCrownTip ? packRGB(24, 50, 52) : packRGB(13, 28, 40);
+          const cAu = isCrownTip ? packRGB(68, 54, 52) : packRGB(28, 30, 44);
+          const cWi = (dy <= 3 && h > 0.35) ? packRGB(142, 168, 200) : packRGB(22, 34, 56);
+          setPx(px, y, L_DIST_PINE, cSp, cSu, cAu, cWi, clamp(frac * 0.68 + h * 0.25, 0.12, 0.94), isCrownTip ? 0.35 : 0);
         }
       }
     }
 
-    // 2. Curved Dirt Trail on Right Bank
-    for (let y = 24; y < VIRTUAL_H; y++) {
-      // Trail centerline curves gracefully around pond right edge
-      const t = (y - 24) / (VIRTUAL_H - 24);
-      const centerX =
-        156 -
-        Math.sin(t * Math.PI * 1.05) * 18 +
-        (t > 0.65 ? (t - 0.65) * 58 : 0);
-      const halfW = 3.2 + Math.sin(t * Math.PI) * 1.6;
-      for (let x = Math.floor(centerX - halfW - 2); x <= Math.ceil(centerX + halfW + 2); x++) {
-        if (x < 0 || x >= VIRTUAL_W) continue;
-        const dist = Math.abs(x - centerX) + (hash01(x, y, 19) - 0.5) * 1.1;
-        if (dist <= halfW) {
-          const edge = dist > halfW - 1.1;
-          const h = hash01(x, y, 23);
-          const sIdx = edge ? 0 : (h > 0.72 ? 2 : 1);
-          const wiIdx = edge ? 2 : (h > 0.65 ? 1 : 0);
-          setPx(
-            x, y, L_TRAIL,
-            PALETTE.trailSpring[sIdx],
-            PALETTE.trailSummer[sIdx],
-            PALETTE.trailAutumn[sIdx],
-            PALETTE.trailWinter[wiIdx],
-            edge ? 0.25 + h * 0.3 : 0.52 + h * 0.4,
-            sIdx
-          );
-        }
+    // 3. Expansive Mirror Lake (y: HORIZON_Y .. VIRTUAL_H)
+    for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
+      for (let x = 0; x < VIRTUAL_W; x++) {
+        const i = idxOf(x, y);
+        layer[i] = L_LAKE;
+        pondMask[i] = 1;
+        stageThreshold[i] = 0.5;
       }
     }
 
-    // 3. Central Woodland Pond (organic scalloped oval)
-    const pondCx = 91;
-    const pondCy = 59;
-    const pondRx = 38;
-    const pondRy = 16.5;
+    // 4. Sculpted Lakeside Banks (Left Peninsula + Hero Right-Center Cabin Peninsula so cabin is NEVER covered by Focus HUD!)
+    function bankTopAt(x) {
+      // Left peninsula: x = 0..146 sloping organically into lake
+      if (x < 148) {
+        const t = x / 148;
+        const curve = 152 + Math.pow(t, 1.85) * 44 + Math.sin(x * 0.09) * 2.5 + Math.cos(x * 0.21) * 1.4;
+        return Math.round(curve);
+      }
+      // Right-center cabin bank: x = 252..480 (extends generously so cabin sits clearly in hero view at x:270..336!)
+      if (x > 252) {
+        const t = clamp((360 - x) / 108, 0, 1);
+        const curve = 150 + Math.pow(t, 1.75) * 38 + Math.sin(x * 0.08 + 1.2) * 2.0;
+        return Math.round(curve);
+      }
+      return VIRTUAL_H + 10;
+    }
 
-    for (let y = 39; y <= 79; y++) {
-      for (let x = 49; x <= 135; x++) {
-        const dx = (x - pondCx) / pondRx;
-        const dy = (y - pondCy) / pondRy;
-        const angle = Math.atan2(dy, dx);
-        const wobble =
-          1 +
-          0.08 * Math.sin(angle * 3 + 0.6) +
-          0.05 * Math.cos(angle * 5 - 1.1) +
-          0.03 * Math.sin(angle * 8 + 2.0);
-        const rNorm = Math.sqrt(dx * dx + dy * dy) / wobble;
-        if (rNorm <= 1.0) {
+    function bankBottomAt(x) {
+      if (x < 148) {
+        const t = x / 148;
+        return Math.round(212 - Math.pow(t, 1.35) * 20 + Math.sin(x * 0.11) * 2.2);
+      }
+      if (x > 252) {
+        const t = clamp((360 - x) / 108, 0, 1);
+        return Math.round(206 - Math.pow(t, 1.4) * 20 + Math.cos(x * 0.11) * 2.0);
+      }
+      return -1;
+    }
+
+    for (let x = 0; x < VIRTUAL_W; x++) {
+      const top = bankTopAt(x);
+      const bot = bankBottomAt(x);
+      if (bot > top) {
+        for (let y = top; y <= bot && y < VIRTUAL_H; y++) {
           const i = idxOf(x, y);
-          pondMask[i] = 1;
-          const h = hash01(x, y, 31);
-          const deep = rNorm < 0.52 ? 0 : (rNorm < 0.82 ? 1 : 2);
-          // Horizontal water ripple bands
-          const ripple = ((y + Math.floor(x * 0.15)) % 4 === 0 && h > 0.55) ? 2 : deep;
-          setPx(
-            x, y, L_POND,
-            PALETTE.pondSpring[ripple],
-            PALETTE.pondSummer[ripple],
-            PALETTE.pondAutumn[ripple],
-            PALETTE.pondWinterOpen[ripple],
-            0.5,
-            ripple
-          );
-        } else if (rNorm <= 1.08) {
-          // Dark mossy bank rim around pond
-          const h = hash01(x, y, 37);
-          setPx(
-            x, y, L_MEADOW,
-            packRGB(36, 76, 48),
-            packRGB(28, 64, 42),
-            packRGB(64, 72, 42),
-            packRGB(132, 154, 190),
-            0.35 + h * 0.4,
-            0
-          );
+          pondMask[i] = 0;
+          bankMask[i] = 1;
+          const relY = (y - top) / Math.max(1, bot - top);
+          const h = hash01(x, y, 73);
+          const grassPatch = Math.sin(x * 0.11 + y * 0.17) + Math.cos(x * 0.05 - y * 0.13);
+          const isShoreCliff = relY > 0.78;
+          let sh = 2;
+          if (isShoreCliff) sh = 0;
+          else if (grassPatch < -0.45 || relY > 0.62) sh = 1;
+          else if (grassPatch > 0.55 && relY < 0.45) sh = 3;
+          const thr = clamp(relY * 0.55 + (1 - (grassPatch + 2) / 4) * 0.25 + h * 0.22, 0.04, 0.95);
+          if (isShoreCliff) {
+            // Rocky muddy shoreline lip
+            const isRim = relY > 0.90;
+            setPx(
+              x, y, L_BANK,
+              isRim ? packRGB(20, 26, 30) : packRGB(58, 50, 44),
+              isRim ? packRGB(18, 24, 28) : packRGB(54, 46, 40),
+              isRim ? packRGB(22, 24, 28) : packRGB(62, 50, 42),
+              isRim ? packRGB(34, 46, 66) : packRGB(96, 114, 144),
+              0.55 + h * 0.35, 0
+            );
+          } else {
+            setPx(
+              x, y, L_BANK,
+              BANK_RAMP.spring[sh],
+              BANK_RAMP.summer[sh],
+              BANK_RAMP.autumn[sh],
+              BANK_RAMP.winter[sh],
+              thr, relY < 0.12 ? 0.2 : 0
+            );
+          }
         }
       }
     }
 
-    // Compute exact BFS distance from pond shoreline inward -> shoreDist [0..1]
+    // 5. Winding Pebble Path from Cabin steps to Wooden Pier
+    for (let x = 256; x <= 304; x++) {
+      const t = (x - 256) / 48;
+      const cy = 176 - Math.sin(t * Math.PI * 0.65) * 5;
+      for (let dy = -3; dy <= 3; dy++) {
+        const y = Math.round(cy + dy);
+        if (!bankMask[idxOf(x, y)]) continue;
+        const h = hash01(x, y, 89);
+        const edge = Math.abs(dy) === 3;
+        const cPath = edge ? packRGB(76, 64, 52) : (h > 0.6 ? packRGB(134, 114, 92) : packRGB(108, 90, 72));
+        const cWi = edge ? packRGB(188, 208, 232) : packRGB(138, 154, 180);
+        setPx(x, y, L_BANK, cPath, cPath, cPath, cWi, edge ? 0.25 + h * 0.3 : 0.62 + h * 0.32, 0);
+      }
+    }
+
+    // 6. Weathered Wooden Pier extending from Right-Center Bank into Lake (x: 188..264, y: 174..184)
+    const pilings = [194, 212, 230, 248, 262];
+    for (let p = 0; p < pilings.length; p++) {
+      const px = pilings[p];
+      for (let y = 172; y <= 194; y++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const i = idxOf(px + dx, y);
+          const isWaterSub = y > 184;
+          if (!isWaterSub) pondMask[i] = 0;
+          const isLit = dx === -1;
+          const cWood = isWaterSub
+            ? packRGB(28, 32, 42)
+            : (isLit ? packRGB(108, 76, 54) : (dx === 0 ? packRGB(78, 54, 38) : packRGB(46, 32, 26)));
+          const cWi = (y === 172) ? packRGB(240, 246, 255) : cWood;
+          setPx(px + dx, y, L_PIER, cWood, cWood, cWood, cWi, y <= 173 ? 0.18 : 0.85, 0);
+        }
+      }
+    }
+    for (let y = 174; y <= 182; y++) {
+      for (let x = 190; x <= 266; x++) {
+        const i = idxOf(x, y);
+        pondMask[i] = 0;
+        const plankGap = (x % 5 === 0) && y >= 175 && y <= 180;
+        const isTopEdge = y === 174;
+        const isFrontBeam = y >= 181;
+        const h = hash01(x, y, 97);
+        const cDeck = plankGap
+          ? packRGB(42, 30, 24)
+          : (isFrontBeam
+            ? packRGB(64, 44, 32)
+            : (isTopEdge ? packRGB(142, 106, 76) : (h > 0.5 ? packRGB(118, 86, 60) : packRGB(102, 74, 52))));
+        const cWi = isFrontBeam ? packRGB(58, 52, 62) : (y <= 178 ? packRGB(230, 240, 252) : packRGB(158, 178, 208));
+        setPx(x, y, L_PIER, cDeck, cDeck, cDeck, cWi, isTopEdge ? 0.14 + h * 0.2 : 0.42 + h * 0.42, isTopEdge ? 0.35 : 0);
+      }
+    }
+    // Hanging Wrought-Iron Pier Lantern Post (x: 197, y: 150..175)
+    for (let y = 150; y <= 174; y++) {
+      setPx(197, y, L_LANTERN, packRGB(38, 42, 54), packRGB(38, 42, 54), packRGB(38, 42, 54), packRGB(46, 54, 72), 0.9, 0);
+    }
+    for (let x = 193; x <= 198; x++) {
+      setPx(x, 150, L_LANTERN, packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(232, 242, 255), 0.2, 0);
+    }
+    setPx(193, 151, L_LANTERN, packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(52, 60, 78), 0.9, 0);
+    for (let y = 152; y <= 155; y++) {
+      for (let x = 192; x <= 194; x++) {
+        const isCap = y === 152 || y === 155;
+        const cL = isCap ? packRGB(34, 38, 50) : packRGB(255, 224, 130);
+        setPx(x, y, isCap ? L_LANTERN : L_CABIN_WIN, cL, cL, cL, cL, 0.95, 0);
+      }
+    }
+
+    // 7. Compute Exact BFS Shore Distance on Lake for @asynkimo Inward Freezing!
     const bfsDist = new Int16Array(PIXEL_COUNT);
     bfsDist.fill(-1);
     const queue = [];
-    for (let y = 39; y <= 79; y++) {
-      for (let x = 49; x <= 135; x++) {
+    for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
+      for (let x = 0; x < VIRTUAL_W; x++) {
         const i = idxOf(x, y);
         if (!pondMask[i]) continue;
         const isEdge =
+          y === HORIZON_Y ||
+          y === VIRTUAL_H - 1 ||
+          x === 0 ||
+          x === VIRTUAL_W - 1 ||
           !pondMask[idxOf(x - 1, y)] ||
           !pondMask[idxOf(x + 1, y)] ||
           !pondMask[idxOf(x, y - 1)] ||
@@ -374,417 +552,454 @@
       if (d > maxDist) maxDist = d;
       for (let k = 0; k < 4; k++) {
         const nb = cur + dirs[k];
-        if (nb >= 0 && nb < PIXEL_COUNT && pondMask[nb] && bfsDist[nb] === -1) {
+        if (nb >= HORIZON_Y * VIRTUAL_W && nb < PIXEL_COUNT && pondMask[nb] && bfsDist[nb] === -1) {
           bfsDist[nb] = d + 1;
           queue.push(nb);
         }
       }
     }
-    for (let i = 0; i < PIXEL_COUNT; i++) {
+    for (let i = HORIZON_Y * VIRTUAL_W; i < PIXEL_COUNT; i++) {
       if (pondMask[i]) {
-        const norm = bfsDist[i] / maxDist;
-        shoreDist[i] = clamp(norm, 0, 1);
-        // Organic edge noise for computeIceFrozen(shoreDist, noise, winterProgress)
+        shoreDist[i] = clamp(bfsDist[i] / maxDist, 0, 1);
         const px = i % VIRTUAL_W;
         const py = (i / VIRTUAL_W) | 0;
-        const wave = Math.sin(px * 0.28 + py * 0.31) * 0.06;
-        noise[i] = (hash01(px, py, 43) - 0.5) * 0.16 + wave;
+        const wave = Math.sin(px * 0.15 + py * 0.22) * 0.065;
+        noise[i] = (hash01(px, py, 109) - 0.5) * 0.15 + wave;
       }
     }
 
-    // Helper: draw mossy rock
-    function drawRock(cx, cy, rx, ry) {
-      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
-        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-          const dx = (x - cx) / rx;
-          const dy = (y - cy) / ry;
-          if (dx * dx + dy * dy <= 1.0) {
-            const h = hash01(x, y, 53);
-            const isTop = dy < -0.15;
-            const isRim = dx * dx + dy * dy > 0.72 && dy > 0.2;
-            const cSp = isRim ? packRGB(46, 56, 66) : (isTop ? packRGB(132, 146, 158) : packRGB(92, 106, 118));
-            const cSu = isRim ? packRGB(44, 54, 62) : (isTop ? packRGB(128, 142, 154) : packRGB(88, 102, 114));
-            const cAu = isRim ? packRGB(52, 54, 62) : (isTop ? packRGB(136, 142, 150) : packRGB(96, 102, 110));
-            const cWi = isRim ? packRGB(52, 66, 86) : (isTop ? packRGB(244, 248, 255) : packRGB(159, 180, 217));
-            const thr = isTop ? 0.15 + h * 0.28 : 0.62 + h * 0.3;
-            setPx(x, y, L_ROCK, cSp, cSu, cAu, cWi, thr, isTop ? 2 : 1);
-          }
-        }
+    // 8. Hero Cozy Lakeside Timber Cabin (Right-Center Bank: x = 278..344, y = 112..172 — 100% VISIBLE even with Focus HUD!)
+    const cabOff = -72; // shifted left by 72px into hero golden-ratio position!
+    for (let y = 100; y <= 136; y++) {
+      for (let x = 406 + cabOff; x <= 414 + cabOff; x++) {
+        const isCap = y <= 102;
+        const isEdge = x === 406 + cabOff || x === 414 + cabOff;
+        const brick = ((Math.floor(y / 3) + Math.floor(x / 3)) % 2 === 0);
+        const cS = isEdge
+          ? packRGB(46, 52, 66)
+          : (brick ? packRGB(98, 106, 122) : packRGB(76, 84, 98));
+        const cWi = isCap ? packRGB(244, 248, 255) : cS;
+        setPx(x, y, L_CABIN_CHIMNEY, cS, cS, cS, cWi, isCap ? 0.10 : 0.80, isCap ? 0.5 : 0);
       }
     }
 
-    // Shore rocks & half-submerged pond rock (signature @asynkimo detail)
-    drawRock(104, 68, 4.2, 2.8);
-    drawRock(121, 49, 4.5, 3.0);
-    drawRock(57, 62, 3.6, 2.5);
-    drawRock(73, 44, 3.2, 2.2);
-    drawRock(132, 74, 3.5, 2.3);
-
-    // 4. Cattail Reeds along pond banks
-    function drawReedCluster(bx, by, count) {
-      for (let r = 0; r < count; r++) {
-        const rx = bx + r * 2 - Math.floor(count);
-        const height = 5 + ((r * 3) % 4);
-        for (let dy = 0; dy < height; dy++) {
-          const py = by - dy;
-          const sway = dy > height - 3 && (r % 2 === 0) ? 1 : 0;
-          const isHead = dy >= height - 3 && dy < height - 1;
-          if (isHead) {
-            setPx(
-              rx + sway, py, L_REED,
-              packRGB(122, 78, 44), packRGB(116, 72, 40), packRGB(142, 86, 44), packRGB(128, 96, 74),
-              0.4 + hash01(rx, py, 61) * 0.3, 1
-            );
-          } else {
-            setPx(
-              rx + sway, py, L_REED,
-              packRGB(78, 134, 62), packRGB(64, 118, 52), packRGB(168, 138, 64), packRGB(126, 148, 168),
-              0.3 + hash01(rx, py, 61) * 0.4, 1
-            );
-          }
-        }
+    for (let y = 136; y <= 170; y++) {
+      for (let x = 356 + cabOff; x <= 418 + cabOff; x++) {
+        const underEave = y <= 139;
+        const isCorner = x <= 358 + cabOff || x >= 416 + cabOff || y === 170;
+        const isLogSeam = (y % 4 === 0);
+        const h = hash01(x, y, 121);
+        let cWall;
+        if (underEave) cWall = packRGB(42, 28, 22);
+        else if (isCorner) cWall = packRGB(58, 38, 28);
+        else if (isLogSeam) cWall = packRGB(74, 48, 34);
+        else cWall = (h > 0.65 ? packRGB(128, 86, 58) : packRGB(112, 74, 50));
+        const cWi = isCorner ? packRGB(48, 40, 46) : cWall;
+        setPx(x, y, L_CABIN_WALL, cWall, cWall, cWall, cWi, 0.88, 0);
       }
     }
 
-    drawReedCluster(57, 56, 3);
-    drawReedCluster(63, 68, 3);
-    drawReedCluster(125, 62, 3);
-    drawReedCluster(114, 46, 2);
-
-    // 5. Cozy Wooden Cabin on Upper-Right Bank (x: 136..168, y: 18..45)
-    // Stone chimney (right side of roof)
-    for (let y = 16; y <= 28; y++) {
-      for (let x = 160; x <= 164; x++) {
-        const h = hash01(x, y, 71);
-        const isTop = y <= 17;
-        const cStone = (x + y) % 2 === 0 ? packRGB(108, 114, 126) : packRGB(84, 90, 102);
-        const cWi = isTop ? packRGB(244, 248, 255) : cStone;
-        setPx(x, y, L_CABIN_CHIMNEY, cStone, cStone, cStone, cWi, isTop ? 0.14 : 0.78 + h * 0.15, isTop ? 2 : 1);
+    for (let y = 166; y <= 172; y++) {
+      for (let x = 344 + cabOff; x <= 358 + cabOff; x++) {
+        const cP = (y === 166) ? packRGB(132, 96, 68) : packRGB(78, 54, 38);
+        setPx(x, y, L_CABIN_WALL, cP, cP, cP, y === 166 ? packRGB(224, 236, 250) : cP, y === 166 ? 0.25 : 0.9, 0);
       }
     }
-
-    // Cabin walls (timber logs)
-    for (let y = 31; y <= 44; y++) {
-      for (let x = 139; x <= 167; x++) {
-        const isBorder = x === 139 || x === 167 || y === 44;
-        const isLogSeam = y % 3 === 0;
-        const cBase = isBorder
-          ? packRGB(64, 42, 30)
-          : (isLogSeam ? packRGB(96, 62, 42) : packRGB(134, 88, 58));
-        const cWi = isBorder ? packRGB(52, 42, 44) : cBase;
-        setPx(x, y, L_CABIN_WALL, cBase, cBase, cBase, cWi, 0.85, 1);
-      }
+    for (let y = 148; y <= 166; y++) {
+      setPx(346 + cabOff, y, L_CABIN_WALL, packRGB(84, 56, 40), packRGB(84, 56, 40), packRGB(84, 56, 40), packRGB(84, 56, 40), 0.9, 0);
+      setPx(347 + cabOff, y, L_CABIN_WALL, packRGB(56, 36, 26), packRGB(56, 36, 26), packRGB(56, 36, 26), packRGB(56, 36, 26), 0.9, 0);
     }
 
-    // Cabin wooden door (x: 143..147, y: 36..44)
-    for (let y = 36; y <= 44; y++) {
-      for (let x = 143; x <= 147; x++) {
-        const isFrame = x === 143 || x === 147 || y === 36;
-        const cDoor = isFrame ? packRGB(56, 36, 26) : packRGB(92, 56, 36);
-        setPx(x, y, L_CABIN_WALL, cDoor, cDoor, cDoor, cDoor, 0.9, 0);
-      }
-    }
-    // Door knob
-    setPx(146, 40, L_CABIN_WALL, packRGB(218, 182, 92), packRGB(218, 182, 92), packRGB(218, 182, 92), packRGB(218, 182, 92), 0.95, 2);
-
-    // Cabin multi-pane window (x: 154..161, y: 34..39)
-    for (let y = 34; y <= 39; y++) {
-      for (let x = 154; x <= 161; x++) {
-        const isFrame = x === 154 || x === 161 || y === 34 || y === 39 || x === 157 || x === 158 || y === 36;
-        if (isFrame) {
-          const cFrm = packRGB(56, 38, 28);
-          setPx(x, y, L_CABIN_WALL, cFrm, cFrm, cFrm, cFrm, 0.92, 0);
+    for (let y = 150; y <= 170; y++) {
+      for (let x = 363 + cabOff; x <= 373 + cabOff; x++) {
+        const frame = x === 363 + cabOff || x === 373 + cabOff || y === 150;
+        const pane = y >= 153 && y <= 158 && x >= 366 + cabOff && x <= 370 + cabOff;
+        if (pane) {
+          setPx(x, y, L_CABIN_WIN, packRGB(128, 174, 206), packRGB(136, 186, 218), packRGB(142, 168, 192), packRGB(118, 152, 184), 0.95, 0);
         } else {
-          // Daylight window glass (overridden at dusk/night with warm glow)
-          setPx(
-            x, y, L_CABIN_WINDOW,
-            packRGB(122, 168, 198),
-            packRGB(134, 184, 214),
-            packRGB(138, 162, 184),
-            packRGB(110, 146, 178),
-            0.9, 2
-          );
+          const cD = frame ? packRGB(44, 28, 20) : ((x % 3 === 0) ? packRGB(76, 48, 32) : packRGB(94, 60, 40));
+          setPx(x, y, L_CABIN_WALL, cD, cD, cD, cD, 0.92, 0);
+        }
+      }
+    }
+    setPx(371 + cabOff, 161, L_CABIN_WALL, packRGB(232, 196, 102), packRGB(232, 196, 102), packRGB(232, 196, 102), packRGB(232, 196, 102), 0.95, 0);
+
+    for (let y = 146; y <= 160; y++) {
+      for (let x = 382 + cabOff; x <= 408 + cabOff; x++) {
+        const frame = x === 382 + cabOff || x === 408 + cabOff || y === 146 || y === 160 || x === 395 + cabOff || y === 153;
+        const sill = y === 160;
+        if (frame) {
+          const cF = sill ? packRGB(142, 102, 72) : packRGB(46, 30, 22);
+          setPx(x, y, L_CABIN_WALL, cF, cF, cF, sill ? packRGB(232, 242, 255) : cF, sill ? 0.22 : 0.95, 0);
+        } else {
+          setPx(x, y, L_CABIN_WIN, packRGB(122, 172, 206), packRGB(134, 186, 220), packRGB(138, 164, 190), packRGB(112, 148, 182), 0.95, 0);
         }
       }
     }
 
-    // Cabin gabled roof (y: 20..31)
-    for (let y = 20; y <= 31; y++) {
-      const span = y - 20;
-      const leftX = Math.max(135, 152 - Math.round(span * 1.55));
-      const rightX = Math.min(171, 154 + Math.round(span * 1.55));
+    for (let y = 112; y <= 138; y++) {
+      const span = y - 112;
+      const leftX = Math.max(344 + cabOff, (386 + cabOff) - Math.round(span * 1.65));
+      const rightX = Math.min(428 + cabOff, (388 + cabOff) + Math.round(span * 1.65));
       for (let x = leftX; x <= rightX; x++) {
-        const relY = (y - 20) / 11;
-        const h = hash01(x, y, 79);
-        const isRidge = y <= 21;
-        const isEave = y === 31 || x === leftX || x === rightX;
-        const shingle = (x + y * 2) % 3 === 0;
-        const cSp = isEave ? packRGB(58, 38, 32) : (shingle ? packRGB(114, 62, 48) : packRGB(138, 76, 58));
-        const cSu = isEave ? packRGB(54, 36, 30) : (shingle ? packRGB(108, 58, 44) : packRGB(132, 72, 54));
-        const cAu = isEave ? packRGB(58, 38, 30) : (shingle ? packRGB(122, 66, 46) : packRGB(148, 82, 56));
-        const cWi = isEave ? packRGB(76, 86, 108) : (relY < 0.72 ? packRGB(244, 248, 255) : packRGB(159, 180, 217));
-        const thr = isRidge ? 0.08 + h * 0.12 : clamp(relY * 0.62 + h * 0.28, 0.05, 0.92);
-        setPx(x, y, L_CABIN_ROOF, cSp, cSu, cAu, cWi, thr, isRidge ? 2 : 1);
+        const relY = span / 26;
+        const h = hash01(x, y, 131);
+        const isRidge = y <= 114;
+        const isEave = y >= 137 || x <= leftX + 1 || x >= rightX - 1;
+        const shingleRow = (y % 3 === 0);
+        const shingleCol = ((x + (Math.floor(y / 3) * 2)) % 5 === 0);
+        let cSp, cSu, cAu;
+        if (isEave) {
+          cSp = cSu = cAu = packRGB(40, 28, 28);
+        } else if (shingleRow || shingleCol) {
+          cSp = packRGB(78, 44, 40);
+          cSu = packRGB(72, 42, 38);
+          cAu = packRGB(88, 48, 38);
+        } else {
+          cSp = packRGB(112, 62, 52);
+          cSu = packRGB(104, 58, 48);
+          cAu = packRGB(124, 68, 50);
+        }
+        const cWi = isEave
+          ? packRGB(96, 118, 150)
+          : (relY < 0.72 ? packRGB(242, 248, 255) : packRGB(168, 192, 224));
+        const thr = isRidge ? 0.06 + h * 0.12 : clamp(relY * 0.60 + h * 0.30, 0.05, 0.92);
+        setPx(x, y, L_CABIN_ROOF, cSp, cSu, cAu, cWi, thr, isRidge ? 0.7 : (x < 386 + cabOff ? 0.35 : 0));
+      }
+    }
+    for (let y = 122; y <= 128; y++) {
+      for (let x = 384 + cabOff; x <= 390 + cabOff; x++) {
+        const frame = x === 384 + cabOff || x === 390 + cabOff || y === 122 || y === 128 || x === 387 + cabOff;
+        if (frame) setPx(x, y, L_CABIN_WALL, packRGB(44, 28, 22), packRGB(44, 28, 22), packRGB(44, 28, 22), packRGB(52, 46, 56), 0.9, 0);
+        else setPx(x, y, L_CABIN_WIN, packRGB(130, 178, 210), packRGB(142, 190, 222), packRGB(146, 172, 194), packRGB(120, 156, 188), 0.95, 0);
       }
     }
 
-    // 6. Trees & Bushes (with @asynkimo layered clusters & upper-edge stageThreshold)
-    function markGroundShadow(cx, cy, rx, ry) {
-      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
-        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-          if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) continue;
-          const i = idxOf(x, y);
-          if (layer[i] !== L_MEADOW && layer[i] !== L_TRAIL) continue;
-          const dx = (x - cx) / rx;
-          const dy = (y - cy) / ry;
-          if (dx * dx + dy * dy <= 1.0) {
-            shadowMask[i] = 1;
-            stageThreshold[i] = clamp(stageThreshold[i] + 0.22, 0.05, 0.97);
-            // Darken shadow slightly in all seasons
-            springCol[i] = mixRGB(springCol[i], packRGB(22, 42, 34), 0.35);
-            summerCol[i] = mixRGB(summerCol[i], packRGB(16, 36, 28), 0.38);
-            autumnCol[i] = mixRGB(autumnCol[i], packRGB(34, 34, 28), 0.35);
-            winterCol[i] = mixRGB(winterCol[i], packRGB(84, 104, 138), 0.35);
+    // 9. Painterly Multi-Cluster Foliage & Conifer Engine (NO flat ovals!)
+    function drawDetailedPine(cx, topY, height, maxHalfW, seed) {
+      // Dark trunk core
+      for (let y = topY + Math.floor(height * 0.25); y <= topY + height + 3; y++) {
+        setPx(cx, y, L_TRUNK, packRGB(52, 34, 26), packRGB(52, 34, 26), packRGB(52, 34, 26), packRGB(42, 36, 44), 0.85, 0);
+        if (y > topY + height * 0.7) {
+          setPx(cx + 1, y, L_TRUNK, packRGB(34, 22, 18), packRGB(34, 22, 18), packRGB(34, 22, 18), packRGB(30, 26, 36), 0.9, 0);
+        }
+      }
+      const tiers = Math.max(5, Math.floor(height / 7));
+      for (let t = 0; t < tiers; t++) {
+        const tierTop = topY + Math.floor((t / tiers) * height * 0.84);
+        const tierH = Math.max(6, Math.floor(height / tiers) + 4);
+        const tierW = Math.max(2, Math.round((0.28 + (t / tiers) * 0.78) * maxHalfW));
+        for (let dy = 0; dy <= tierH; dy++) {
+          const y = tierTop + dy;
+          if (y < 0 || y >= VIRTUAL_H) continue;
+          const frac = dy / tierH;
+          const w = Math.max(1, Math.round(frac * tierW));
+          for (let dx = -w; dx <= w; dx++) {
+            const x = cx + dx;
+            if (x < 0 || x >= VIRTUAL_W) continue;
+            const h = hash01(x, y, seed + t * 23);
+            // Jagged drooping needle edge
+            if (dy >= tierH - 1 && (Math.abs(dx) % 2 === 1) && h < 0.55) continue;
+            if (Math.abs(dx) === w && h < 0.35) continue;
+            // Directional shading (key light from upper-right pass / upper-left sky)
+            const relX = dx / Math.max(1, w);
+            const isRim = (dx === w && cx < PASS_X) || (dx === -w && cx > PASS_X);
+            let sh = 1;
+            if (frac > 0.72 || (relX < -0.35 && cx > PASS_X) || (relX > 0.35 && cx < PASS_X)) sh = 0;
+            if (frac < 0.42 && ((cx < PASS_X && relX > 0) || (cx >= PASS_X && relX < 0))) sh = 3;
+            else if (frac < 0.62 && h > 0.42) sh = 2;
+
+            // Winter snow caps accumulate heavily on upper bough ledges
+            let wiSh = sh === 0 ? 0 : (frac < 0.40 ? 3 : (frac < 0.64 ? 2 : 1));
+            const thr = clamp(frac * 0.62 + h * 0.32, 0.04, 0.94);
+            setPx(
+              x, y, L_PINE,
+              PINE_RAMP.spring[sh],
+              PINE_RAMP.summer[sh],
+              PINE_RAMP.autumn[sh],
+              PINE_RAMP.winter[wiSh],
+              thr, isRim ? 0.55 : 0
+            );
           }
         }
       }
     }
 
-    function drawOakTrunk(cx, topY, baseY, halfW) {
+    function drawGnarledTrunk(cx, topY, baseY, baseHalfW, lean) {
       for (let y = topY; y <= baseY; y++) {
-        const flare = y > baseY - 4 ? (baseY - y < 2 ? 1.5 : 0.8) : 0;
-        const w = halfW + flare;
-        const bend = Math.sin((y - topY) * 0.14) * 1.1;
+        const t = (y - topY) / Math.max(1, baseY - topY);
+        const flare = t > 0.8 ? (t - 0.8) * 10 : 0;
+        const w = Math.max(1.2, baseHalfW * (0.48 + t * 0.52) + flare);
+        const bend = Math.sin(t * Math.PI * 1.1) * lean;
         for (let x = Math.floor(cx + bend - w); x <= Math.ceil(cx + bend + w); x++) {
-          const isLeft = x < cx + bend;
-          const cBark = isLeft ? packRGB(88, 62, 44) : packRGB(52, 36, 28);
-          const cWi = isLeft ? packRGB(112, 92, 82) : packRGB(44, 36, 40);
-          setPx(x, y, L_TRUNK, cBark, cBark, cBark, cWi, 0.72 + hash01(x, y, 83) * 0.22, isLeft ? 1 : 0);
+          const h = hash01(x, y, 149);
+          const relX = (x - (cx + bend)) / Math.max(1, w);
+          const isEdge = Math.abs(relX) > 0.75;
+          const isLit = relX > 0.15;
+          const cBark = isEdge
+            ? packRGB(30, 22, 22)
+            : (isLit ? (h > 0.5 ? packRGB(96, 66, 48) : packRGB(78, 52, 38)) : packRGB(52, 36, 28));
+          const cWi = isLit ? packRGB(108, 96, 98) : packRGB(38, 34, 44);
+          setPx(x, y, L_TRUNK, cBark, cBark, cBark, cWi, 0.78 + h * 0.18, isLit && isEdge ? 0.35 : 0);
         }
       }
     }
 
-    function drawBirchTrunk(cx, topY, baseY, halfW) {
+    function drawBirchTrunk(cx, topY, baseY, halfW, lean) {
       for (let y = topY; y <= baseY; y++) {
-        const bend = Math.sin(y * 0.1) * 0.8;
-        for (let x = Math.floor(cx + bend - halfW); x <= Math.ceil(cx + bend + halfW); x++) {
-          const isStripe = ((y * 7 + x * 3) % 11 === 0) || (x === Math.ceil(cx + bend + halfW));
-          const cSp = isStripe ? packRGB(48, 56, 68) : packRGB(224, 230, 236);
-          const cSu = isStripe ? packRGB(46, 54, 66) : packRGB(228, 234, 240);
-          const cAu = isStripe ? packRGB(52, 56, 66) : packRGB(222, 224, 228);
-          const cWi = isStripe ? packRGB(46, 58, 76) : packRGB(232, 240, 250);
-          setPx(x, y, L_BIRCH, cSp, cSu, cAu, cWi, 0.78, isStripe ? 0 : 2);
+        const t = (y - topY) / Math.max(1, baseY - topY);
+        const bend = Math.sin(t * Math.PI) * lean;
+        const left = Math.floor(cx + bend - halfW);
+        const right = Math.ceil(cx + bend + halfW);
+        for (let x = left; x <= right; x++) {
+          const isRightShadow = x === right;
+          const isDash = ((y * 7 + x * 3) % 13 === 0) || ((y % 7 === 0) && x === left);
+          const c = isDash
+            ? packRGB(42, 46, 58)
+            : (isRightShadow ? packRGB(168, 178, 192) : packRGB(228, 234, 242));
+          setPx(x, y, L_BIRCH, c, c, c, c, 0.82, 0);
         }
       }
     }
 
-    // Layered leafy cluster for Oak / Birch / Bushes
-    function drawLeafCluster(blobs, layerType, styleSeed, isBirchCanopy) {
-      for (let b = 0; b < blobs.length; b++) {
-        const [cx, cy, rx, ry] = blobs[b];
-        for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
-          for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+    // Painterly pixel-art foliage crown made of many scalloped leaf tufts with computed light normal + sel-out!
+    function drawPainterlyCanopy(subClusters, seed, isBirch) {
+      // Collect bounding box
+      let minX = VIRTUAL_W, maxX = 0, minY = VIRTUAL_H, maxY = 0;
+      for (let i = 0; i < subClusters.length; i++) {
+        const c = subClusters[i];
+        minX = Math.min(minX, Math.floor(c[0] - c[2] - 3));
+        maxX = Math.max(maxX, Math.ceil(c[0] + c[2] + 3));
+        minY = Math.min(minY, Math.floor(c[1] - c[3] - 3));
+        maxY = Math.max(maxY, Math.ceil(c[1] + c[3] + 3));
+      }
+      minX = clamp(minX, 0, VIRTUAL_W - 1);
+      maxX = clamp(maxX, 0, VIRTUAL_W - 1);
+      minY = clamp(minY, 0, VIRTUAL_H - 1);
+      maxY = clamp(maxY, 0, VIRTUAL_H - 1);
+
+      // Paint back-to-front clusters with organic scalloped leaf tufts
+      for (let b = 0; b < subClusters.length; b++) {
+        const [cx, cy, rx, ry] = subClusters[b];
+        for (let y = Math.floor(cy - ry - 2); y <= Math.ceil(cy + ry + 2); y++) {
+          for (let x = Math.floor(cx - rx - 2); x <= Math.ceil(cx + rx + 2); x++) {
             if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) continue;
             const dx = (x - cx) / rx;
             const dy = (y - cy) / ry;
-            const h = hash01(x, y, styleSeed + b * 17);
-            const rSq = dx * dx + dy * dy + (h - 0.5) * 0.24;
-            if (rSq <= 1.0) {
-              // relY: 0 at top of cluster, 1 at bottom
-              const relY = clamp((dy + 1) * 0.5, 0, 1);
-              let shade = 1;
-              if (relY > 0.68 || rSq > 0.85 && dy > 0.1) shade = 0; // deep shadow base
-              else if (relY < 0.34 && h > 0.28) shade = 2; // sunlit upper tip
+            const ang = Math.atan2(dy, dx);
+            const scallop = 1.0 + 0.16 * Math.sin(ang * 5 + seed + b) + 0.10 * Math.cos(ang * 9 - b * 2);
+            const h = hash01(x, y, seed + b * 31);
+            // Leaf-tuft cellular texture (2x2 pixel clusters)
+            const tuft = hash01(x >> 1, y >> 1, seed + 503);
+            const r = Math.sqrt(dx * dx + dy * dy) / scallop;
+            if (r <= 0.98 + (tuft - 0.5) * 0.22) {
+              // Selective dark outline at bottom/outer rim
+              const isOutline = r > 0.88 && dy > 0.05;
+              // Computed spherical cluster normal lighting (key light from upper-right/top)
+              const lightDot = -dy * 0.72 + (cx < PASS_X ? dx * 0.45 : -dx * 0.45) + (tuft - 0.5) * 0.35;
+              let sh = 2;
+              if (isOutline || lightDot < -0.35) sh = 0;
+              else if (lightDot < 0.02) sh = 1;
+              else if (lightDot > 0.38) sh = 3;
 
-              // Spring blossoms pop on upper/outer pixels
-              const springIdx = (shade === 2 && h > 0.64) ? 3 : shade;
-              // Autumn mixed amber / crimson / gold patches
-              const patchVal = Math.sin(x * 0.22 + y * 0.19 + styleSeed);
-              let auIdx = shade;
-              if (shade === 0) auIdx = 0;
-              else if (patchVal > 0.35) auIdx = 3; // gold #F0C254
-              else if (patchVal < -0.25) auIdx = 1; // crimson #C94A38
-              else auIdx = 2; // amber #E0903C
+              // Spring cherry blossoms pop on upper sunlit tufts
+              const spIdx = (!isBirch && sh === 3 && tuft > 0.52) ? 4 : sh;
+              // Autumn organic crimson / amber / ginkgo gold blotches
+              const auWave = Math.sin(x * 0.11 + y * 0.13 + seed) + (tuft - 0.5) * 0.6;
+              let auIdx = sh;
+              if (sh === 0) auIdx = 0;
+              else if (sh === 1) auIdx = 1;
+              else if (auWave > 0.45) auIdx = 4; // ginkgo gold
+              else if (auWave < -0.25) auIdx = 2; // crimson
+              else auIdx = 3; // warm amber
 
-              // Winter: upper ledges get crisp snow #F4F8FF / #9FB4D9 while under-leaves stay dark evergreen/slate
-              let wiIdx = shade === 0 ? 0 : (relY < 0.36 ? 3 : (relY < 0.58 ? 2 : 1));
-              if (isBirchCanopy && relY > 0.52) wiIdx = 1;
+              // Winter: crisp snow mantle sits on top-facing clusters (lightDot > 0.15)
+              let wiIdx = sh === 0 ? 0 : (lightDot > 0.32 ? 4 : (lightDot > 0.08 ? 3 : (sh === 1 ? 1 : 2)));
+              const thr = clamp((1 - (lightDot + 1) * 0.5) * 0.65 + h * 0.30, 0.03, 0.96);
 
-              // Upper canopy & tips transform FIRST (low stageThreshold)
-              const thr = clamp(relY * 0.64 + h * 0.32, 0.03, 0.96);
+              const cSp = isBirch && spIdx === 3 ? packRGB(154, 206, 114) : FOLIAGE_RAMP.spring[spIdx];
+              const cSu = isBirch ? FOLIAGE_RAMP.summer[Math.min(4, sh + 1)] : FOLIAGE_RAMP.summer[sh];
+              const rim = (r > 0.74 && lightDot > 0.3) ? 0.55 : 0;
 
-              const cSp = isBirchCanopy && springIdx === 3
-                ? packRGB(154, 212, 118)
-                : PALETTE.oakSpring[springIdx];
-              const cSu = isBirchCanopy
-                ? PALETTE.oakSummer[Math.min(3, shade + 1)]
-                : PALETTE.oakSummer[shade];
-
-              setPx(
-                x, y, layerType,
-                cSp,
-                cSu,
-                PALETTE.oakAutumn[auIdx],
-                PALETTE.oakWinter[wiIdx],
-                thr,
-                shade
-              );
+              setPx(x, y, L_FOLIAGE, cSp, cSu, FOLIAGE_RAMP.autumn[auIdx], FOLIAGE_RAMP.winter[wiIdx], thr, rim);
             }
           }
         }
       }
     }
 
-    function drawPineTree(cx, topY, height, maxHalfW, seed) {
-      const tiers = 4;
-      for (let t = 0; t < tiers; t++) {
-        const tierTop = topY + Math.floor(t * (height * 0.2));
-        const tierH = Math.floor(height * 0.36);
-        const tierW = Math.floor(maxHalfW * (0.45 + t * 0.2));
-        for (let dy = 0; dy <= tierH; dy++) {
-          const y = tierTop + dy;
-          if (y < 0 || y >= VIRTUAL_H) continue;
-          const frac = dy / Math.max(1, tierH);
-          const w = Math.max(1, Math.round(frac * tierW));
-          for (let x = cx - w; x <= cx + w; x++) {
-            if (x < 0 || x >= VIRTUAL_W) continue;
-            const h = hash01(x, y, seed + t * 13);
-            if (dy > tierH - 2 && h < 0.25) continue;
-            const relY = dy / Math.max(1, tierH);
-            const isLeftEdge = x < cx - w * 0.2;
-            const shade = relY > 0.72 ? 0 : (isLeftEdge && relY < 0.45 ? 2 : 1);
-            const wiIdx = relY < 0.34 ? 3 : (relY < 0.54 ? 2 : (shade === 0 ? 0 : 1));
-            const thr = clamp(relY * 0.66 + h * 0.28, 0.04, 0.94);
-            setPx(
-              x, y, L_PINE,
-              PALETTE.pineSpring[shade],
-              PALETTE.pineSummer[shade],
-              PALETTE.pineAutumn[shade],
-              PALETTE.pineWinter[wiIdx],
-              thr,
-              shade
-            );
+    // Left Bank Hero Trees (Framing the left side majestically without blocking center lake)
+    drawDetailedPine(16, 68, 96, 20, 201);
+    drawDetailedPine(42, 86, 78, 17, 211);
+    drawDetailedPine(128, 116, 52, 12, 223);
+
+    // Gnarled Overhanging Lakeside Oak/Sakura Tree (x = 74, baseY = 172)
+    drawGnarledTrunk(74, 108, 174, 5.2, -4.5);
+    // Branches reaching out toward lake
+    for (let s = 0; s <= 22; s++) {
+      const bx = 74 + s;
+      const by = Math.round(120 - s * 0.45 + Math.sin(s * 0.25) * 1.4);
+      setPx(bx, by, L_TRUNK, packRGB(64, 42, 32), packRGB(64, 42, 32), packRGB(64, 42, 32), packRGB(52, 46, 54), 0.85, 0);
+      setPx(bx, by + 1, L_TRUNK, packRGB(38, 26, 22), packRGB(38, 26, 22), packRGB(38, 26, 22), packRGB(34, 30, 40), 0.9, 0);
+    }
+    drawPainterlyCanopy([
+      [48, 112, 24, 15],
+      [98, 114, 24, 14],
+      [66, 98, 26, 16],
+      [88, 96, 24, 15],
+      [74, 84, 22, 14],
+      [34, 120, 18, 12],
+      [114, 120, 16, 11]
+    ], 301, false);
+
+    // Right Bank Forest & Birches framing Cabin nicely
+    drawDetailedPine(448, 60, 106, 22, 241);
+    drawDetailedPine(404, 78, 86, 18, 251);
+    drawDetailedPine(362, 92, 74, 15, 263);
+
+    drawBirchTrunk(262, 118, 174, 1.5, -2.0);
+    drawPainterlyCanopy([
+      [255, 118, 12, 8],
+      [268, 120, 11, 8],
+      [262, 108, 12, 8]
+    ], 351, true);
+
+    drawBirchTrunk(374, 102, 182, 2.0, 2.5);
+    drawPainterlyCanopy([
+      [365, 102, 15, 10],
+      [384, 104, 16, 10],
+      [374, 90, 15, 10],
+      [392, 116, 14, 9]
+    ], 371, true);
+
+    // Low lakeside bushes & mossy boulders
+    drawPainterlyCanopy([[26, 178, 14, 8], [40, 180, 11, 7]], 401, false);
+    drawPainterlyCanopy([[122, 176, 11, 7], [134, 180, 9, 6]], 411, false);
+    drawPainterlyCanopy([[264, 172, 10, 6]], 421, false);
+    drawPainterlyCanopy([[354, 172, 15, 9], [372, 176, 12, 7]], 431, false);
+
+    function drawBoulder(cx, cy, rx, ry) {
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+          const dx = (x - cx) / rx;
+          const dy = (y - cy) / ry;
+          if (dx * dx + dy * dy <= 1.0) {
+            const h = hash01(x, y, 451);
+            const isTop = dy < -0.15;
+            const isBase = dy > 0.45;
+            const cSp = isBase ? packRGB(34, 42, 52) : (isTop ? packRGB(122, 136, 148) : packRGB(78, 90, 104));
+            const cWi = isBase ? packRGB(46, 58, 78) : (isTop ? packRGB(242, 248, 255) : packRGB(164, 186, 218));
+            setPx(x, y, L_ROCK, cSp, cSp, cSp, cWi, isTop ? 0.14 + h * 0.22 : 0.65 + h * 0.28, isTop ? 0.4 : 0);
           }
         }
       }
     }
+    drawBoulder(138, 186, 8, 4.5);
+    drawBoulder(118, 182, 5.5, 3.2);
+    drawBoulder(258, 184, 6.5, 3.5);
+    drawBoulder(286, 178, 4.8, 2.8);
 
-    // Hero Left Deciduous Oak Tree (overhanging pond top-left like @asynkimo)
-    markGroundShadow(36, 56, 22, 6);
-    drawOakTrunk(36, 29, 56, 2.6);
-    drawLeafCluster(
-      [
-        [24, 24, 15, 9],
-        [45, 22, 16, 10],
-        [35, 14, 15, 9],
-        [15, 30, 12, 8],
-        [52, 29, 12, 7]
-      ],
-      L_OAK, 101, false
-    );
-
-    // Far-left Pine Trees
-    markGroundShadow(12, 74, 12, 4);
-    drawPineTree(11, 34, 38, 12, 121);
-    markGroundShadow(22, 95, 15, 5);
-    drawOakTrunk(21, 76, 95, 1.8);
-    drawLeafCluster(
-      [
-        [16, 72, 13, 9],
-        [29, 75, 12, 8],
-        [22, 64, 11, 8]
-      ],
-      L_OAK, 141, false
-    );
-
-    // Lower-left Foreground Pine / Bush
-    drawPineTree(41, 66, 28, 10, 151);
-
-    // Right Birch Trees (white bark + dark dashes)
-    markGroundShadow(183, 58, 14, 4);
-    drawBirchTrunk(182, 17, 57, 1.3);
-    drawBirchTrunk(176, 26, 48, 0.8);
-    drawLeafCluster(
-      [
-        [176, 16, 12, 8],
-        [189, 19, 12, 8],
-        [183, 10, 11, 7]
-      ],
-      L_OAK, 171, true
-    );
-
-    // Foreground-right Birch Tree
-    markGroundShadow(191, 96, 16, 5);
-    drawBirchTrunk(190, 52, 96, 1.6);
-    drawLeafCluster(
-      [
-        [181, 51, 13, 9],
-        [197, 54, 12, 9],
-        [189, 43, 12, 8],
-        [186, 62, 11, 7]
-      ],
-      L_OAK, 191, true
-    );
-
-    // Scattered Bushes & Fern Clusters around Meadow
-    const bushes = [
-      [[75, 29, 8, 5], [81, 31, 6, 4]],
-      [[117, 30, 7, 5], [122, 32, 5, 4]],
-      [[48, 88, 7, 5], [54, 90, 5, 3.5]],
-      [[90, 92, 8, 5], [97, 94, 6, 4]],
-      [[136, 86, 8, 5], [142, 88, 5, 4]],
-      [[164, 83, 7, 4.5]]
-    ];
-    for (let i = 0; i < bushes.length; i++) {
-      drawLeafCluster(bushes[i], L_BUSH, 210 + i * 19, false);
-    }
-
-    // 7. Stone Campfire Ring on Lower-Left Pond Bank (cx = 66, cy = 81)
-    const fireCx = 66;
-    const fireCy = 81;
+    // 10. Stone Campfire Pit on Left Peninsula (cx = 92, cy = 177)
+    const fireCx = 92;
+    const fireCy = 177;
     for (let y = fireCy - 4; y <= fireCy + 4; y++) {
-      for (let x = fireCx - 6; x <= fireCx + 6; x++) {
-        const dx = (x - fireCx) / 5.5;
-        const dy = (y - fireCy) / 3.4;
+      for (let x = fireCx - 7; x <= fireCx + 7; x++) {
+        const dx = (x - fireCx) / 6.5;
+        const dy = (y - fireCy) / 3.6;
         const d = dx * dx + dy * dy;
-        if (d >= 0.45 && d <= 1.05) {
-          const isTop = dy < 0;
-          const cSt = ((x + y) % 2 === 0) ? packRGB(96, 106, 120) : packRGB(70, 78, 92);
-          const cWi = isTop ? packRGB(216, 228, 246) : cSt;
-          setPx(x, y, L_FIRE_STONE, cSt, cSt, cSt, cWi, isTop ? 0.35 : 0.85, 1);
-        } else if (d < 0.45) {
-          // Crossed campfire logs / ash pit
-          const isLog = Math.abs(x - fireCx) <= 2 && Math.abs(y - fireCy) <= 1;
-          const cAsh = isLog ? packRGB(84, 52, 34) : packRGB(34, 34, 42);
-          setPx(x, y, L_FIRE_WOOD, cAsh, cAsh, cAsh, cAsh, 0.92, 0);
+        if (d >= 0.42 && d <= 1.05) {
+          const cS = ((x + y) % 2 === 0) ? packRGB(96, 104, 118) : packRGB(64, 72, 86);
+          const cWi = dy < 0 ? packRGB(218, 232, 248) : cS;
+          setPx(x, y, L_FIRE_STONE, cS, cS, cS, cWi, dy < 0 ? 0.35 : 0.85, 0);
+        } else if (d < 0.42) {
+          const isLog = Math.abs(x - fireCx) <= 3 && Math.abs(y - fireCy) <= 1;
+          const cL = isLog ? packRGB(84, 52, 34) : packRGB(28, 28, 36);
+          setPx(x, y, L_FIRE_WOOD, cL, cL, cL, cL, 0.94, 0);
         }
       }
     }
 
-    // 8. Bank Lanterns (3 posts along pond bank & path)
+    // 11. Habit-Reactive Shore Lanterns (3 cozy posts along banks)
     const lanterns = [
-      { x: 83, y: 78 },
-      { x: 132, y: 65 },
-      { x: 146, y: 47 }
+      { x: 128, y: 179 },
+      { x: 266, y: 174 },
+      { x: 288, y: 172 }
     ];
     for (let k = 0; k < lanterns.length; k++) {
       const lx = lanterns[k].x;
       const ly = lanterns[k].y;
-      setPx(lx, ly, L_LANTERN_POST, packRGB(68, 48, 34), packRGB(68, 48, 34), packRGB(68, 48, 34), packRGB(68, 48, 34), 0.9, 0);
-      setPx(lx, ly - 1, L_LANTERN_POST, packRGB(76, 54, 38), packRGB(76, 54, 38), packRGB(76, 54, 38), packRGB(76, 54, 38), 0.9, 0);
-      setPx(lx, ly - 2, L_LANTERN_POST, packRGB(52, 58, 68), packRGB(52, 58, 68), packRGB(52, 58, 68), packRGB(52, 58, 68), 0.9, 0);
-      setPx(lx, ly - 3, L_LANTERN_BULB, packRGB(96, 114, 128), packRGB(96, 114, 128), packRGB(96, 114, 128), packRGB(122, 146, 174), 0.9, 1);
-      setPx(lx, ly - 4, L_LANTERN_POST, packRGB(46, 52, 62), packRGB(46, 52, 62), packRGB(46, 52, 62), packRGB(238, 244, 255), 0.25, 2);
+      for (let dy = 0; dy <= 5; dy++) {
+        setPx(lx, ly - dy, L_LANTERN, packRGB(52, 42, 36), packRGB(52, 42, 36), packRGB(52, 42, 36), packRGB(58, 56, 68), 0.9, 0);
+      }
+      setPx(lx, ly - 6, L_LANTERN, packRGB(110, 124, 138), packRGB(110, 124, 138), packRGB(110, 124, 138), packRGB(130, 152, 178), 0.9, 0);
+      setPx(lx, ly - 7, L_LANTERN, packRGB(44, 48, 60), packRGB(44, 48, 60), packRGB(44, 48, 60), packRGB(240, 246, 255), 0.2, 0);
     }
 
-    // Wildflower cluster coordinates along pond bank (up to 6 clusters)
+    // Wildflower spots (unlocked by daily habits)
     const flowerSpots = [
-      { x: 52, y: 71, color: packRGB(246, 122, 162) }, // rose pink
-      { x: 74, y: 75, color: packRGB(252, 212, 82) },  // buttercup gold
-      { x: 109, y: 75, color: packRGB(186, 148, 248) }, // lavender
-      { x: 126, y: 70, color: packRGB(252, 134, 104) }, // coral
-      { x: 114, y: 42, color: packRGB(134, 214, 248) }, // forget-me-not sky
-      { x: 69, y: 42, color: packRGB(252, 244, 224) }   // daisy white
+      { x: 58, y: 180, color: packRGB(246, 132, 168) },
+      { x: 76, y: 184, color: packRGB(252, 214, 92) },
+      { x: 112, y: 183, color: packRGB(190, 152, 248) },
+      { x: 274, y: 179, color: packRGB(252, 146, 114) },
+      { x: 306, y: 176, color: packRGB(134, 216, 248) },
+      { x: 342, y: 178, color: packRGB(252, 244, 224) }
+    ];
+
+    // 12. Lush Foreground Bottom-Corner Rocky Bank & Organic Grass Tufts (NO thin barcode vertical stripes!)
+    function drawFgCornerMound(isRight) {
+      const xStart = isRight ? 396 : 0;
+      const xEnd = isRight ? VIRTUAL_W - 1 : 84;
+      for (let x = xStart; x <= xEnd; x++) {
+        const edgeDist = isRight ? (VIRTUAL_W - 1 - x) : x;
+        const frac = clamp(1 - edgeDist / 84, 0, 1);
+        const h = hash01(x, 265, isRight ? 541 : 533);
+        const moundH = Math.round(frac * frac * 18 + Math.sin(x * 0.16) * 2.5 + h * 2.5);
+        for (let dy = 0; dy < moundH; dy++) {
+          const y = VIRTUAL_H - 1 - dy;
+          const isRim = dy >= moundH - 2;
+          const cSil = isRim ? packRGB(22, 32, 48) : packRGB(11, 16, 28);
+          const cWi = isRim ? packRGB(96, 118, 152) : packRGB(18, 28, 46);
+          setPx(x, y, L_FG_SILH, cSil, cSil, cSil, cWi, isRim ? 0.35 : 0.88, 0);
+        }
+        // Occasional soft curved grass blades sprouting from the mound
+        if ((x % 7 === 0) && frac > 0.28) {
+          const bh = 4 + Math.floor(h * 7);
+          const bendDir = isRight ? -1 : 1;
+          for (let g = 0; g < bh; g++) {
+            const gy = VIRTUAL_H - 1 - moundH - g;
+            const gx = x + Math.round(bendDir * (g * g) * 0.08);
+            setPx(gx, gy, L_FG_SILH, packRGB(14, 22, 36), packRGB(14, 22, 36), packRGB(14, 22, 36), packRGB(28, 42, 66), 0.9, 0);
+          }
+        }
+      }
+    }
+    drawFgCornerMound(false);
+    drawFgCornerMound(true);
+
+    // Precompute deterministic starfield
+    const stars = [];
+    for (let s = 0; s < 115; s++) {
+      const sx = Math.floor(hash01(s, 3, 601) * VIRTUAL_W);
+      const sy = Math.floor(hash01(s, 7, 607) * (HORIZON_Y - 26));
+      if (layer[idxOf(sx, sy)] !== L_SKY) continue;
+      stars.push({
+        x: sx,
+        y: sy,
+        big: (s % 9 === 0),
+        phase: hash01(s, 11, 613) * Math.PI * 2,
+        speed: 0.7 + hash01(s, 13, 617) * 1.4,
+        warm: (s % 5 === 0)
+      });
+    }
+
+    // Precompute sculpted billowing multi-tier cumulus clouds (NOT flat pancakes!)
+    const clouds = [
+      { x: 34,  y: 28, speed: 0.8,  puffs: [[0,1,20,7],[12,-4,16,9],[26,-2,15,7],[-14,2,14,5],[38,2,12,4]] },
+      { x: 174, y: 22, speed: 0.55, puffs: [[0,1,22,7],[14,-6,18,10],[30,-2,16,7],[-16,2,15,5],[44,2,13,4]] },
+      { x: 326, y: 30, speed: 0.95, puffs: [[0,1,19,7],[13,-5,16,9],[27,-1,15,7],[-14,2,13,5]] },
+      { x: 430, y: 20, speed: 0.65, puffs: [[0,1,16,6],[11,-4,14,8],[24,0,12,5],[-11,2,11,4]] },
+      { x: 102, y: 52, speed: 0.42, puffs: [[0,0,15,5],[11,-3,13,6],[22,0,11,4]] },
+      { x: 266, y: 56, speed: 0.38, puffs: [[0,0,17,5],[13,-3,14,6],[25,0,12,4]] }
     ];
 
     return {
@@ -796,799 +1011,891 @@
       stageThreshold,
       shoreDist,
       noise,
-      clusterShade,
+      rimLight,
       pondMask,
+      bankMask,
+      stars,
+      clouds,
       lanterns,
       flowerSpots,
       fireCx,
       fireCy,
-      chimneyX: 162,
-      chimneyY: 15
+      chimneyX: 410 + cabOff,
+      chimneyY: 99,
+      pierLanternX: 193,
+      pierLanternY: 153,
+      cabinWinX: 395 + cabOff,
+      cabinDoorX: 368 + cabOff
     };
   }
 
-  function getSeasonColorArray(world, season) {
-    if (season === "spring") return world.springCol;
-    if (season === "autumn") return world.autumnCol;
-    if (season === "winter") return world.winterCol;
-    return world.summerCol;
+  let STATIC_WORLD = null;
+  function getStaticWorld() {
+    if (!STATIC_WORLD) STATIC_WORLD = buildStaticWorld();
+    return STATIC_WORLD;
   }
 
-  // --- Particle System (per scene instance, zero cross-instance sharing) ---
+  // --- pixelfx-style Seeded Weather Particles ---
 
-  function createParticles() {
+  function createParticles(seedOffset) {
     const snow = [];
-    // 3-depth snow: depth 0 (far/slow), 1 (mid), 2 (near/bright)
-    for (let i = 0; i < 66; i++) {
-      const depth = i < 26 ? 0 : (i < 50 ? 1 : 2);
+    for (let i = 0; i < 150; i++) {
+      const tier = i % 3;
       snow.push({
-        x: hash01(i, 1, 301) * VIRTUAL_W,
-        y: hash01(i, 2, 301) * VIRTUAL_H,
-        depth: depth,
-        vx: (depth === 0 ? -3.5 : (depth === 1 ? -6.5 : -10)) + (hash01(i, 3, 301) - 0.5) * 3,
-        vy: depth === 0 ? 9 : (depth === 1 ? 16 : 24),
-        phase: hash01(i, 4, 301) * Math.PI * 2
+        x: hash01(i, 1, seedOffset + 11) * VIRTUAL_W,
+        y: hash01(i, 2, seedOffset + 13) * VIRTUAL_H,
+        speed: tier === 0 ? 11 + hash01(i, 3, 17) * 5 : (tier === 1 ? 19 + hash01(i, 3, 19) * 7 : 29 + hash01(i, 3, 23) * 9),
+        tier: tier,
+        sway: hash01(i, 4, 29) * Math.PI * 2,
+        drift: -4.5 - tier * 2.5
       });
     }
 
     const petals = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 60; i++) {
       petals.push({
-        x: hash01(i, 1, 401) * VIRTUAL_W,
-        y: hash01(i, 2, 401) * VIRTUAL_H,
-        vx: 4 + hash01(i, 3, 401) * 5,
-        vy: 5 + hash01(i, 4, 401) * 5,
-        pink: i % 3 !== 0,
-        phase: hash01(i, 5, 401) * Math.PI * 2
+        x: hash01(i, 5, seedOffset + 31) * VIRTUAL_W,
+        y: hash01(i, 6, seedOffset + 37) * VIRTUAL_H,
+        vx: -8 - hash01(i, 7, 41) * 9,
+        vy: 6 + hash01(i, 8, 43) * 7,
+        phase: hash01(i, 9, 47) * Math.PI * 2,
+        colorIdx: i % 3,
+        size: (i % 4 === 0) ? 2 : 1
       });
     }
 
     const leaves = [];
-    const leafPalette = [
-      packRGB(224, 144, 60), // #E0903C
-      packRGB(201, 74, 56),  // #C94A38
-      packRGB(240, 194, 84)  // #F0C254
-    ];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 55; i++) {
       leaves.push({
-        x: hash01(i, 1, 501) * VIRTUAL_W,
-        y: hash01(i, 2, 501) * VIRTUAL_H,
-        vx: 6 + hash01(i, 3, 501) * 6,
-        vy: 7 + hash01(i, 4, 501) * 5,
-        color: leafPalette[i % 3],
-        phase: hash01(i, 5, 501) * Math.PI * 2
+        x: hash01(i, 10, seedOffset + 53) * VIRTUAL_W,
+        y: hash01(i, 11, seedOffset + 59) * VIRTUAL_H,
+        vx: -7 - hash01(i, 12, 61) * 10,
+        vy: 8 + hash01(i, 13, 67) * 8,
+        phase: hash01(i, 14, 71) * Math.PI * 2,
+        colorIdx: i % 3
       });
     }
 
     const fireflies = [];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 30; i++) {
       fireflies.push({
-        bx: 48 + hash01(i, 1, 601) * 96,
-        by: 38 + hash01(i, 2, 601) * 44,
-        px: hash01(i, 3, 601) * Math.PI * 2,
-        py: hash01(i, 4, 601) * Math.PI * 2,
-        speed: 0.7 + hash01(i, 5, 601) * 0.9
+        baseX: 24 + hash01(i, 15, seedOffset + 73) * (VIRTUAL_W - 48),
+        baseY: 132 + hash01(i, 16, seedOffset + 79) * 108,
+        rx: 12 + hash01(i, 17, 83) * 20,
+        ry: 6 + hash01(i, 18, 89) * 12,
+        speed: 0.45 + hash01(i, 19, 97) * 0.65,
+        phase: hash01(i, 20, 101) * Math.PI * 2
       });
     }
 
     const smoke = [];
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 20; i++) {
       smoke.push({
-        age: (i / 14) * 3.2,
-        life: 3.2,
-        drift: (hash01(i, 1, 701) - 0.35) * 4
+        age: hash01(i, 21, 103) * 3.6,
+        maxAge: 2.8 + hash01(i, 22, 107) * 1.4,
+        drift: (hash01(i, 23, 109) - 0.35) * 8
       });
     }
 
-    const embers = [];
-    for (let i = 0; i < 8; i++) {
-      embers.push({
-        age: (i / 8) * 1.4,
-        life: 1.4,
-        dx: (hash01(i, 1, 801) - 0.5) * 4.5
+    const sparks = [];
+    for (let i = 0; i < 16; i++) {
+      sparks.push({
+        age: hash01(i, 24, 113) * 1.8,
+        maxAge: 1.0 + hash01(i, 25, 127) * 0.9,
+        vx: (hash01(i, 26, 131) - 0.5) * 12,
+        vy: -13 - hash01(i, 27, 137) * 10
       });
     }
 
-    return { snow, petals, leaves, fireflies, smoke, embers };
+    return { snow, petals, leaves, fireflies, smoke, sparks };
   }
 
-  function stepParticles(p, dtSec, season, focusActive) {
-    if (dtSec <= 0) return;
-    const dt = Math.min(dtSec, 0.1);
-
-    if (season === "winter") {
-      for (let i = 0; i < p.snow.length; i++) {
-        const s = p.snow[i];
-        s.phase += dt * (1.8 + s.depth * 0.6);
-        s.x += (s.vx + Math.sin(s.phase) * 3) * dt;
-        s.y += s.vy * dt;
-        if (s.y >= VIRTUAL_H) {
-          s.y -= VIRTUAL_H;
-          s.x = (s.x + VIRTUAL_W) % VIRTUAL_W;
-        }
-        if (s.x < 0) s.x += VIRTUAL_W;
-        if (s.x >= VIRTUAL_W) s.x -= VIRTUAL_W;
-      }
-    } else if (season === "spring") {
-      for (let i = 0; i < p.petals.length; i++) {
-        const pt = p.petals[i];
-        pt.phase += dt * 2.2;
-        pt.x += (pt.vx + Math.sin(pt.phase) * 4.5) * dt;
-        pt.y += pt.vy * dt;
-        if (pt.y >= VIRTUAL_H) { pt.y -= VIRTUAL_H; }
-        if (pt.x >= VIRTUAL_W) { pt.x -= VIRTUAL_W; }
-      }
-    } else if (season === "autumn") {
-      for (let i = 0; i < p.leaves.length; i++) {
-        const lf = p.leaves[i];
-        lf.phase += dt * 2.5;
-        lf.x += (lf.vx + Math.sin(lf.phase) * 6) * dt;
-        lf.y += lf.vy * dt;
-        if (lf.y >= VIRTUAL_H) { lf.y -= VIRTUAL_H; }
-        if (lf.x >= VIRTUAL_W) { lf.x -= VIRTUAL_W; }
-      }
-    }
-
-    if (focusActive) {
-      for (let i = 0; i < p.smoke.length; i++) {
-        const sm = p.smoke[i];
-        sm.age += dt;
-        if (sm.age >= sm.life) sm.age -= sm.life;
-      }
-      for (let i = 0; i < p.embers.length; i++) {
-        const em = p.embers[i];
-        em.age += dt;
-        if (em.age >= em.life) em.age -= em.life;
-      }
-    }
-  }
-
-  // --- Frame Renderer into RGB Buffer ---
-
-  function paintPixel(buf, x, y, rgb) {
-    const ix = Math.round(x);
-    const iy = Math.round(y);
-    if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
-    const o = (iy * VIRTUAL_W + ix) * 4;
-    buf[o] = (rgb >> 16) & 255;
-    buf[o + 1] = (rgb >> 8) & 255;
-    buf[o + 2] = rgb & 255;
-    buf[o + 3] = 255;
-  }
-
-  function blendPixel(buf, x, y, rgb, alpha) {
-    const ix = Math.round(x);
-    const iy = Math.round(y);
-    if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
-    const o = (iy * VIRTUAL_W + ix) * 4;
-    const sr = (rgb >> 16) & 255;
-    const sg = (rgb >> 8) & 255;
-    const sb = rgb & 255;
-    buf[o] = Math.round(buf[o] + (sr - buf[o]) * alpha);
-    buf[o + 1] = Math.round(buf[o + 1] + (sg - buf[o + 1]) * alpha);
-    buf[o + 2] = Math.round(buf[o + 2] + (sb - buf[o + 2]) * alpha);
-    buf[o + 3] = 255;
-  }
-
-  function renderToBuffer(world, buf, params, particles, timeSec) {
-    const prevSeason = params.prevSeason;
-    const targetSeason = params.targetSeason;
-    const progress = clamp(params.seasonProgress, 0, 1);
-
-    const prevCols = getSeasonColorArray(world, prevSeason);
-    const nextCols = getSeasonColorArray(world, targetSeason);
-    const dayInfo = getDayPhase(params.hourFloat);
-    const nightFactor = dayInfo.nightFactor;
-    const windowsLit = dayInfo.windowsLit;
-
-    const winterProgress =
-      targetSeason === "winter"
-        ? progress
-        : (prevSeason === "winter" ? 1 - progress : 0);
-
-    const { layer, stageThreshold, shoreDist, noise, pondMask } = world;
-
-    // 1. Base grid + per-pixel seasonal threshold + inward shore pond ice + day/night tint
-    const nightTintR = 16;
-    const nightTintG = 26;
-    const nightTintB = 54;
-    const skyNightTop = PALETTE.skyNight[0];
-    const skyNightMid = PALETTE.skyNight[1];
-    const skyNightBot = PALETTE.skyNight[2];
-
-    for (let i = 0; i < PIXEL_COUNT; i++) {
-      const lyr = layer[i];
-      let rgb;
-
-      if (lyr === L_POND && pondMask[i]) {
-        const frozen = computeIceFrozen(shoreDist[i], noise[i], winterProgress);
-        if (frozen) {
-          const px = i % VIRTUAL_W;
-          const py = (i / VIRTUAL_W) | 0;
-          const crack = ((px + py * 2) % 9 === 0 && noise[i] > 0.02);
-          const edgeHighlight = shoreDist[i] < 0.14;
-          rgb = edgeHighlight
-            ? PALETTE.pondIce[2] // #D9EEF7
-            : (crack ? PALETTE.pondIce[0] : PALETTE.pondIce[1]); // #B8D7E8
-        } else {
-          rgb = computePixelActive(stageThreshold[i], progress) ? nextCols[i] : prevCols[i];
-        }
-      } else {
-        rgb = computePixelActive(stageThreshold[i], progress) ? nextCols[i] : prevCols[i];
-      }
-
-      let r = (rgb >> 16) & 255;
-      let g = (rgb >> 8) & 255;
-      let b = rgb & 255;
-
-      // Day/Night sky & ambient tint
-      if (nightFactor > 0) {
-        if (lyr === L_SKY) {
-          const py = (i / VIRTUAL_W) | 0;
-          const sn = py < 6 ? skyNightTop : (py < 12 ? skyNightMid : skyNightBot);
-          const sr = (sn >> 16) & 255;
-          const sg = (sn >> 8) & 255;
-          const sb = sn & 255;
-          r = Math.round(r + (sr - r) * nightFactor);
-          g = Math.round(g + (sg - g) * nightFactor);
-          b = Math.round(b + (sb - b) * nightFactor);
-        } else if (lyr !== L_CABIN_WINDOW) {
-          const tintAmt = nightFactor * 0.56;
-          r = Math.round(r + (nightTintR - r) * tintAmt);
-          g = Math.round(g + (nightTintG - g) * tintAmt);
-          b = Math.round(b + (nightTintB - b) * tintAmt);
-        }
-      }
-
-      // Glowing warm cabin window at dusk/night
-      if (lyr === L_CABIN_WINDOW && windowsLit) {
-        const px = i % VIRTUAL_W;
-        const py = (i / VIRTUAL_W) | 0;
-        const core = (px === 156 || px === 159) && (py === 36 || py === 37);
-        const flicker = Math.sin(timeSec * 3.1 + px) > 0.7 ? 1 : 0;
-        if (core || flicker) {
-          r = 255; g = 213; b = 107; // #FFD56B
-        } else {
-          r = 255; g = 158; b = 61;  // #FF9E3D
-        }
-      }
-
-      const o = i * 4;
-      buf[o] = r;
-      buf[o + 1] = g;
-      buf[o + 2] = b;
-      buf[o + 3] = 255;
-    }
-
-    // 2. Night stars in sky band
-    if (nightFactor > 0.35) {
-      for (let s = 0; s < 24; s++) {
-        const sx = Math.floor(hash01(s, 1, 901) * VIRTUAL_W);
-        const sy = Math.floor(hash01(s, 2, 901) * 14);
-        const i = sy * VIRTUAL_W + sx;
-        if (layer[i] !== L_SKY) continue;
-        const twinkle = 0.5 + 0.5 * Math.sin(timeSec * 2.2 + s * 1.7);
-        if (twinkle > 0.35) {
-          const brightness = Math.min(1, (nightFactor - 0.3) * 1.4 * twinkle);
-          blendPixel(buf, sx, sy, s % 4 === 0 ? packRGB(255, 240, 196) : packRGB(224, 236, 255), brightness);
-        }
-      }
-    }
-
-    // 3. Warm window light spill on cabin wall/snow below window
-    if (windowsLit) {
-      const spillColor = packRGB(255, 186, 86);
-      for (let x = 153; x <= 162; x++) {
-        blendPixel(buf, x, 40, spillColor, 0.28);
-        blendPixel(buf, x, 41, spillColor, 0.16);
-        blendPixel(buf, x, 45, spillColor, 0.2);
-      }
-    }
-
-    // 4. Summer sunlit water shimmer sparkles
-    if (targetSeason === "summer" && dayInfo.phase !== "night") {
-      for (let k = 0; k < 18; k++) {
-        const sx = 60 + Math.floor(hash01(k, 1, 931) * 62);
-        const sy = 48 + Math.floor(hash01(k, 2, 931) * 22);
-        const idx = sy * VIRTUAL_W + sx;
-        if (!pondMask[idx]) continue;
-        const pulse = Math.sin(timeSec * 3.4 + k * 2.1);
-        if (pulse > 0.55) {
-          paintPixel(buf, sx, sy, packRGB(230, 250, 255));
-          if (pulse > 0.82 && sx + 1 < VIRTUAL_W && pondMask[idx + 1]) {
-            paintPixel(buf, sx + 1, sy, packRGB(168, 228, 246));
-          }
-        }
-      }
-    }
-
-    // 5. Habit-reactive wildflowers (1 cluster per completed habit, up to 6)
-    const flowerCount = Math.min(world.flowerSpots.length, Math.max(0, Math.floor(params.habitDoneCount || 0)));
-    for (let f = 0; f < flowerCount; f++) {
-      const spot = world.flowerSpots[f];
-      const stemCol = targetSeason === "winter" ? packRGB(96, 134, 114) : packRGB(72, 152, 74);
-      const petalCol = spot.color;
-      const centerCol = packRGB(255, 236, 128);
-      // Little 3-blossom cluster
-      paintPixel(buf, spot.x, spot.y, stemCol);
-      paintPixel(buf, spot.x - 1, spot.y, stemCol);
-      paintPixel(buf, spot.x + 2, spot.y + 1, stemCol);
-
-      paintPixel(buf, spot.x, spot.y - 1, petalCol);
-      paintPixel(buf, spot.x - 1, spot.y - 2, petalCol);
-      paintPixel(buf, spot.x + 1, spot.y - 2, petalCol);
-      paintPixel(buf, spot.x, spot.y - 3, petalCol);
-      paintPixel(buf, spot.x, spot.y - 2, centerCol);
-
-      paintPixel(buf, spot.x + 2, spot.y, petalCol);
-      paintPixel(buf, spot.x + 3, spot.y - 1, petalCol);
-      paintPixel(buf, spot.x + 2, spot.y - 1, centerCol);
-
-      paintPixel(buf, spot.x - 2, spot.y - 1, petalCol);
-    }
-
-    // 6. Bank lanterns (lit warm when all habits completed: habitTotalCount > 0 && habitDoneCount >= habitTotalCount)
-    const allHabitsDone =
-      Number(params.habitTotalCount) > 0 &&
-      Number(params.habitDoneCount) >= Number(params.habitTotalCount);
-    if (allHabitsDone) {
-      for (let k = 0; k < world.lanterns.length; k++) {
-        const l = world.lanterns[k];
-        const halo = packRGB(255, 178, 72);
-        blendPixel(buf, l.x - 1, l.y - 3, halo, 0.45);
-        blendPixel(buf, l.x + 1, l.y - 3, halo, 0.45);
-        blendPixel(buf, l.x, l.y - 2, halo, 0.3);
-        blendPixel(buf, l.x - 2, l.y - 3, halo, 0.18);
-        blendPixel(buf, l.x + 2, l.y - 3, halo, 0.18);
-        paintPixel(buf, l.x, l.y - 3, packRGB(255, 224, 118));
-      }
-    }
-
-    // 7. Focus Mode: Campfire flames + rising embers + cabin chimney smoke
-    if (params.focusActive) {
-      const fx = world.fireCx;
-      const fy = world.fireCy;
-      const fTick = timeSec * 9.5;
-      const sway = Math.round(Math.sin(fTick) * 0.8);
-
-      // Warm ground glow around campfire
-      for (let dy = -3; dy <= 3; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
-          const d2 = dx * dx + dy * dy * 2;
-          if (d2 > 3 && d2 < 24) {
-            blendPixel(buf, fx + dx, fy + dy, packRGB(255, 146, 52), 0.24 * (1 - d2 / 24));
-          }
-        }
-      }
-      // Flame pixels
-      paintPixel(buf, fx - 1, fy - 1, packRGB(224, 72, 38));
-      paintPixel(buf, fx + 1, fy - 1, packRGB(255, 123, 41));
-      paintPixel(buf, fx, fy - 1, packRGB(255, 243, 176));
-      paintPixel(buf, fx, fy - 2, packRGB(255, 213, 107));
-      paintPixel(buf, fx + sway, fy - 3, packRGB(255, 140, 48));
-      if (Math.sin(fTick * 1.4) > 0) {
-        paintPixel(buf, fx + sway, fy - 4, packRGB(255, 92, 42));
-      }
-
-      // Rising campfire embers (integer snapped)
-      for (let e = 0; e < particles.embers.length; e++) {
-        const em = particles.embers[e];
-        const t = em.age / em.life;
-        const ex = Math.round(fx + em.dx + Math.sin(timeSec * 4 + e) * 1.2);
-        const ey = Math.round(fy - 3 - t * 13);
-        blendPixel(buf, ex, ey, t < 0.5 ? packRGB(255, 216, 104) : packRGB(255, 118, 48), 1 - t);
-      }
-
-      // Cabin chimney smoke puffs (integer snapped)
-      for (let s = 0; s < particles.smoke.length; s++) {
-        const sm = particles.smoke[s];
-        const t = sm.age / sm.life;
-        const sx = Math.round(world.chimneyX + sm.drift * t + Math.sin(timeSec * 2.1 + s) * 1.5);
-        const sy = Math.round(world.chimneyY - t * 14);
-        const alpha = (1 - t) * 0.65;
-        const smokeCol = t < 0.25 ? packRGB(226, 224, 228) : packRGB(186, 198, 216);
-        blendPixel(buf, sx, sy, smokeCol, alpha);
-        if (t > 0.2 && t < 0.85) {
-          blendPixel(buf, sx + 1, sy, smokeCol, alpha * 0.7);
-        }
-      }
-    }
-
-    // 8. Seasonal Atmospheric Particles (all strictly Math.round integer snapped!)
-    if (targetSeason === "summer" && nightFactor > 0.25) {
-      // Dusk/night golden fireflies over pond & reeds
-      for (let i = 0; i < particles.fireflies.length; i++) {
-        const ff = particles.fireflies[i];
-        const fx = Math.round(ff.bx + Math.sin(timeSec * ff.speed + ff.px) * 7);
-        const fy = Math.round(ff.by + Math.cos(timeSec * ff.speed * 0.8 + ff.py) * 4);
-        const glow = 0.5 + 0.5 * Math.sin(timeSec * 3.1 + i * 1.9);
-        if (glow > 0.22) {
-          blendPixel(buf, fx, fy, packRGB(255, 232, 117), glow);
-        }
-      }
-    } else if (targetSeason === "spring") {
-      for (let i = 0; i < particles.petals.length; i++) {
-        const pt = particles.petals[i];
-        const px = Math.round(pt.x);
-        const py = Math.round(pt.y);
-        paintPixel(buf, px, py, pt.pink ? packRGB(249, 180, 201) : packRGB(255, 245, 248));
-      }
-    } else if (targetSeason === "autumn") {
-      for (let i = 0; i < particles.leaves.length; i++) {
-        const lf = particles.leaves[i];
-        const px = Math.round(lf.x);
-        const py = Math.round(lf.y);
-        paintPixel(buf, px, py, lf.color);
-      }
-    } else if (targetSeason === "winter") {
-      // 3-depth falling snow with strict Math.round() integer snapping
-      for (let i = 0; i < particles.snow.length; i++) {
-        const sn = particles.snow[i];
-        const px = Math.round(sn.x);
-        const py = Math.round(sn.y);
-        if (sn.depth === 0) {
-          blendPixel(buf, px, py, packRGB(159, 180, 217), 0.7); // #9FB4D9
-        } else if (sn.depth === 1) {
-          paintPixel(buf, px, py, packRGB(212, 226, 245));
-        } else {
-          paintPixel(buf, px, py, packRGB(244, 248, 255)); // #F4F8FF
-        }
-      }
-    }
-  }
-
-  // --- Shared Immutable Geometry Cache (read-only across instances) ---
-  let cachedWorld = null;
-  function getWorld() {
-    if (!cachedWorld) cachedWorld = buildStaticWorld();
-    return cachedWorld;
-  }
-
-  function prefersReducedMotion() {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
+  function isReducedMotion() {
     try {
-      return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    } catch (_) {
-      return false;
-    }
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      }
+    } catch (e) {}
+    return false;
   }
 
-  function nowMs() {
-    if (typeof performance !== "undefined" && typeof performance.now === "function") {
-      return performance.now();
-    }
-    return Date.now();
+  function seasonColorArray(world, season) {
+    if (season === "spring") return world.springCol;
+    if (season === "summer") return world.summerCol;
+    if (season === "autumn") return world.autumnCol;
+    return world.winterCol;
   }
 
-  function flushBufferToContext(ctx, buf, imageDataHolder) {
-    if (!ctx) return;
-    if ("imageSmoothingEnabled" in ctx) {
-      ctx.imageSmoothingEnabled = false;
-    }
-    if (typeof ctx.createImageData === "function" && typeof ctx.putImageData === "function") {
-      if (!imageDataHolder.img) {
-        imageDataHolder.img = ctx.createImageData(VIRTUAL_W, VIRTUAL_H);
-      }
-      const data = imageDataHolder.img.data;
-      if (data && data.set) {
-        data.set(buf);
-      } else if (data) {
-        for (let i = 0; i < buf.length; i++) data[i] = buf[i];
-      }
-      ctx.putImageData(imageDataHolder.img, 0, 0);
-    } else if (typeof ctx.fillRect === "function") {
-      // Fallback for minimal Node VM test stubs that only implement fillRect
-      for (let y = 0; y < VIRTUAL_H; y++) {
-        let x = 0;
-        while (x < VIRTUAL_W) {
-          const o = (y * VIRTUAL_W + x) * 4;
-          const r = buf[o], g = buf[o + 1], b = buf[o + 2];
-          let run = 1;
-          while (
-            x + run < VIRTUAL_W &&
-            buf[o + run * 4] === r &&
-            buf[o + run * 4 + 1] === g &&
-            buf[o + run * 4 + 2] === b
-          ) {
-            run++;
-          }
-          ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
-          ctx.fillRect(x, y, run, 1);
-          x += run;
-        }
-      }
-    }
-  }
+  // --- Mountable Instance Controller ---
 
-  // --- Scene Controller Factory (Multi-Instance Safe) ---
+  let instanceCounter = 0;
 
-  function normalizeState(input, prev) {
-    const base = prev || {
-      month: new Date().getMonth() + 1,
-      seasonMode: "auto",
-      hourFloat: new Date().getHours() + new Date().getMinutes() / 60,
-      habitDoneCount: 0,
-      habitTotalCount: 0,
-      focusActive: false
+  function mount(canvas, initialOpts) {
+    const opts = initialOpts || {};
+    const world = getStaticWorld();
+    const id = ++instanceCounter;
+    const particles = createParticles(id * 97);
+
+    const state = {
+      month: typeof opts.month === "number" ? opts.month : (new Date().getMonth() + 1),
+      seasonMode: opts.seasonMode || "auto",
+      timeMode: opts.timeMode || "auto",
+      theme: opts.theme === "light" ? "light" : "dark",
+      hourFloat: typeof opts.hourFloat === "number"
+        ? opts.hourFloat
+        : (new Date().getHours() + new Date().getMinutes() / 60),
+      habitDoneCount: Math.max(0, Math.floor(Number(opts.habitDoneCount) || 0)),
+      habitTotalCount: Math.max(0, Math.floor(Number(opts.habitTotalCount) || 0)),
+      focusActive: Boolean(opts.focusActive)
     };
-    if (!input || typeof input !== "object") return { ...base };
-    return {
-      month: input.month !== undefined ? Number(input.month) : base.month,
-      seasonMode: input.seasonMode !== undefined ? input.seasonMode : base.seasonMode,
-      hourFloat: input.hourFloat !== undefined ? Number(input.hourFloat) : base.hourFloat,
-      habitDoneCount: input.habitDoneCount !== undefined ? Math.max(0, Number(input.habitDoneCount) || 0) : base.habitDoneCount,
-      habitTotalCount: input.habitTotalCount !== undefined ? Math.max(0, Number(input.habitTotalCount) || 0) : base.habitTotalCount,
-      focusActive: input.focusActive !== undefined ? Boolean(input.focusActive) : base.focusActive
-    };
-  }
 
-  function createScene(opts) {
-    const options = opts && typeof opts === "object" ? opts : {};
-    const world = getWorld();
-    const particles = createParticles();
-    const pixelBuf = new Uint8ClampedArray(PIXEL_COUNT * 4);
-    const imgHolder = { img: null };
-
-    let state = normalizeState(options, null);
     let targetSeason = getSeasonForMonth(state.month, state.seasonMode);
-    let prevSeason = targetSeason;
+    let fromSeason = targetSeason;
     let seasonProgress = 1;
-    let transitionStartMs = nowMs();
-    let lastTickMs = nowMs();
+    let transitionStartMs = 0;
     let destroyed = false;
+    let rafId = null;
+    let lastFrameMs = 0;
+    let animTimeSec = 0;
 
-    const ctx = options.ctx || null;
-
-    function isReduced() {
-      return options.reducedMotion !== undefined ? Boolean(options.reducedMotion) : prefersReducedMotion();
-    }
-
-    function updateSeasonTransition(newSeason, tsMs) {
-      if (newSeason === targetSeason) return;
-      if (isReduced()) {
-        prevSeason = newSeason;
-        targetSeason = newSeason;
-        seasonProgress = 1;
-      } else {
-        prevSeason = targetSeason;
-        targetSeason = newSeason;
-        seasonProgress = 0;
-        transitionStartMs = tsMs;
+    if (canvas) {
+      canvas.width = VIRTUAL_W;
+      canvas.height = VIRTUAL_H;
+      if (canvas.style) {
+        canvas.style.imageRendering = "pixelated";
       }
     }
 
-    function stepAndRender(tsMs, overrideCtx) {
-      if (destroyed) return;
-      const t = Number.isFinite(tsMs) ? tsMs : nowMs();
-      const dtSec = Math.max(0, (t - lastTickMs) / 1000);
-      lastTickMs = t;
+    let ctx = null;
+    let imgData = null;
+    let buf32 = null;
+    let rgbBuf = new Uint32Array(PIXEL_COUNT); // 0xRRGGBB working frame buffer for reflection pass
 
+    try {
+      if (canvas && typeof canvas.getContext === "function") {
+        ctx = canvas.getContext("2d", { alpha: false });
+        if (ctx) {
+          ctx.imageSmoothingEnabled = false;
+          if (typeof ctx.createImageData === "function") {
+            imgData = ctx.createImageData(VIRTUAL_W, VIRTUAL_H);
+            buf32 = new Uint32Array(imgData.data.buffer);
+          }
+        }
+      }
+    } catch (e) {
+      ctx = null;
+    }
+
+    // Little-endian ABGR conversion for Uint32Array ImageData
+    function toABGR(rgb) {
+      return 0xFF000000 | ((rgb & 255) << 16) | (rgb & 0x00FF00) | ((rgb >> 16) & 255);
+    }
+
+    function setPixelRGB(x, y, rgb) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
+      rgbBuf[iy * VIRTUAL_W + ix] = rgb;
+    }
+
+    function blendPixelRGB(x, y, rgb, alpha) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
+      const idx = iy * VIRTUAL_W + ix;
+      rgbBuf[idx] = mixRGB(rgbBuf[idx], rgb, alpha);
+    }
+
+    function addPointLight(lx, ly, radius, lightRGB, intensity, skipLayersMask) {
+      const x0 = Math.max(0, Math.floor(lx - radius));
+      const x1 = Math.min(VIRTUAL_W - 1, Math.ceil(lx + radius));
+      const y0 = Math.max(0, Math.floor(ly - radius));
+      const y1 = Math.min(VIRTUAL_H - 1, Math.ceil(ly + radius));
+      const rSqMax = radius * radius;
+      const lr = (lightRGB >> 16) & 255;
+      const lg = (lightRGB >> 8) & 255;
+      const lb = lightRGB & 255;
+
+      for (let y = y0; y <= y1; y++) {
+        const dy = y - ly;
+        const rowOff = y * VIRTUAL_W;
+        for (let x = x0; x <= x1; x++) {
+          const dx = x - lx;
+          const dSq = dx * dx + dy * dy;
+          if (dSq >= rSqMax) continue;
+          const i = rowOff + x;
+          if (skipLayersMask && world.layer[i] === L_FG_SILH) continue;
+          const falloff = 1 - Math.sqrt(dSq) / radius;
+          // Ordered Bayer dithering for pixel-crisp radial glow rings!
+          const dithered = clamp(falloff * falloff * intensity + bayerAt(x, y) * 0.08, 0, 1);
+          if (dithered <= 0.02) continue;
+          const base = rgbBuf[i];
+          const br = (base >> 16) & 255;
+          const bg = (base >> 8) & 255;
+          const bb = base & 255;
+          const nr = Math.min(255, Math.round(br + lr * dithered));
+          const ng = Math.min(255, Math.round(bg + lg * dithered));
+          const nb = Math.min(255, Math.round(bb + lb * dithered));
+          rgbBuf[i] = packRGB(nr, ng, nb);
+        }
+      }
+    }
+
+    function resolveEffectiveHour() {
+      if (state.timeMode === "dawn") return 6.0;
+      if (state.timeMode === "day") return 11.0;
+      if (state.timeMode === "dusk") return 18.2;
+      if (state.timeMode === "night") return 22.0;
+      // "auto": harmonize with dark/light UI theme while respecting opts.hourFloat
+      if (state.theme === "dark") {
+        // Keep evening/night/dusk cozy atmosphere in dark theme
+        const h = state.hourFloat;
+        if (h >= 7 && h < 17) return 18.6; // rich twilight dusk during daytime in dark mode
+        return h;
+      }
+      // Light theme: crisp daytime/morning atmosphere
+      const h = state.hourFloat;
+      if (h < 6 || h >= 19.5) return 10.5;
+      return h;
+    }
+
+    function pickSkyRamp(phase, season) {
+      if (phase === "night") return SKY_RAMPS.night;
+      if (phase === "dusk") return SKY_RAMPS.dusk;
+      if (phase === "dawn") return SKY_RAMPS.dawn;
+      if (season === "spring") return SKY_RAMPS.daySpring;
+      if (season === "summer") return SKY_RAMPS.daySummer;
+      if (season === "autumn") return SKY_RAMPS.dayAutumn;
+      return SKY_RAMPS.dayWinter;
+    }
+
+    function renderFrame(nowMs, dtSec) {
+      if (destroyed) return;
+
+      // Advance per-pixel seasonal threshold transition
       if (seasonProgress < 1) {
-        if (isReduced()) {
+        if (isReducedMotion()) {
           seasonProgress = 1;
-          prevSeason = targetSeason;
+          fromSeason = targetSeason;
         } else {
-          seasonProgress = clamp((t - transitionStartMs) / TRANSITION_MS, 0, 1);
+          const elapsed = nowMs - transitionStartMs;
+          seasonProgress = clamp(elapsed / TRANSITION_MS, 0, 1);
           if (seasonProgress >= 1) {
-            prevSeason = targetSeason;
+            fromSeason = targetSeason;
           }
         }
       }
 
-      if (!isReduced()) {
-        stepParticles(particles, dtSec, targetSeason, state.focusActive);
-      }
+      const effectiveHour = resolveEffectiveHour();
+      const dayInfo = getDayPhase(effectiveHour);
+      const isNight = dayInfo.phase === "night";
+      const isDusk = dayInfo.phase === "dusk";
+      const isDawn = dayInfo.phase === "dawn";
+      const nf = dayInfo.nightFactor;
 
-      renderToBuffer(
-        world,
-        pixelBuf,
-        {
-          prevSeason,
-          targetSeason,
-          seasonProgress,
-          hourFloat: state.hourFloat,
-          habitDoneCount: state.habitDoneCount,
-          habitTotalCount: state.habitTotalCount,
-          focusActive: state.focusActive
-        },
-        particles,
-        t / 1000
-      );
+      // Winter ice progress (0..1)
+      let winterP = 0;
+      if (targetSeason === "winter" && fromSeason === "winter") winterP = 1;
+      else if (targetSeason === "winter") winterP = seasonProgress;
+      else if (fromSeason === "winter") winterP = 1 - seasonProgress;
 
-      const targetCtx = overrideCtx || ctx;
-      if (targetCtx) {
-        flushBufferToContext(targetCtx, pixelBuf, imgHolder);
-      }
-    }
+      // Ambient multiply tint & atmospheric haze color (Pixelcore computed lighting!)
+      let multR = 1, multG = 1, multB = 1;
+      let hazeRGB = packRGB(180, 212, 236);
+      let rimRGB = packRGB(255, 240, 200);
+      let rimStrength = 0.25;
 
-    function setState(partial) {
-      if (destroyed) return;
-      state = normalizeState(partial, state);
-      const nextSeason = getSeasonForMonth(state.month, state.seasonMode);
-      updateSeasonTransition(nextSeason, nowMs());
-      if (isReduced() || !ctx) {
-        renderNow();
-      }
-    }
-
-    function renderNow(overrideCtx) {
-      if (destroyed) return;
-      stepAndRender(nowMs(), overrideCtx);
-    }
-
-    function destroy() {
-      destroyed = true;
-      imgHolder.img = null;
-    }
-
-    function getState() {
-      return {
-        ...state,
-        season: targetSeason,
-        prevSeason,
-        seasonProgress,
-        destroyed
-      };
-    }
-
-    return {
-      setState,
-      renderNow,
-      destroy,
-      getState,
-      _stepAndRender: stepAndRender,
-      _getBuffer: function () { return pixelBuf; }
-    };
-  }
-
-  function mount(canvasEl, initialState) {
-    if (!canvasEl || typeof canvasEl.getContext !== "function") {
-      return createScene(initialState);
-    }
-    try {
-      canvasEl.width = VIRTUAL_W;
-      canvasEl.height = VIRTUAL_H;
-    } catch (_) {}
-
-    const ctx = canvasEl.getContext("2d");
-    if (ctx && "imageSmoothingEnabled" in ctx) {
-      ctx.imageSmoothingEnabled = false;
-    }
-
-    const opts = Object.assign({}, initialState || {}, { ctx });
-    const scene = createScene(opts);
-
-    let rafId = null;
-    let timerId = null;
-    let destroyed = false;
-    let mql = null;
-    let mqlListener = null;
-
-    const raf = typeof requestAnimationFrame === "function"
-      ? requestAnimationFrame
-      : (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function" ? window.requestAnimationFrame : null);
-    const caf = typeof cancelAnimationFrame === "function"
-      ? cancelAnimationFrame
-      : (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function" ? window.cancelAnimationFrame : null);
-
-    function stopLoop() {
-      if (rafId !== null && caf) {
-        caf(rafId);
-        rafId = null;
-      }
-      if (timerId !== null) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-    }
-
-    function tick(ts) {
-      if (destroyed) return;
-      if (prefersReducedMotion()) {
-        stopLoop();
-        scene.renderNow();
-        return;
-      }
-      scene._stepAndRender(ts);
-      if (raf) {
-        rafId = raf(tick);
+      if (isNight) {
+        multR = lerp(1, 0.36, nf);
+        multG = lerp(1, 0.44, nf);
+        multB = lerp(1, 0.72, nf);
+        hazeRGB = packRGB(24, 38, 68);
+        rimRGB = packRGB(154, 198, 248);
+        rimStrength = 0.58;
+      } else if (isDusk) {
+        multR = lerp(1.06, 0.54, nf);
+        multG = lerp(0.84, 0.42, nf);
+        multB = lerp(0.76, 0.64, nf);
+        hazeRGB = packRGB(156, 78, 88);
+        rimRGB = packRGB(255, 186, 88);
+        rimStrength = 0.85;
+      } else if (isDawn) {
+        multR = lerp(0.62, 1.04, 1 - nf);
+        multG = lerp(0.58, 0.94, 1 - nf);
+        multB = lerp(0.76, 0.92, 1 - nf);
+        hazeRGB = packRGB(194, 146, 152);
+        rimRGB = packRGB(255, 212, 144);
+        rimStrength = 0.65;
       } else {
-        timerId = setTimeout(function () { tick(nowMs()); }, 33);
+        if (targetSeason === "winter") {
+          hazeRGB = packRGB(186, 208, 232);
+          rimRGB = packRGB(245, 250, 255);
+        } else if (targetSeason === "autumn") {
+          hazeRGB = packRGB(218, 196, 174);
+          rimRGB = packRGB(255, 220, 158);
+        }
+      }
+
+      if (!ctx || !imgData || !buf32) return;
+
+      const fromArr = seasonColorArray(world, fromSeason);
+      const toArr = seasonColorArray(world, targetSeason);
+      const skyRamp = pickSkyRamp(dayInfo.phase, targetSeason);
+      const layers = world.layer;
+      const thresholds = world.stageThreshold;
+      const rimMask = world.rimLight;
+      const shoreD = world.shoreDist;
+      const wNoise = world.noise;
+
+      // ---------- PASS 1: SKY + CELESTIAL BODIES + CLOUDS (y: 0..HORIZON_Y-1) ----------
+      for (let y = 0; y < HORIZON_Y; y++) {
+        const skyT = y / (HORIZON_Y - 1);
+        const rowOff = y * VIRTUAL_W;
+        for (let x = 0; x < VIRTUAL_W; x++) {
+          const i = rowOff + x;
+          if (layers[i] === L_SKY) {
+            rgbBuf[i] = ditherBand(skyRamp, skyT, x, y);
+          }
+        }
+      }
+
+      // Stars (Night & Dusk)
+      if (isNight || isDusk) {
+        const starVis = isNight ? 1.0 : clamp((nf - 0.15) * 1.4, 0, 0.8);
+        for (let s = 0; s < world.stars.length; s++) {
+          const st = world.stars[s];
+          const tw = 0.5 + 0.5 * Math.sin(animTimeSec * st.speed + st.phase);
+          if (tw * starVis < 0.28) continue;
+          const col = st.warm
+            ? mixRGB(packRGB(140, 162, 206), packRGB(255, 236, 186), tw)
+            : mixRGB(packRGB(130, 160, 210), packRGB(238, 248, 255), tw);
+          setPixelRGB(st.x, st.y, col);
+          if (st.big && tw > 0.72) {
+            const dimCol = mixRGB(rgbBuf[st.y * VIRTUAL_W + st.x], col, 0.45);
+            if (st.x > 0 && layers[st.y * VIRTUAL_W + st.x - 1] === L_SKY) setPixelRGB(st.x - 1, st.y, dimCol);
+            if (st.x < VIRTUAL_W - 1 && layers[st.y * VIRTUAL_W + st.x + 1] === L_SKY) setPixelRGB(st.x + 1, st.y, dimCol);
+            if (st.y > 0 && layers[(st.y - 1) * VIRTUAL_W + st.x] === L_SKY) setPixelRGB(st.x, st.y - 1, dimCol);
+            if (st.y < HORIZON_Y - 1 && layers[(st.y + 1) * VIRTUAL_W + st.x] === L_SKY) setPixelRGB(st.x, st.y + 1, dimCol);
+          }
+        }
+      }
+
+      // Celestial Body: Moon at Night / Golden Sun nestled over Alpine Pass at Dusk & Dawn
+      const celX = (isDusk || isDawn) ? 204 : 158;
+      const celY = (isDusk || isDawn) ? 106 : (isNight ? 42 : 36);
+      const celR = (isDusk || isDawn) ? 11 : (isNight ? 9 : 8);
+      const celHaloR = (isDusk || isDawn) ? 56 : (isNight ? 36 : 30);
+      const celCoreCol = isNight
+        ? packRGB(238, 246, 255)
+        : ((isDusk || isDawn) ? packRGB(255, 224, 138) : packRGB(255, 248, 216));
+      const celHaloCol = isNight
+        ? packRGB(92, 136, 208)
+        : ((isDusk || isDawn) ? packRGB(246, 138, 72) : packRGB(255, 242, 198));
+
+      // Dithered celestial atmospheric halo on sky pixels only
+      for (let y = Math.max(0, celY - celHaloR); y <= Math.min(HORIZON_Y - 1, celY + celHaloR); y++) {
+        for (let x = Math.max(0, celX - celHaloR); x <= Math.min(VIRTUAL_W - 1, celX + celHaloR); x++) {
+          const i = y * VIRTUAL_W + x;
+          if (layers[i] !== L_SKY) continue;
+          const dx = x - celX;
+          const dy = y - celY;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist <= celR) {
+            // Moon craters at night
+            if (isNight) {
+              const cr = Math.sin(dx * 0.65 + dy * 0.45) + Math.cos(dx * 0.35 - dy * 0.75);
+              rgbBuf[i] = cr > 0.95 ? packRGB(194, 212, 236) : celCoreCol;
+            } else {
+              rgbBuf[i] = celCoreCol;
+            }
+          } else if (dist < celHaloR) {
+            const f = 1 - (dist - celR) / (celHaloR - celR);
+            const strength = f * f * (isNight ? 0.45 : 0.65);
+            if (strength + bayerAt(x, y) * 0.25 > 0.14) {
+              rgbBuf[i] = mixRGB(rgbBuf[i], celHaloCol, clamp(strength, 0, 0.75));
+            }
+          }
+        }
+      }
+
+      // Volumetric Drifting Pixel Clouds with Computed Sun/Moon Rim Lighting
+      const reduced = isReducedMotion();
+      const cloudTopCol = isNight
+        ? packRGB(58, 84, 128)
+        : (isDusk ? packRGB(248, 178, 126) : (isDawn ? packRGB(248, 208, 176) : packRGB(246, 250, 255)));
+      const cloudMidCol = isNight
+        ? packRGB(34, 52, 86)
+        : (isDusk ? packRGB(168, 92, 110) : (isDawn ? packRGB(196, 152, 166) : packRGB(210, 226, 242)));
+      const cloudBotCol = isNight
+        ? packRGB(20, 32, 58)
+        : (isDusk ? packRGB(76, 48, 84) : (isDawn ? packRGB(122, 108, 138) : packRGB(162, 188, 214)));
+
+      for (let c = 0; c < world.clouds.length; c++) {
+        const cl = world.clouds[c];
+        const cxBase = Math.floor((cl.x + (reduced ? 0 : animTimeSec * cl.speed)) % (VIRTUAL_W + 80)) - 40;
+        for (let p = 0; p < cl.puffs.length; p++) {
+          const [ox, oy, rx, ry] = cl.puffs[p];
+          const px0 = cxBase + ox;
+          const py0 = cl.y + oy;
+          for (let dy = -ry; dy <= ry; dy++) {
+            const y = py0 + dy;
+            if (y < 0 || y >= HORIZON_Y - 12) continue;
+            for (let dx = -rx; dx <= rx; dx++) {
+              const x = px0 + dx;
+              if (x < 0 || x >= VIRTUAL_W) continue;
+              const i = y * VIRTUAL_W + x;
+              if (layers[i] !== L_SKY) continue;
+              // Flattened bottom cumulus silhouette
+              const ny = dy > 0 ? dy / (ry * 0.58) : dy / ry;
+              const nx = dx / rx;
+              const d = nx * nx + ny * ny;
+              if (d <= 1.0) {
+                const edgeDither = d > 0.78 ? (bayerAt(x, y) > 0.05) : true;
+                if (!edgeDither) continue;
+                const litBottom = (isDusk || isDawn) && dy >= 0;
+                const litTop = !litBottom && dy < -ry * 0.25;
+                let cCol = cloudMidCol;
+                if (litBottom || litTop) cCol = cloudTopCol;
+                else if (dy > ry * 0.12) cCol = cloudBotCol;
+                rgbBuf[i] = cCol;
+              }
+            }
+          }
+        }
+      }
+
+      // ---------- PASS 2: STATIC TERRAIN, MOUNTAINS, CABIN, TREES ABOVE LAKE ----------
+      const cabinWinGlow = (dayInfo.windowsLit || state.focusActive);
+      const winFlicker = reduced ? 0 : Math.sin(animTimeSec * 4.2) * 0.05;
+      const winColWarm = mixRGB(packRGB(255, 194, 78), packRGB(255, 232, 146), 0.65 + winFlicker);
+      const winColCore = packRGB(255, 242, 182);
+
+      for (let y = 0; y < VIRTUAL_H; y++) {
+        const rowOff = y * VIRTUAL_W;
+        for (let x = 0; x < VIRTUAL_W; x++) {
+          const i = rowOff + x;
+          const lyr = layers[i];
+          if (lyr === L_SKY || lyr === L_LAKE) continue;
+
+          // @asynkimo per-pixel stage threshold seasonal switch
+          const active = seasonProgress >= 1 || computePixelActive(thresholds[i], seasonProgress);
+          let col = active ? toArr[i] : fromArr[i];
+
+          // Apply ambient day/night multiply lighting (except emissive windows)
+          if (lyr === L_CABIN_WIN && cabinWinGlow) {
+            col = ((x + y) % 3 === 0) ? winColCore : winColWarm;
+          } else {
+            let r = Math.round(((col >> 16) & 255) * multR);
+            let g = Math.round(((col >> 8) & 255) * multG);
+            let b = Math.round((col & 255) * multB);
+            col = packRGB(r, g, b);
+
+            // Pixelcore Solar/Lunar Rim Light on mountains & upper foliage edges
+            const rim = rimMask[i];
+            if (rim > 0) {
+              col = mixRGB(col, rimRGB, clamp(rim * rimStrength, 0, 0.85));
+            }
+
+            // Atmospheric valley haze on far mountains & distant pines (with subtle Bayer dither)
+            if (lyr === L_MTN_FAR) {
+              const hazeAmt = clamp(0.18 + ((y - 70) / 110) * 0.38, 0.12, 0.56);
+              if (hazeAmt + bayerAt(x, y) * 0.16 > 0.15) {
+                col = mixRGB(col, hazeRGB, hazeAmt);
+              }
+            } else if (lyr === L_MTN_MID || lyr === L_DIST_PINE) {
+              const mistBand = clamp((y - 134) / 28, 0, 1);
+              if (mistBand > 0) {
+                const mistAmt = mistBand * 0.42;
+                if (mistAmt + bayerAt(x, y) * 0.22 > 0.14) {
+                  col = mixRGB(col, hazeRGB, mistAmt);
+                }
+              }
+            }
+          }
+
+          rgbBuf[i] = col;
+        }
+      }
+
+      // ---------- PASS 3: COMPUTED MIRROR LAKE WATER REFLECTIONS + @ASYNKIMO ICE ----------
+      const waterTint = isNight
+        ? packRGB(12, 24, 48)
+        : (isDusk ? packRGB(46, 36, 62) : (targetSeason === "winter" ? packRGB(34, 58, 86) : packRGB(24, 64, 92)));
+
+      for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
+        const dy = y - HORIZON_Y;
+        const depthT = dy / (VIRTUAL_H - HORIZON_Y);
+        const srcY = clamp(Math.floor(HORIZON_Y - 1 - dy * 0.92), 0, HORIZON_Y - 1);
+        const rippleAmp = 0.7 + depthT * 2.4;
+        const rippleShift = reduced
+          ? Math.round(Math.sin(dy * 0.55) * 0.9)
+          : Math.round(
+              Math.sin(dy * 0.44 + animTimeSec * 2.3) * rippleAmp +
+              Math.cos(dy * 0.92 - animTimeSec * 1.5) * 0.7
+            );
+        const rowOff = y * VIRTUAL_W;
+        const srcRowOff = srcY * VIRTUAL_W;
+
+        for (let x = 0; x < VIRTUAL_W; x++) {
+          const i = rowOff + x;
+          if (layers[i] !== L_LAKE) continue;
+
+          // @asynkimo shoreline-inward ice freezing in Winter (caps at ~0.58 so center keeps a serene reflective winter mirror pool!)
+          const iceStage = winterP * 0.58;
+          const frozen = iceStage > 0 && computeIceFrozen(shoreD[i], wNoise[i], iceStage);
+          if (frozen) {
+            const sd = shoreD[i];
+            const isShoreEdge = sd < 0.08;
+            const isIceRim = (sd + wNoise[i]) > iceStage - 0.055;
+            // Localized natural ice specular glints (NOT uniform ruled diagonal stripes!)
+            const sheenPatch = Math.sin(x * 0.045 - y * 0.06) + Math.cos(x * 0.025 + y * 0.04);
+            const diagGlint = sheenPatch > 1.45 && (((x + y) % 11) === 0);
+            let iceCol;
+            if (isIceRim || diagGlint) iceCol = ICE_PALETTE[3];
+            else if (isShoreEdge) iceCol = ICE_PALETTE[2];
+            else iceCol = (sd + bayerAt(x, y) * 0.14 < 0.28) ? ICE_PALETTE[2] : ICE_PALETTE[1];
+
+            let ir = Math.round(((iceCol >> 16) & 255) * lerp(1, multR + 0.16, 0.85));
+            let ig = Math.round(((iceCol >> 8) & 255) * lerp(1, multG + 0.16, 0.85));
+            let ib = Math.round((iceCol & 255) * lerp(1, multB + 0.16, 0.85));
+            rgbBuf[i] = packRGB(ir, ig, ib);
+          } else {
+            // Crisp rippled vertical reflection of the world above!
+            const rx = clamp(x + rippleShift, 0, VIRTUAL_W - 1);
+            const reflected = rgbBuf[srcRowOff + rx];
+            const tintMix = 0.28 + depthT * 0.34;
+            let wCol = mixRGB(reflected, waterTint, tintMix);
+
+            // Subtle horizontal pixel ripple shimmer lines
+            const shimmerWave = Math.sin(x * 0.11 + dy * 0.8 + (reduced ? 0 : animTimeSec * 2.0));
+            if (shimmerWave > 0.92 && (y % 2 === 0)) {
+              wCol = mixRGB(wCol, celCoreCol, isNight ? 0.18 : 0.25);
+            }
+
+            // Shimmering Moon / Sun vertical specular water path
+            const distCelX = Math.abs(x - (celX + rippleShift * 1.4));
+            const specWidth = 4 + depthT * 14;
+            if (distCelX < specWidth && (dy % 2 === 0)) {
+              const sWave = Math.sin(dy * 0.65 - (reduced ? 0 : animTimeSec * 3.1) + x * 0.22);
+              if (sWave > 0.25 + (distCelX / specWidth) * 0.55) {
+                wCol = mixRGB(wCol, celCoreCol, 0.72 * (1 - distCelX / specWidth));
+              }
+            }
+
+            // Shimmering Pier Lantern reflection column in water
+            if (cabinWinGlow && dy > 18 && dy < 78) {
+              const distPier = Math.abs(x - (world.pierLanternX + rippleShift));
+              if (distPier < 3.5 && ((dy + Math.floor(animTimeSec * 5)) % 3 !== 0)) {
+                const lf = (1 - (dy - 18) / 60) * (1 - distPier / 3.8);
+                wCol = mixRGB(wCol, packRGB(255, 198, 92), clamp(lf * 0.85, 0, 0.85));
+              }
+            }
+
+            // Shimmering Cabin Window warm water reflection
+            if (cabinWinGlow && dy > 32 && dy < 84) {
+              if (x >= world.cabinWinX - 16 && x <= world.cabinWinX + 16 && (dy % 2 === 0)) {
+                const wf = 1 - (dy - 32) / 52;
+                if (Math.sin(x * 0.35 + dy * 0.6 + animTimeSec * 2.6) > -0.1) {
+                  wCol = mixRGB(wCol, packRGB(255, 186, 82), wf * 0.45);
+                }
+              }
+            }
+
+            rgbBuf[i] = wCol;
+          }
+        }
+      }
+
+      // ---------- PASS 4: HABIT FLOWERS, SHORE LANTERNS, CAMPFIRE & COMPUTED POINT LIGHTS ----------
+      const done = state.habitDoneCount;
+      const flowerCount = Math.min(world.flowerSpots.length, done);
+      if (winterP < 0.75 && flowerCount > 0) {
+        const dim = 1 - winterP * 0.6;
+        for (let f = 0; f < flowerCount; f++) {
+          const sp = world.flowerSpots[f];
+          const fc = mixRGB(packRGB(30, 56, 40), sp.color, dim);
+          setPixelRGB(sp.x, sp.y, fc);
+          setPixelRGB(sp.x + 2, sp.y - 1, fc);
+          setPixelRGB(sp.x - 1, sp.y + 1, packRGB(76, 152, 74));
+          setPixelRGB(sp.x + 1, sp.y, packRGB(255, 246, 188));
+        }
+      }
+
+      const litLanterns = Math.min(world.lanterns.length, Math.max(done >= 2 ? 1 : 0, Math.min(3, done)));
+      for (let k = 0; k < world.lanterns.length; k++) {
+        const ln = world.lanterns[k];
+        if (k < litLanterns || (cabinWinGlow && k === 2)) {
+          setPixelRGB(ln.x, ln.y - 6, packRGB(255, 232, 138));
+          addPointLight(ln.x, ln.y - 6, 18, packRGB(255, 174, 68), isNight ? 0.55 : 0.32, true);
+        }
+      }
+
+      // Warm Cabin Window & Pier Lantern Computed Point Lights
+      if (cabinWinGlow) {
+        const lampBoost = isNight ? 1.0 : (isDusk ? 0.78 : 0.45);
+        addPointLight(world.cabinWinX, 153, 46, packRGB(255, 176, 72), 0.60 * lampBoost, true);
+        addPointLight(world.cabinDoorX, 156, 26, packRGB(255, 172, 68), 0.44 * lampBoost, true);
+        addPointLight(world.pierLanternX, world.pierLanternY, 34, packRGB(255, 184, 78), 0.70 * lampBoost, true);
+      }
+
+      // Campfire Flames + Flickering Point Light (always gently glowing at night/dusk, roaring in Focus Mode!)
+      const fireOn = state.focusActive || isNight || isDusk;
+      if (fireOn) {
+        const flicker = reduced ? 0 : Math.sin(animTimeSec * 12.5) * 0.12 + Math.cos(animTimeSec * 19.3) * 0.06;
+        const fireScale = state.focusActive ? 1.25 : 0.85;
+        const fCx = world.fireCx;
+        const fCy = world.fireCy;
+        const flameH = Math.round((state.focusActive ? 7 : 5) + (reduced ? 0 : Math.sin(animTimeSec * 10) * 1.3));
+
+        for (let dy = 0; dy < flameH; dy++) {
+          const w = Math.max(0, Math.round((1 - dy / flameH) * (state.focusActive ? 3.2 : 2.2)));
+          const sway = reduced ? 0 : Math.round(Math.sin(animTimeSec * 9 + dy * 0.8) * 0.8);
+          for (let dx = -w; dx <= w; dx++) {
+            let fCol = packRGB(244, 102, 34);
+            if (dy < 2 && Math.abs(dx) <= 1) fCol = packRGB(255, 246, 178);
+            else if (dy < flameH * 0.55) fCol = packRGB(255, 186, 56);
+            setPixelRGB(fCx + dx + sway, fCy - dy, fCol);
+          }
+        }
+        addPointLight(
+          fCx, fCy - 2,
+          Math.round(38 * fireScale),
+          packRGB(255, 134, 46),
+          clamp((0.62 + flicker) * fireScale * (isNight ? 1.0 : 0.72), 0.25, 0.92),
+          true
+        );
+
+        // Campfire sparks (pixelfx)
+        const sparkCount = state.focusActive ? particles.sparks.length : 7;
+        for (let s = 0; s < sparkCount; s++) {
+          const sp = particles.sparks[s];
+          if (!reduced) {
+            sp.age += dtSec;
+            if (sp.age >= sp.maxAge) sp.age = 0;
+          }
+          const t = sp.age / sp.maxAge;
+          const sx = fCx + sp.vx * t + Math.sin(animTimeSec * 4 + s) * 2.5;
+          const sy = fCy - 3 + sp.vy * t;
+          if (t < 0.88) {
+            setPixelRGB(sx, sy, t < 0.45 ? packRGB(255, 232, 136) : packRGB(246, 118, 48));
+          }
+        }
+      }
+
+      // Cabin Chimney Smoke Puffs (always gently drifting, richer in Focus/Winter!)
+      const smokeActive = state.focusActive || targetSeason === "winter" || isNight || isDusk;
+      if (smokeActive) {
+        const smCount = state.focusActive ? particles.smoke.length : 12;
+        for (let s = 0; s < smCount; s++) {
+          const sm = particles.smoke[s];
+          if (!reduced) {
+            sm.age += dtSec;
+            if (sm.age >= sm.maxAge) sm.age = 0;
+          }
+          const t = sm.age / sm.maxAge;
+          const sx = Math.round(world.chimneyX + sm.drift * t + Math.sin(t * 5 + s) * 3.5);
+          const sy = Math.round(world.chimneyY - t * 34);
+          const r = t < 0.35 ? 1 : (t < 0.75 ? 2 : 3);
+          const alpha = (1 - t) * (isNight ? 0.38 : 0.48);
+          const smCol = isNight ? packRGB(122, 146, 182) : packRGB(224, 232, 242);
+          for (let py = -r; py <= r; py++) {
+            for (let px = -r; px <= r; px++) {
+              if (px * px + py * py <= r * r && (alpha + bayerAt(sx + px, sy + py) * 0.25 > 0.18)) {
+                blendPixelRGB(sx + px, sy + py, smCol, alpha);
+              }
+            }
+          }
+        }
+      }
+
+      // ---------- PASS 5: SEASONAL PIXELFX WEATHER PARTICLES ----------
+      if (targetSeason === "winter" || (fromSeason === "winter" && seasonProgress < 0.5)) {
+        const flakeCols = [packRGB(184, 206, 236), packRGB(228, 240, 255), packRGB(250, 253, 255)];
+        for (let k = 0; k < particles.snow.length; k++) {
+          const f = particles.snow[k];
+          if (!reduced) {
+            f.y += f.speed * dtSec;
+            f.x += (f.drift + Math.sin(animTimeSec * 1.8 + f.sway) * 6.5) * dtSec;
+            if (f.y >= VIRTUAL_H) { f.y -= VIRTUAL_H; f.x = hash01(k, Math.floor(animTimeSec * 10), 811) * VIRTUAL_W; }
+            if (f.x < 0) f.x += VIRTUAL_W;
+            if (f.x >= VIRTUAL_W) f.x -= VIRTUAL_W;
+          }
+          const ix = Math.floor(f.x);
+          const iy = Math.floor(f.y);
+          const fc = flakeCols[f.tier];
+          if (f.tier === 2) {
+            setPixelRGB(ix, iy, fc);
+            setPixelRGB(ix + 1, iy, fc);
+            setPixelRGB(ix, iy + 1, fc);
+            setPixelRGB(ix + 1, iy + 1, fc);
+          } else {
+            setPixelRGB(ix, iy, fc);
+          }
+        }
+      } else if (targetSeason === "spring") {
+        const petalCols = [packRGB(252, 228, 236), packRGB(244, 167, 185), packRGB(227, 123, 153)];
+        for (let k = 0; k < particles.petals.length; k++) {
+          const p = particles.petals[k];
+          if (!reduced) {
+            p.x += (p.vx + Math.sin(animTimeSec * 2.1 + p.phase) * 5.5) * dtSec;
+            p.y += (p.vy + Math.cos(animTimeSec * 1.7 + p.phase) * 2.2) * dtSec;
+            if (p.y >= VIRTUAL_H) { p.y = -2; p.x = hash01(k, Math.floor(animTimeSec * 7), 821) * VIRTUAL_W; }
+            if (p.x < 0) p.x += VIRTUAL_W;
+          }
+          const ix = Math.floor(p.x);
+          const iy = Math.floor(p.y);
+          const pc = petalCols[p.colorIdx];
+          setPixelRGB(ix, iy, pc);
+          if (p.size === 2) {
+            setPixelRGB(ix + 1, iy, pc);
+            setPixelRGB(ix, iy + 1, petalCols[(p.colorIdx + 1) % 3]);
+          }
+        }
+      } else if (targetSeason === "autumn") {
+        const leafCols = [packRGB(201, 74, 56), packRGB(224, 144, 60), packRGB(240, 194, 84)];
+        for (let k = 0; k < particles.leaves.length; k++) {
+          const lf = particles.leaves[k];
+          if (!reduced) {
+            lf.x += (lf.vx + Math.sin(animTimeSec * 2.3 + lf.phase) * 7.0) * dtSec;
+            lf.y += (lf.vy + Math.sin(animTimeSec * 3.1 + lf.phase) * 2.5) * dtSec;
+            if (lf.y >= VIRTUAL_H) { lf.y = -2; lf.x = hash01(k, Math.floor(animTimeSec * 7), 829) * VIRTUAL_W; }
+            if (lf.x < 0) lf.x += VIRTUAL_W;
+          }
+          const ix = Math.floor(lf.x);
+          const iy = Math.floor(lf.y);
+          const lc = leafCols[lf.colorIdx];
+          setPixelRGB(ix, iy, lc);
+          setPixelRGB(ix + 1, iy + ((k & 1) ? 1 : 0), lc);
+        }
+      } else if (targetSeason === "summer") {
+        // Golden fireflies glowing softly over reeds and lake
+        for (let k = 0; k < particles.fireflies.length; k++) {
+          const ff = particles.fireflies[k];
+          const fx = ff.baseX + Math.sin(animTimeSec * ff.speed + ff.phase) * ff.rx;
+          const fy = ff.baseY + Math.cos(animTimeSec * ff.speed * 0.8 + ff.phase) * ff.ry;
+          const pulse = 0.35 + 0.65 * Math.max(0, Math.sin(animTimeSec * 2.6 + ff.phase));
+          if (pulse < 0.42) continue;
+          const ix = Math.floor(fx);
+          const iy = Math.floor(fy);
+          setPixelRGB(ix, iy, packRGB(255, 248, 168));
+          const halo = packRGB(246, 214, 86);
+          const ha = pulse * (isNight ? 0.52 : 0.28);
+          blendPixelRGB(ix - 1, iy, halo, ha);
+          blendPixelRGB(ix + 1, iy, halo, ha);
+          blendPixelRGB(ix, iy - 1, halo, ha);
+          blendPixelRGB(ix, iy + 1, halo, ha);
+        }
+      }
+
+      // Copy RGB working buffer to ImageData ABGR buffer and blit!
+      for (let i = 0; i < PIXEL_COUNT; i++) {
+        buf32[i] = toABGR(rgbBuf[i]);
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    function loop(nowMs) {
+      if (destroyed) return;
+      if (lastFrameMs === 0) lastFrameMs = nowMs;
+      const elapsed = nowMs - lastFrameMs;
+      if (elapsed >= FRAME_INTERVAL_MS || animTimeSec === 0) {
+        const dtSec = Math.min(0.1, Math.max(0.016, elapsed / 1000));
+        lastFrameMs = nowMs;
+        if (!isReducedMotion()) animTimeSec += dtSec;
+        renderFrame(nowMs, dtSec);
+      }
+      if (!isReducedMotion() && typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(loop);
       }
     }
 
     function startLoop() {
-      stopLoop();
-      scene.renderNow();
-      if (destroyed || prefersReducedMotion()) return;
-      if (raf) {
-        rafId = raf(tick);
-      } else {
-        timerId = setTimeout(function () { tick(nowMs()); }, 33);
+      if (destroyed) return;
+      const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+      renderFrame(now, 0.042);
+      if (!isReducedMotion() && typeof requestAnimationFrame === "function") {
+        if (rafId !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rafId);
+        }
+        rafId = requestAnimationFrame(loop);
       }
     }
 
-    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      try {
-        mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-        mqlListener = function () {
-          if (destroyed) return;
-          if (prefersReducedMotion()) {
-            stopLoop();
-            scene.renderNow();
-          } else {
-            startLoop();
-          }
-        };
-        if (typeof mql.addEventListener === "function") {
-          mql.addEventListener("change", mqlListener);
-        } else if (typeof mql.addListener === "function") {
-          mql.addListener(mqlListener);
+    function setState(patch) {
+      if (destroyed || !patch || typeof patch !== "object") return;
+      if (typeof patch.month === "number" && Number.isFinite(patch.month)) state.month = patch.month;
+      if (typeof patch.seasonMode === "string") state.seasonMode = patch.seasonMode;
+      if (typeof patch.timeMode === "string") state.timeMode = patch.timeMode;
+      if (patch.theme === "light" || patch.theme === "dark") state.theme = patch.theme;
+      if (typeof patch.hourFloat === "number" && Number.isFinite(patch.hourFloat)) state.hourFloat = patch.hourFloat;
+      if (typeof patch.habitDoneCount === "number" && Number.isFinite(patch.habitDoneCount)) {
+        state.habitDoneCount = Math.max(0, Math.floor(patch.habitDoneCount));
+      }
+      if (typeof patch.habitTotalCount === "number" && Number.isFinite(patch.habitTotalCount)) {
+        state.habitTotalCount = Math.max(0, Math.floor(patch.habitTotalCount));
+      }
+      if (typeof patch.focusActive === "boolean") state.focusActive = patch.focusActive;
+
+      const nextSeason = getSeasonForMonth(state.month, state.seasonMode);
+      if (nextSeason !== targetSeason) {
+        if (isReducedMotion()) {
+          fromSeason = nextSeason;
+          targetSeason = nextSeason;
+          seasonProgress = 1;
+        } else {
+          fromSeason = targetSeason;
+          targetSeason = nextSeason;
+          seasonProgress = 0;
+          transitionStartMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
         }
-      } catch (_) {}
+      }
+
+      if (isReducedMotion() || rafId === null) {
+        const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        renderFrame(now, 0.042);
+      }
+    }
+
+    function getState() {
+      return {
+        month: state.month,
+        seasonMode: state.seasonMode,
+        timeMode: state.timeMode,
+        theme: state.theme,
+        season: targetSeason,
+        fromSeason: fromSeason,
+        seasonProgress: seasonProgress,
+        hourFloat: state.hourFloat,
+        habitDoneCount: state.habitDoneCount,
+        habitTotalCount: state.habitTotalCount,
+        focusActive: state.focusActive
+      };
+    }
+
+    function destroy() {
+      destroyed = true;
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+      rafId = null;
     }
 
     startLoop();
 
     return {
-      setState: function (partial) {
-        if (destroyed) return;
-        scene.setState(partial);
-        if (prefersReducedMotion()) {
-          stopLoop();
-          scene.renderNow();
-        } else if (rafId === null && timerId === null) {
-          startLoop();
-        }
-      },
-      renderNow: function () {
-        if (destroyed) return;
-        scene.renderNow();
-      },
-      destroy: function () {
-        if (destroyed) return;
-        destroyed = true;
-        stopLoop();
-        if (mql && mqlListener) {
-          try {
-            if (typeof mql.removeEventListener === "function") {
-              mql.removeEventListener("change", mqlListener);
-            } else if (typeof mql.removeListener === "function") {
-              mql.removeListener(mqlListener);
-            }
-          } catch (_) {}
-        }
-        scene.destroy();
-      },
-      getState: function () {
-        return scene.getState();
-      }
+      setState: setState,
+      getState: getState,
+      destroy: destroy
     };
   }
 
-  function renderFrameToContext(ctx, stateOrScene, timeMs) {
-    if (!ctx) return;
-    if (stateOrScene && typeof stateOrScene._stepAndRender === "function") {
-      stateOrScene._stepAndRender(Number.isFinite(timeMs) ? timeMs : nowMs(), ctx);
-      return;
-    }
-    const opts = Object.assign({}, stateOrScene || {}, { ctx });
-    const tempScene = createScene(opts);
-    tempScene._stepAndRender(Number.isFinite(timeMs) ? timeMs : nowMs(), ctx);
-    tempScene.destroy();
-  }
-
   Cal.pixelWorld = {
-    VIRTUAL_W,
-    VIRTUAL_H,
-    getSeasonForMonth,
-    getDayPhase,
-    computePixelActive,
-    computeIceFrozen,
-    createScene,
-    mount,
-    renderFrameToContext
+    VIRTUAL_W: VIRTUAL_W,
+    VIRTUAL_H: VIRTUAL_H,
+    getSeasonForMonth: getSeasonForMonth,
+    getDayPhase: getDayPhase,
+    computePixelActive: computePixelActive,
+    computeIceFrozen: computeIceFrozen,
+    mount: mount
   };
 })();

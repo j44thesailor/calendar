@@ -213,14 +213,16 @@
     const valEl = createEl("span", "focus-slider-val");
     valEl.textContent = "0%";
 
-    input.addEventListener("input", function () {
+    function handleSliderChange() {
       const v = parseFloat(input.value);
       const clamped = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
       valEl.textContent = Math.round(clamped * 100) + "%";
       if (Cal.audio && typeof Cal.audio.setChannelVolume === "function") {
         Cal.audio.setChannelVolume(channel, clamped);
       }
-    });
+    }
+    input.addEventListener("input", handleSliderChange);
+    input.addEventListener("change", handleSliderChange);
 
     row.appendChild(lab);
     row.appendChild(input);
@@ -270,11 +272,13 @@
     overlayEl.setAttribute("aria-hidden", "true");
 
     const backdrop = createEl("div", "focus-backdrop");
-    backdrop.addEventListener("click", function () { close(); });
+    backdrop.addEventListener("click", function (e) {
+      if (e.target === backdrop) close();
+    });
 
     const shell = createEl("div", "focus-shell");
 
-    // Header
+    // Floating minimal glass header
     const header = createEl("div", "focus-header");
     const titleWrap = createEl("div", "focus-title-wrap");
     const titleIcon = createEl("span", "focus-title-icon");
@@ -286,6 +290,18 @@
     titleWrap.appendChild(titleEl);
     titleWrap.appendChild(eventLabelEl);
 
+    const headerActions = createEl("div", "focus-header-actions");
+    const minimalBtn = createEl("button", "btn btn-xs focus-minimal-btn", "focus-minimal-btn");
+    minimalBtn.type = "button";
+    minimalBtn.textContent = "Thu gọn bảng";
+    minimalBtn.setAttribute("aria-pressed", "false");
+    minimalBtn.addEventListener("click", function () {
+      if (!overlayEl || !overlayEl.classList) return;
+      const isMinimal = overlayEl.classList.toggle("focus-minimal");
+      minimalBtn.textContent = isMinimal ? "Hiện đầy đủ" : "Thu gọn bảng";
+      minimalBtn.setAttribute("aria-pressed", isMinimal ? "true" : "false");
+    });
+
     closeBtnEl = createEl("button", "icon-btn focus-close-btn", "focus-close-btn");
     closeBtnEl.type = "button";
     closeBtnEl.setAttribute("aria-label", "Đóng chế độ Tập trung");
@@ -293,18 +309,26 @@
     renderIcon(closeBtnEl, "close", "×");
     closeBtnEl.addEventListener("click", function () { close(); });
 
+    headerActions.appendChild(minimalBtn);
+    headerActions.appendChild(closeBtnEl);
     header.appendChild(titleWrap);
-    header.appendChild(closeBtnEl);
+    header.appendChild(headerActions);
 
-    // Main body grid: Canvas stage + Side control panel
+    // Full-screen pixel background shines through; sleek floating frosted-glass HUD panels sit gracefully on the right
     const body = createEl("div", "focus-body");
 
     stageEl = createEl("div", "focus-stage");
-    canvasEl = createEl("canvas", "focus-canvas", "focus-canvas");
-    canvasEl.width = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_W) || 208;
-    canvasEl.height = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_H) || 104;
-    canvasEl.style.imageRendering = "pixelated";
-    stageEl.appendChild(canvasEl);
+    // Only mount a local fallback canvas when there is no global full-screen #pixel-bg-canvas
+    const hasGlobalBg = Boolean(typeof document.getElementById === "function" && document.getElementById("pixel-bg-canvas"));
+    if (!hasGlobalBg) {
+      canvasEl = createEl("canvas", "focus-canvas", "focus-canvas");
+      canvasEl.width = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_W) || 480;
+      canvasEl.height = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_H) || 270;
+      canvasEl.style.imageRendering = "pixelated";
+      stageEl.appendChild(canvasEl);
+    } else {
+      canvasEl = null;
+    }
 
     const panel = createEl("div", "focus-panel");
 
@@ -692,6 +716,9 @@
     syncAudioUI();
     updateCanvasScale();
     mountWorld();
+    if (hooks && typeof hooks.onFocusChange === "function") {
+      hooks.onFocusChange(true);
+    }
 
     if (!resizeHandler && typeof window !== "undefined" && typeof window.addEventListener === "function") {
       resizeHandler = function () {
@@ -748,6 +775,9 @@
     opened = false;
     stopTick();
     destroyWorld();
+    if (hooks && typeof hooks.onFocusChange === "function") {
+      hooks.onFocusChange(false);
+    }
 
     if (overlayEl) {
       setHiddenState(overlayEl, true);
