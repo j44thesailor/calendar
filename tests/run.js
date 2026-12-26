@@ -2698,10 +2698,10 @@ test("Sync: firebase-config.js đặt đúng Cal.firebaseConfig và index.html t
   assertEqual(c.authDomain, "calendar-6f658.firebaseapp.com", "authDomain");
   assertEqual(c.measurementId, undefined, "không có Analytics");
   const html = fs.readFileSync(nodePath.join(__dirname, "..", "index.html"), "utf8");
-  const srcs = (html.match(/src="js\/[^"]+"/g) || []).map(function (s) { return s.slice(5, -1); });
+  const srcs = (html.match(/src="js\/[^"]+"/g) || []).map(function (s) { return s.slice(5, -1).split("?")[0]; });
   assert(srcs.indexOf("js/sync.js") !== -1 && srcs.indexOf("js/sync-core.js") !== -1, "index.html có sync");
   srcs.forEach(function (f) { assert(fs.existsSync(nodePath.join(__dirname, "..", f)), "thiếu " + f); });
-  assert(/<script type="module" src="js\/sync\.js">/.test(html), "sync.js là module");
+  assert(/<script type="module" src="js\/sync\.js(\?[^"]+)?">/.test(html), "sync.js là module");
   assert(!/measurementId|firebase-analytics|firebase-storage/.test(fs.readFileSync(nodePath.join(__dirname, "..", "js", "sync.js"), "utf8")), "không Analytics/Storage");
   const syncSrc = fs.readFileSync(nodePath.join(__dirname, "..", "js", "sync.js"), "utf8");
   assert(/FIREBASE_VERSION = "\d+\.\d+\.\d+"/.test(syncSrc), "ghim đúng phiên bản (x.y.z)");
@@ -2902,7 +2902,7 @@ test("Sync: cài đặt AI (API key) không bao giờ có trong dữ liệu đ�
   const p = Cal.store.getSyncPayload();
   assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings", "chỉ các trường đồng bộ");
   assertEqual(Object.keys(p.settings).sort().join(","), "countdowns,customCategories,focusMinutesByDate,habitLogs,habits,hiddenCategories,tasks", "settings chỉ có 7 khóa đồng bộ");
-  ["sidebarCollapsed", "view", "theme", "hourHeight", "showLunar", "soundSfx", "seasonMode", "pixelScene", "apiKey"].forEach(function (k) {
+  ["sidebarCollapsed", "view", "theme", "hourHeight", "showLunar", "soundSfx", "seasonMode", "pixelScene", "pixelCustomBgId", "apiKey"].forEach(function (k) {
     assert(!(k in p.settings) && !(k in p), "payload không chứa khóa cục bộ " + k);
   });
   assert((localStorage.getItem("calendar.v1.sync") || "").indexOf("SECRET") === -1, "meta không chứa key");
@@ -4257,7 +4257,7 @@ test("Store Life OS: readOnly rejection and QuotaExceededError rollback on habit
 test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and restoreBackup preserves device-local settings", function () {
   const { Cal } = fresh(EMPTY);
   // Pre-seed local Life OS data and device-local prefs
-  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, showLunar: false, soundSfx: false, seasonMode: "winter", pixelScene: "rain", sidebarCollapsed: true });
+  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, showLunar: false, soundSfx: false, seasonMode: "winter", pixelScene: "custom", pixelCustomBgId: "bg-123", sidebarCollapsed: true });
   Cal.store.setAISettings({ provider: "gemini", apiKey: "LOCAL-AI-KEY" });
   const localH = Cal.store.addHabit({ title: "Local Habit" });
   Cal.store.toggleHabitLog(localH.id, "2026-12-01");
@@ -4303,8 +4303,8 @@ test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and
   assertEqual(Cal.store.getCountdowns().length, 1, "countdowns restored from backup");
   assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-01"], 45, "focusMinutes restored from backup");
   const sAfter = Cal.store.getSettings();
-  assertEqual(sAfter.view + "|" + sAfter.theme + "|" + sAfter.hourHeight + "|" + sAfter.showLunar + "|" + sAfter.soundSfx + "|" + sAfter.seasonMode + "|" + sAfter.pixelScene + "|" + sAfter.sidebarCollapsed,
-    "week|light|60|false|false|winter|rain|true", "device-local settings preserved across restoreBackup");
+  assertEqual(sAfter.view + "|" + sAfter.theme + "|" + sAfter.hourHeight + "|" + sAfter.showLunar + "|" + sAfter.soundSfx + "|" + sAfter.seasonMode + "|" + sAfter.pixelScene + "|" + sAfter.pixelCustomBgId + "|" + sAfter.sidebarCollapsed,
+    "week|light|60|false|false|winter|custom|bg-123|true", "device-local settings preserved across restoreBackup");
 
   const p = Cal.store.getSyncPayload();
   assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings");
@@ -4316,7 +4316,7 @@ test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and
 test("Sync Life OS: signature reactivity, reconcileInitial with 0 events + Life OS data, and mergeSettings", function () {
   const { Cal } = fresh(EMPTY);
   const sig0 = Cal.sync.signature(Cal.store.getSyncPayload());
-  Cal.store.setSettings({ theme: "light", view: "agenda", hourHeight: 72, showLunar: false, soundSfx: false, seasonMode: "autumn", pixelScene: "island", sidebarCollapsed: true });
+  Cal.store.setSettings({ theme: "light", view: "agenda", hourHeight: 72, showLunar: false, soundSfx: false, seasonMode: "autumn", pixelScene: "island", pixelCustomBgId: "bg-xyz", sidebarCollapsed: true });
   assertEqual(Cal.sync.signature(Cal.store.getSyncPayload()), sig0, "device-local settings do not change signature");
 
   const hab = Cal.store.addHabit({ title: "Thiền" });
@@ -4489,6 +4489,49 @@ test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scene
   assert(firstOpt, "lighthouse command matched in cmdk");
   firstOpt.dispatchEvent({ type: "click" });
   assertEqual(pickedScene, "lighthouse", "cmdk invoked onSetScene('lighthouse')");
+});
+
+test("Audio Music: CC0 presets, parseYouTubeId, YouTube/local file/volume controls & bundled audio files exist", function () {
+  const { Cal } = fresh(EMPTY);
+  assertEqual(Cal.audio.MUSIC_TRACKS.length, 3, "3 built-in CC0 Lo-Fi tracks");
+  assertEqual(Cal.audio.parseYouTubeId("https://www.youtube.com/watch?v=jfKfPfyJRdk"), "jfKfPfyJRdk", "watch URL");
+  assertEqual(Cal.audio.parseYouTubeId("https://youtu.be/jfKfPfyJRdk?t=42"), "jfKfPfyJRdk", "youtu.be URL");
+  assertEqual(Cal.audio.parseYouTubeId("https://youtube.com/shorts/jfKfPfyJRdk"), "jfKfPfyJRdk", "shorts URL");
+  assertEqual(Cal.audio.parseYouTubeId("https://www.youtube.com/embed/jfKfPfyJRdk"), "jfKfPfyJRdk", "embed URL");
+  assertEqual(Cal.audio.parseYouTubeId("jfKfPfyJRdk"), "jfKfPfyJRdk", "raw 11-char ID");
+  assertEqual(Cal.audio.parseYouTubeId("https://example.com/not-yt"), null, "invalid URL rejected");
+
+  const m0 = Cal.audio.getMusicState();
+  assertEqual(m0.enabled, false, "music muted by default");
+  assertEqual(m0.sourceType, "preset");
+
+  const mv = Cal.audio.setMusicVolume(1.8);
+  assertEqual(mv.volume, 1, "music volume clamped upper");
+  assertEqual(Cal.audio.setMusicVolume(-0.2).volume, 0, "music volume clamped lower");
+
+  const mp = Cal.audio.setMusicPreset("lofi-pixel", true);
+  assertEqual(mp.enabled, true, "preset autoPlay enables music");
+  assertEqual(mp.presetId, "lofi-pixel");
+
+  const badYt = Cal.audio.setMusicYouTube("not-a-link");
+  assertEqual(badYt.ok, false, "bad youtube link rejected");
+  const goodYt = Cal.audio.setMusicYouTube("https://youtu.be/jfKfPfyJRdk");
+  assertEqual(goodYt.ok, true);
+  assertEqual(goodYt.youtubeId, "jfKfPfyJRdk");
+  assertEqual(Cal.audio.getMusicState().sourceType, "youtube");
+
+  const mf = Cal.audio.setMusicFile("blob:fake-local-mp4", "My Lo-Fi MP4", true);
+  assertEqual(mf.sourceType, "file");
+  assertEqual(mf.title, "My Lo-Fi MP4");
+  assertEqual(Cal.audio.toggleMusic().enabled, false, "toggleMusic pauses cleanly");
+
+  // Confirm all 6 bundled audio files exist on disk
+  const fsMod = require("fs");
+  const pathMod = require("path");
+  ["rain.mp3", "campfire.mp3", "brown-noise.wav", "lofi-rain.mp3", "lofi-lamplight.mp3", "lofi-pixel.mp3"].forEach(function (f) {
+    const fp = pathMod.join(__dirname, "..", "assets", "audio", f);
+    assert(fsMod.existsSync(fp) && fsMod.statSync(fp).size > 10000, "bundled audio exists and non-empty: " + f);
+  });
 });
 
 // ---------- Cal.audio ----------

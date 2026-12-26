@@ -5,7 +5,7 @@
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
   const VALID_TIMES = ["auto", "dawn", "day", "dusk", "night"];
-  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "custom"];
   const SEASON_LABELS = {
     spring: "Xuân",
     summer: "Hạ",
@@ -13,16 +13,18 @@
     winter: "Đông"
   };
   const SCENE_LABELS = {
-    lakeside: "Hồ rừng",
+    lakeside: "Hồ 4 mùa",
     lighthouse: "Hải đăng",
     rain: "Trạm mưa",
-    island: "Đảo nổi"
+    island: "Đảo nổi",
+    custom: "Nền riêng"
   };
   const SCENE_FULL_LABELS = {
-    lakeside: "Hồ rừng 4 mùa",
+    lakeside: "Hồ 4 mùa",
     lighthouse: "Hải đăng gió biển",
     rain: "Trạm chờ mưa",
-    island: "Đảo nổi thiên văn"
+    island: "Đảo nổi thiên văn",
+    custom: "Nền tùy chỉnh"
   };
 
   const state = {
@@ -34,6 +36,7 @@
     showLunar: true,
     seasonMode: "auto",
     pixelScene: "lakeside",
+    pixelCustomBgId: null,
     timeMode: "auto",
     searchQuery: "",
     sanctuaryCollapsed: false,
@@ -43,6 +46,203 @@
 
   let updateHeaderAria = null; // gán trong init() (cần các phần tử header); renderAll gọi lại mỗi lần render
   let sanctuaryController = null;
+  let customBgs = [];
+  let activeCustomBgUrl = null;
+  let activeCustomBgIdRendered = null;
+
+  // Device-local IndexedDB store for custom uploaded backgrounds (images, animated GIFs, looping MP4/WebM)
+  const BG_DB_NAME = "sanctuary.media.v1";
+  const BG_STORE_NAME = "backgrounds";
+  const BG_MAX_BYTES = 50 * 1024 * 1024;
+
+  function openBgDb() {
+    return new Promise(function (resolve, reject) {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("no-idb"));
+        return;
+      }
+      try {
+        const req = indexedDB.open(BG_DB_NAME, 1);
+        req.onupgradeneeded = function () {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(BG_STORE_NAME)) {
+            db.createObjectStore(BG_STORE_NAME, { keyPath: "id" });
+          }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error || new Error("idb-open-failed")); };
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  function idbListBackgrounds() {
+    return openBgDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          const tx = db.transaction(BG_STORE_NAME, "readonly");
+          const req = tx.objectStore(BG_STORE_NAME).getAll();
+          req.onsuccess = function () {
+            const list = Array.isArray(req.result) ? req.result : [];
+            list.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+            resolve(list);
+          };
+          req.onerror = function () { resolve([]); };
+        } catch (e) {
+          resolve([]);
+        }
+      });
+    }).catch(function () { return []; });
+  }
+
+  function idbSaveBackground(record) {
+    return openBgDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BG_STORE_NAME, "readwrite");
+        tx.objectStore(BG_STORE_NAME).put(record);
+        tx.oncomplete = function () { resolve(record); };
+        tx.onerror = function () { reject(tx.error || new Error("idb-put-failed")); };
+      });
+    });
+  }
+
+  function idbDeleteBackground(id) {
+    return openBgDb().then(function (db) {
+      return new Promise(function (resolve) {
+        const tx = db.transaction(BG_STORE_NAME, "readwrite");
+        tx.objectStore(BG_STORE_NAME).delete(id);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { resolve(false); };
+      });
+    }).catch(function () { return false; });
+  }
+
+  function getActiveCustomBg() {
+    if (!customBgs.length) return null;
+    if (state.pixelCustomBgId) {
+      for (let i = 0; i < customBgs.length; i++) {
+        if (customBgs[i].id === state.pixelCustomBgId) return customBgs[i];
+      }
+    }
+    return customBgs[customBgs.length - 1] || null;
+  }
+
+  function renderPeekCustomList() {
+    const host = document.getElementById("peek-custom-list");
+    if (!host) return;
+    host.textContent = "";
+    const activeCustom = state.pixelScene === "custom" ? getActiveCustomBg() : null;
+    customBgs.forEach(function (bg) {
+      const chip = document.createElement("span");
+      chip.className = "peek-custom-chip";
+      const isActive = Boolean(activeCustom && activeCustom.id === bg.id);
+      if (isActive) chip.classList.add("active");
+
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = "peek-custom-pick";
+      pickBtn.textContent = bg.name || "Nền riêng";
+      pickBtn.title = "Dùng nền: " + (bg.name || "Nền riêng");
+      pickBtn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      pickBtn.addEventListener("click", function () {
+        state.pixelScene = "custom";
+        state.pixelCustomBgId = bg.id;
+        syncSanctuaryWorld();
+        if (!Cal.store.isReadOnly()) saveSettings();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "peek-custom-del";
+      delBtn.textContent = "×";
+      delBtn.title = "Xóa nền " + (bg.name || "riêng");
+      delBtn.setAttribute("aria-label", delBtn.title);
+      delBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const removedId = bg.id;
+        customBgs = customBgs.filter(function (x) { return x.id !== removedId; });
+        idbDeleteBackground(removedId);
+        if (state.pixelCustomBgId === removedId) {
+          const fallback = customBgs.length ? customBgs[customBgs.length - 1] : null;
+          if (fallback) {
+            state.pixelCustomBgId = fallback.id;
+          } else {
+            state.pixelCustomBgId = null;
+            if (state.pixelScene === "custom") state.pixelScene = "lakeside";
+          }
+          if (!Cal.store.isReadOnly()) saveSettings();
+        }
+        syncSanctuaryWorld();
+        if (Cal.toast) Cal.toast.show("Đã xóa nền tùy chỉnh", { type: "info" });
+      });
+
+      chip.appendChild(pickBtn);
+      chip.appendChild(delBtn);
+      host.appendChild(chip);
+    });
+  }
+
+  function applyCustomBackgroundLayer() {
+    const canvasEl = document.getElementById("pixel-bg-canvas");
+    const layerEl = document.getElementById("custom-bg-layer");
+    const imgEl = document.getElementById("custom-bg-img");
+    const vidEl = document.getElementById("custom-bg-video");
+    const useCustom = state.pixelScene === "custom";
+    const bg = useCustom ? getActiveCustomBg() : null;
+
+    if (!bg) {
+      if (layerEl) layerEl.classList.add("hidden");
+      if (vidEl) {
+        try { vidEl.pause(); } catch (e) {}
+        vidEl.classList.add("hidden");
+      }
+      if (imgEl) imgEl.classList.add("hidden");
+      if (canvasEl) canvasEl.classList.remove("hidden");
+      if (activeCustomBgUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
+        URL.revokeObjectURL(activeCustomBgUrl);
+        activeCustomBgUrl = null;
+        activeCustomBgIdRendered = null;
+      }
+      return false;
+    }
+
+    if (canvasEl) canvasEl.classList.add("hidden");
+    if (layerEl) layerEl.classList.remove("hidden");
+    if (activeCustomBgIdRendered !== bg.id) {
+      if (activeCustomBgUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
+        URL.revokeObjectURL(activeCustomBgUrl);
+      }
+      activeCustomBgUrl = (typeof URL !== "undefined" && URL.createObjectURL && bg.blob)
+        ? URL.createObjectURL(bg.blob)
+        : (bg.dataUrl || null);
+      activeCustomBgIdRendered = bg.id;
+      if (bg.kind === "video" && vidEl) {
+        if (imgEl) imgEl.classList.add("hidden");
+        vidEl.src = activeCustomBgUrl || "";
+        vidEl.muted = true;
+        vidEl.loop = true;
+        vidEl.classList.remove("hidden");
+        try {
+          const p = vidEl.play();
+          if (p && typeof p.catch === "function") p.catch(function () {});
+        } catch (e) {}
+      } else if (imgEl) {
+        if (vidEl) {
+          try { vidEl.pause(); } catch (e) {}
+          vidEl.classList.add("hidden");
+        }
+        imgEl.src = activeCustomBgUrl || "";
+        imgEl.classList.remove("hidden");
+      }
+    } else if (bg.kind === "video" && vidEl && vidEl.paused) {
+      try {
+        const p = vidEl.play();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      } catch (e) {}
+    }
+    return true;
+  }
 
   function renderIconSlots() {
     if (!Cal.icons || typeof Cal.icons.renderInto !== "function") return;
@@ -97,9 +297,11 @@
   function applySeasonState() {
     const effective = getEffectiveSeason();
     document.documentElement.dataset.season = effective;
-    const sceneId = VALID_PIXEL_SCENES.indexOf(state.pixelScene) !== -1 ? state.pixelScene : "lakeside";
-    const sceneShort = SCENE_LABELS[sceneId] || "Hồ rừng";
-    const sceneFull = SCENE_FULL_LABELS[sceneId] || "Hồ rừng 4 mùa";
+    const rawScene = VALID_PIXEL_SCENES.indexOf(state.pixelScene) !== -1 ? state.pixelScene : "lakeside";
+    const activeCustom = rawScene === "custom" ? getActiveCustomBg() : null;
+    const sceneId = (rawScene === "custom" && !activeCustom) ? "lakeside" : rawScene;
+    const sceneShort = activeCustom ? activeCustom.name : (SCENE_LABELS[sceneId] || "Hồ 4 mùa");
+    const sceneFull = activeCustom ? activeCustom.name : (SCENE_FULL_LABELS[sceneId] || "Hồ 4 mùa");
     const isDarkVariant = (state.timeMode === "night" || state.timeMode === "dusk")
       ? true
       : ((state.timeMode === "day" || state.timeMode === "dawn") ? false : state.theme === "dark");
@@ -110,25 +312,31 @@
         labelEl.textContent = state.seasonMode === "auto"
           ? (sceneShort + " · " + seasonName)
           : (sceneShort + " · Mùa " + seasonName);
+      } else if (sceneId === "custom") {
+        labelEl.textContent = "Nền riêng";
       } else {
         labelEl.textContent = sceneShort + " · " + (isDarkVariant ? "Đêm" : "Ngày");
       }
     }
     const peekLabel = document.getElementById("peek-scene-label");
     if (peekLabel) {
-      peekLabel.textContent = sceneId === "lakeside"
-        ? (sceneShort + " · Mùa " + seasonName)
-        : (sceneFull + " · " + (isDarkVariant ? "Đêm" : "Ngày"));
+      if (sceneId === "lakeside") {
+        peekLabel.textContent = sceneShort + " · Mùa " + seasonName;
+      } else if (sceneId === "custom") {
+        peekLabel.textContent = "Nền riêng · " + sceneFull;
+      } else {
+        peekLabel.textContent = sceneFull + " · " + (isDarkVariant ? "Đêm" : "Ngày");
+      }
     }
-    ["sanctuary-scene-bar", "peek-scene-bar"].forEach(function (barId) {
-      const sBar = document.getElementById(barId);
-      if (!sBar) return;
-      sBar.querySelectorAll("[data-scene-btn]").forEach(function (btn) {
+    const peekBar = document.getElementById("peek-scene-bar");
+    if (peekBar) {
+      peekBar.querySelectorAll("[data-scene-btn]").forEach(function (btn) {
         const active = btn.getAttribute("data-scene-btn") === sceneId;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-pressed", active ? "true" : "false");
       });
-    });
+    }
+    renderPeekCustomList();
     const bar = document.getElementById("sanctuary-season-bar");
     if (bar) {
       bar.querySelectorAll("[data-season-btn]").forEach(function (btn) {
@@ -174,11 +382,13 @@
 
   function syncSanctuaryWorld() {
     applySeasonState();
+    const showingCustom = applyCustomBackgroundLayer();
     if (!sanctuaryController || typeof sanctuaryController.setState !== "function") return;
     const now = new Date();
     const stats = getTodayHabitStats();
     sanctuaryController.setState({
-      scene: state.pixelScene,
+      scene: showingCustom ? "lakeside" : state.pixelScene,
+      animate: !showingCustom,
       month: state.currentDate.getMonth() + 1,
       seasonMode: state.seasonMode,
       timeMode: state.timeMode,
@@ -199,6 +409,7 @@
     state.showLunar = s.showLunar !== false;
     state.seasonMode = VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto";
     state.pixelScene = VALID_PIXEL_SCENES.indexOf(s.pixelScene) !== -1 ? s.pixelScene : "lakeside";
+    state.pixelCustomBgId = typeof s.pixelCustomBgId === "string" ? s.pixelCustomBgId : null;
     if (Cal.views && typeof Cal.views.setHourHeight === "function" && typeof s.hourHeight === "number") {
       Cal.views.setHourHeight(s.hourHeight);
     }
@@ -215,7 +426,8 @@
       theme: state.theme,
       showLunar: state.showLunar,
       seasonMode: state.seasonMode,
-      pixelScene: state.pixelScene
+      pixelScene: state.pixelScene,
+      pixelCustomBgId: state.pixelCustomBgId
     });
   }
 
@@ -541,21 +753,74 @@
         setPeekWorld(false);
       });
     }
-    function bindSceneBar(barId) {
-      const barEl = document.getElementById(barId);
-      if (!barEl) return;
-      barEl.addEventListener("click", function (e) {
+    // Peek World scene switcher & Add Custom Background (ONLY inside Ngắm cảnh)
+    const peekSceneBar = document.getElementById("peek-scene-bar");
+    if (peekSceneBar) {
+      peekSceneBar.addEventListener("click", function (e) {
         const btn = e.target.closest("[data-scene-btn]");
         if (!btn) return;
         const nextScene = btn.getAttribute("data-scene-btn");
-        if (VALID_PIXEL_SCENES.indexOf(nextScene) === -1) return;
+        if (VALID_PIXEL_SCENES.indexOf(nextScene) === -1 || nextScene === "custom") return;
         state.pixelScene = nextScene;
         syncSanctuaryWorld();
         if (!Cal.store.isReadOnly()) saveSettings();
       });
     }
-    bindSceneBar("sanctuary-scene-bar");
-    bindSceneBar("peek-scene-bar");
+    const btnAddBg = document.getElementById("btn-peek-add-bg");
+    const fileAddBg = document.getElementById("peek-bg-file-input");
+    if (btnAddBg && fileAddBg) {
+      btnAddBg.addEventListener("click", function () {
+        fileAddBg.value = "";
+        fileAddBg.click();
+      });
+      fileAddBg.addEventListener("change", function () {
+        const file = fileAddBg.files && fileAddBg.files[0];
+        if (!file) return;
+        const mime = String(file.type || "").toLowerCase();
+        const isImg = mime.indexOf("image/") === 0;
+        const isVid = mime === "video/mp4" || mime === "video/webm";
+        if (!isImg && !isVid) {
+          if (Cal.toast) Cal.toast.show("Chỉ hỗ trợ ảnh (PNG/JPG/WebP/GIF) hoặc video MP4/WebM.", { type: "error" });
+          return;
+        }
+        if (file.size > BG_MAX_BYTES) {
+          if (Cal.toast) Cal.toast.show("File quá lớn (tối đa 50MB).", { type: "error" });
+          return;
+        }
+        const rawName = String(file.name || "Nền riêng").replace(/\.[^.]+$/, "").trim();
+        const shortName = (rawName || "Nền riêng").slice(0, 28);
+        const rec = {
+          id: "bg-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+          name: shortName,
+          kind: isVid ? "video" : "image",
+          mimeType: mime,
+          blob: file,
+          createdAt: Date.now()
+        };
+        idbSaveBackground(rec).then(function () {
+          customBgs.push(rec);
+          state.pixelScene = "custom";
+          state.pixelCustomBgId = rec.id;
+          syncSanctuaryWorld();
+          if (!Cal.store.isReadOnly()) saveSettings();
+          if (Cal.toast) Cal.toast.show("Đã thêm nền “" + shortName + "”", { type: "success" });
+        }).catch(function () {
+          // Fallback in-memory session wallpaper if IndexedDB is restricted (e.g. private browsing)
+          customBgs.push(rec);
+          state.pixelScene = "custom";
+          state.pixelCustomBgId = rec.id;
+          syncSanctuaryWorld();
+          if (Cal.toast) Cal.toast.show("Đã áp dụng nền tạm trong phiên này.", { type: "info" });
+        });
+      });
+    }
+    idbListBackgrounds().then(function (list) {
+      customBgs = list;
+      if (state.pixelScene === "custom" && !getActiveCustomBg()) {
+        state.pixelScene = "lakeside";
+      }
+      syncSanctuaryWorld();
+    });
     const seasonBar = document.getElementById("sanctuary-season-bar");
     if (seasonBar) {
       seasonBar.addEventListener("click", function (e) {

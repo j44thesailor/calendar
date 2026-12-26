@@ -26,6 +26,65 @@
   let sfxToggleEl = null;
   let notesEl = null;
   let modeButtons = [];
+  let musicToggleEl = null;
+  let musicToggleLabelEl = null;
+  let musicIconEl = null;
+  let musicNowPlayingEl = null;
+  let musicPresetButtons = [];
+  let musicVolEl = null;
+  let musicVolValEl = null;
+  let ytInputEl = null;
+  let ytWrapEl = null;
+  let ytIframeEl = null;
+  let musicLocalBtnEl = null;
+  let musicSavedPlayBtnEl = null;
+  let savedLocalMusicRec = null;
+  let savedLocalMusicRestored = false;
+
+  const MUSIC_DB_NAME = "sanctuary.music.v1";
+  const MUSIC_STORE_NAME = "tracks";
+  const MUSIC_MAX_BYTES = 80 * 1024 * 1024;
+
+  function openMusicDb() {
+    return new Promise(function (resolve, reject) {
+      if (typeof indexedDB === "undefined") { reject(new Error("no-idb")); return; }
+      try {
+        const req = indexedDB.open(MUSIC_DB_NAME, 1);
+        req.onupgradeneeded = function () {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(MUSIC_STORE_NAME)) {
+            db.createObjectStore(MUSIC_STORE_NAME, { keyPath: "id" });
+          }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error || new Error("idb-err")); };
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function idbSaveLocalMusic(rec) {
+    return openMusicDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(MUSIC_STORE_NAME, "readwrite");
+        tx.objectStore(MUSIC_STORE_NAME).put(rec);
+        tx.oncomplete = function () { resolve(rec); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  function idbLoadLocalMusic() {
+    return openMusicDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          const tx = db.transaction(MUSIC_STORE_NAME, "readonly");
+          const req = tx.objectStore(MUSIC_STORE_NAME).get("active");
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    }).catch(function () { return null; });
+  }
 
   let opened = false;
   let lastFocusedElement = null;
@@ -440,6 +499,169 @@
     soundCard.appendChild(brownRow.row);
     soundCard.appendChild(sfxRow);
 
+    // Background Music Card (CC0 Lo-Fi Presets + YouTube Loop + Local MP3/MP4 Loop)
+    const musicCard = createEl("div", "focus-card focus-music-card");
+    const musicHead = createEl("div", "focus-sound-head");
+    musicToggleEl = createEl("button", "btn focus-audio-toggle focus-music-toggle", "focus-music-toggle");
+    musicToggleEl.type = "button";
+    musicToggleEl.setAttribute("aria-pressed", "false");
+    musicIconEl = createEl("span", "focus-audio-icon");
+    musicToggleLabelEl = createEl("span", "focus-audio-toggle-label");
+    musicToggleLabelEl.textContent = "Nhạc nền: Tắt";
+    renderIcon(musicIconEl, "volume-mute", "♪");
+    musicToggleEl.appendChild(musicIconEl);
+    musicToggleEl.appendChild(musicToggleLabelEl);
+    musicToggleEl.addEventListener("click", function () {
+      if (Cal.audio && typeof Cal.audio.toggleMusic === "function") {
+        Cal.audio.toggleMusic();
+      }
+      syncAudioUI();
+    });
+    musicHead.appendChild(musicToggleEl);
+
+    musicNowPlayingEl = createEl("div", "focus-music-now", "focus-music-now");
+    musicNowPlayingEl.textContent = "Brushstrokes & Rain (Lo-Fi)";
+
+    const presetRow = createEl("div", "focus-music-presets");
+    presetRow.setAttribute("role", "group");
+    presetRow.setAttribute("aria-label", "Chọn nhạc nền Lo-Fi có sẵn");
+    const tracks = (Cal.audio && Array.isArray(Cal.audio.MUSIC_TRACKS)) ? Cal.audio.MUSIC_TRACKS : [];
+    musicPresetButtons = tracks.map(function (tr) {
+      const btn = createEl("button", "focus-music-pill");
+      btn.type = "button";
+      btn.dataset.musicPreset = tr.id;
+      btn.textContent = tr.shortTitle || tr.title;
+      btn.title = tr.title;
+      btn.addEventListener("click", function () {
+        if (Cal.audio && typeof Cal.audio.setMusicPreset === "function") {
+          Cal.audio.setMusicPreset(tr.id, true);
+        }
+        syncAudioUI();
+      });
+      presetRow.appendChild(btn);
+      return btn;
+    });
+
+    // Music volume slider
+    const musicVolRow = createEl("div", "focus-slider-row");
+    const musicVolLab = createEl("label", "focus-slider-label");
+    musicVolLab.setAttribute("for", "focus-vol-music");
+    musicVolLab.textContent = "Âm lượng nhạc";
+    musicVolEl = createEl("input", "focus-slider", "focus-vol-music");
+    musicVolEl.type = "range";
+    musicVolEl.min = "0";
+    musicVolEl.max = "1";
+    musicVolEl.step = "0.05";
+    musicVolEl.setAttribute("aria-label", "Âm lượng nhạc nền");
+    musicVolValEl = createEl("span", "focus-slider-val");
+    musicVolValEl.textContent = "45%";
+    function handleMusicVol() {
+      const v = parseFloat(musicVolEl.value);
+      const clamped = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.45;
+      musicVolValEl.textContent = Math.round(clamped * 100) + "%";
+      if (Cal.audio && typeof Cal.audio.setMusicVolume === "function") {
+        Cal.audio.setMusicVolume(clamped);
+      }
+    }
+    musicVolEl.addEventListener("input", handleMusicVol);
+    musicVolEl.addEventListener("change", handleMusicVol);
+    musicVolRow.appendChild(musicVolLab);
+    musicVolRow.appendChild(musicVolEl);
+    musicVolRow.appendChild(musicVolValEl);
+
+    // YouTube link + Local MP3/MP4 loop row
+    const ytForm = createEl("form", "focus-music-yt-row");
+    ytInputEl = createEl("input", "focus-yt-input", "focus-yt-input");
+    ytInputEl.type = "text";
+    ytInputEl.placeholder = "Dán link YouTube để loop...";
+    ytInputEl.setAttribute("aria-label", "Link YouTube để phát lặp nhạc nền");
+    const ytBtn = createEl("button", "btn btn-xs focus-yt-btn", "focus-yt-btn");
+    ytBtn.type = "submit";
+    ytBtn.textContent = "Loop YT";
+    ytForm.addEventListener("submit", function (ev) {
+      if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+      const raw = ytInputEl ? ytInputEl.value : "";
+      if (!Cal.audio || typeof Cal.audio.setMusicYouTube !== "function") return;
+      const res = Cal.audio.setMusicYouTube(raw, true);
+      if (!res || !res.ok) {
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          Cal.toast.show("Link YouTube không hợp lệ (hỗ trợ youtube.com/watch?v=... hoặc youtu.be/...).", { type: "error" });
+        }
+        return;
+      }
+      syncAudioUI();
+      if (Cal.toast && typeof Cal.toast.show === "function") {
+        Cal.toast.show("Đang phát lặp nhạc từ YouTube", { type: "success" });
+      }
+    });
+    ytForm.appendChild(ytInputEl);
+    ytForm.appendChild(ytBtn);
+
+    const localRow = createEl("div", "focus-music-local-row");
+    musicSavedPlayBtnEl = createEl("button", "btn btn-xs focus-music-saved-btn hidden", "focus-music-saved-btn");
+    musicSavedPlayBtnEl.type = "button";
+    musicSavedPlayBtnEl.addEventListener("click", function () {
+      if (savedLocalMusicRec && savedLocalMusicRec.blob && Cal.audio && typeof Cal.audio.setMusicFile === "function") {
+        Cal.audio.setMusicFile(savedLocalMusicRec.blob, savedLocalMusicRec.name, true);
+        syncAudioUI();
+      }
+    });
+    musicLocalBtnEl = createEl("button", "btn btn-xs focus-music-file-btn", "focus-music-file-btn");
+    musicLocalBtnEl.type = "button";
+    musicLocalBtnEl.textContent = "+ Chọn file MP3 / MP4";
+    const musicFileInput = createEl("input", "sr-only", "focus-music-file-input");
+    musicFileInput.type = "file";
+    musicFileInput.setAttribute("accept", "audio/*,video/mp4,video/webm");
+    musicLocalBtnEl.addEventListener("click", function () {
+      musicFileInput.value = "";
+      if (typeof musicFileInput.click === "function") musicFileInput.click();
+    });
+    musicFileInput.addEventListener("change", function () {
+      const f = musicFileInput.files && musicFileInput.files[0];
+      if (!f) return;
+      if (f.size > MUSIC_MAX_BYTES) {
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          Cal.toast.show("File nhạc quá lớn (tối đa 80MB).", { type: "error" });
+        }
+        return;
+      }
+      const cleanName = String(f.name || "Nhạc từ máy").replace(/\.[^.]+$/, "").trim() || "Nhạc từ máy";
+      savedLocalMusicRec = { id: "active", name: cleanName, blob: f, savedAt: Date.now() };
+      if (musicSavedPlayBtnEl) {
+        musicSavedPlayBtnEl.textContent = "▶ " + cleanName.slice(0, 18);
+        if (musicSavedPlayBtnEl.classList) musicSavedPlayBtnEl.classList.remove("hidden");
+      }
+      if (Cal.audio && typeof Cal.audio.setMusicFile === "function") {
+        Cal.audio.setMusicFile(f, cleanName, true);
+      }
+      idbSaveLocalMusic(savedLocalMusicRec).catch(function () {});
+      syncAudioUI();
+      if (Cal.toast && typeof Cal.toast.show === "function") {
+        Cal.toast.show("Đang phát lặp: " + cleanName, { type: "success" });
+      }
+    });
+    localRow.appendChild(musicSavedPlayBtnEl);
+    localRow.appendChild(musicLocalBtnEl);
+    localRow.appendChild(musicFileInput);
+
+    ytWrapEl = createEl("div", "focus-yt-wrap hidden", "focus-yt-wrap");
+    ytIframeEl = createEl("iframe", "focus-yt-iframe", "focus-yt-iframe");
+    ytIframeEl.setAttribute("title", "Trình phát nhạc nền YouTube");
+    ytIframeEl.setAttribute("allow", "autoplay; encrypted-media");
+    ytIframeEl.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    ytWrapEl.appendChild(ytIframeEl);
+    if (Cal.audio && typeof Cal.audio.attachYouTubeIframe === "function") {
+      Cal.audio.attachYouTubeIframe(ytIframeEl);
+    }
+
+    musicCard.appendChild(musicHead);
+    musicCard.appendChild(musicNowPlayingEl);
+    musicCard.appendChild(presetRow);
+    musicCard.appendChild(musicVolRow);
+    musicCard.appendChild(ytForm);
+    musicCard.appendChild(localRow);
+    musicCard.appendChild(ytWrapEl);
+
     // Quick Notes Card
     const notesCard = createEl("div", "focus-card focus-notes-card");
     const notesLabel = createEl("label", "focus-notes-label");
@@ -456,6 +678,7 @@
     notesCard.appendChild(notesEl);
 
     panel.appendChild(timerCard);
+    panel.appendChild(musicCard);
     panel.appendChild(soundCard);
     panel.appendChild(notesCard);
 
@@ -570,6 +793,40 @@
     if (sfxToggleEl) {
       const settings = (Cal.store && typeof Cal.store.getSettings === "function") ? (Cal.store.getSettings() || {}) : {};
       sfxToggleEl.checked = settings.soundSfx !== false;
+    }
+
+    // Sync Background Music UI
+    const m = (Cal.audio && typeof Cal.audio.getMusicState === "function")
+      ? Cal.audio.getMusicState()
+      : { enabled: false, volume: 0.45, sourceType: "preset", presetId: "lofi-rain", title: "Brushstrokes & Rain (Lo-Fi)", youtubeId: null };
+    if (musicToggleEl) {
+      musicToggleEl.setAttribute("aria-pressed", m.enabled ? "true" : "false");
+      if (musicToggleEl.classList) musicToggleEl.classList.toggle("active", Boolean(m.enabled));
+    }
+    if (musicToggleLabelEl) {
+      musicToggleLabelEl.textContent = m.enabled ? "Nhạc nền: Đang phát" : "Nhạc nền: Tắt";
+    }
+    if (musicIconEl) {
+      renderIcon(musicIconEl, m.enabled ? "volume" : "volume-mute", m.enabled ? "♫" : "♪");
+    }
+    if (musicNowPlayingEl) {
+      musicNowPlayingEl.textContent = m.title || "Lo-Fi Tập trung";
+    }
+    for (let i = 0; i < musicPresetButtons.length; i++) {
+      const btn = musicPresetButtons[i];
+      const active = m.sourceType === "preset" && btn.dataset.musicPreset === m.presetId;
+      if (btn.classList) btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (musicVolEl) {
+      musicVolEl.value = String(typeof m.volume === "number" ? m.volume : 0.45);
+    }
+    if (musicVolValEl) {
+      musicVolValEl.textContent = Math.round((typeof m.volume === "number" ? m.volume : 0.45) * 100) + "%";
+    }
+    if (ytWrapEl && ytWrapEl.classList) {
+      const showYt = m.sourceType === "youtube" && Boolean(m.youtubeId);
+      ytWrapEl.classList.toggle("hidden", !showYt);
     }
   }
 
@@ -718,6 +975,18 @@
 
     syncTimerUI();
     syncAudioUI();
+    if (!savedLocalMusicRestored) {
+      savedLocalMusicRestored = true;
+      idbLoadLocalMusic().then(function (rec) {
+        if (rec && rec.blob) {
+          savedLocalMusicRec = rec;
+          if (musicSavedPlayBtnEl) {
+            musicSavedPlayBtnEl.textContent = "▶ " + String(rec.name || "Nhạc đã lưu").slice(0, 18);
+            if (musicSavedPlayBtnEl.classList) musicSavedPlayBtnEl.classList.remove("hidden");
+          }
+        }
+      });
+    }
     updateCanvasScale();
     mountWorld();
     if (hooks && typeof hooks.onFocusChange === "function") {

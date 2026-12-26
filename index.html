@@ -10,19 +10,31 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227b" />
 </head>
 <body>
   <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
+  <div id="custom-bg-layer" class="custom-bg-layer hidden" aria-hidden="true">
+    <img id="custom-bg-img" class="custom-bg-media hidden" alt="" />
+    <video id="custom-bg-video" class="custom-bg-media hidden" autoplay loop muted playsinline></video>
+  </div>
   <div id="pixel-peek-bar" class="pixel-peek-bar hidden" aria-hidden="true">
-    <span id="peek-scene-label" class="peek-scene-label">Sanctuary</span>
-    <div id="peek-scene-bar" class="peek-scene-bar" role="group" aria-label="Đổi khung cảnh nền Pixel">
-      <button type="button" class="peek-scene-btn active" data-scene-btn="lakeside" aria-pressed="true">Hồ rừng</button>
+    <span id="peek-scene-label" class="peek-scene-label">Hồ 4 mùa</span>
+    <span class="peek-divider" aria-hidden="true"></span>
+    <div id="peek-scene-bar" class="peek-scene-bar" role="group" aria-label="Đổi khung cảnh nền">
+      <button type="button" class="peek-scene-btn active" data-scene-btn="lakeside" aria-pressed="true">Hồ 4 mùa</button>
       <button type="button" class="peek-scene-btn" data-scene-btn="lighthouse" aria-pressed="false">Hải đăng</button>
       <button type="button" class="peek-scene-btn" data-scene-btn="rain" aria-pressed="false">Trạm mưa</button>
       <button type="button" class="peek-scene-btn" data-scene-btn="island" aria-pressed="false">Đảo nổi</button>
+      <span id="peek-custom-list" class="peek-custom-list"></span>
+      <button id="btn-peek-add-bg" type="button" class="peek-scene-btn peek-add-bg-btn" title="Thêm ảnh, GIF động hoặc video MP4/WebM làm nền riêng" aria-label="Thêm nền riêng">
+        <span class="btn-icon" data-icon="plus" data-icon-size="12" aria-hidden="true"></span>
+        <span>Thêm nền</span>
+      </button>
+      <input id="peek-bg-file-input" type="file" accept="image/*,video/mp4,video/webm" hidden />
     </div>
-    <button id="btn-peek-exit" class="btn btn-primary btn-xs" type="button">Quay lại lịch (Esc)</button>
+    <span class="peek-divider" aria-hidden="true"></span>
+    <button id="btn-peek-exit" class="btn btn-primary btn-xs peek-exit-btn" type="button">Quay lại lịch (Esc)</button>
   </div>
   <header id="app-header">
     <button id="btn-sidebar" class="icon-btn" type="button" title="Thu gọn thanh bên" aria-label="Thu gọn thanh bên" data-icon="menu" data-icon-size="16"></button>
@@ -86,12 +98,6 @@
           </div>
         </div>
         <div class="sanctuary-body">
-          <div id="sanctuary-scene-bar" class="sanctuary-scene-bar" role="group" aria-label="Chọn khung cảnh nền Pixel">
-            <button type="button" class="sanctuary-scene-btn active" data-scene-btn="lakeside" title="Hồ rừng 4 mùa" aria-pressed="true">Hồ rừng</button>
-            <button type="button" class="sanctuary-scene-btn" data-scene-btn="lighthouse" title="Hải đăng gió biển" aria-pressed="false">Hải đăng</button>
-            <button type="button" class="sanctuary-scene-btn" data-scene-btn="rain" title="Trạm chờ mưa" aria-pressed="false">Trạm mưa</button>
-            <button type="button" class="sanctuary-scene-btn" data-scene-btn="island" title="Đảo nổi thiên văn" aria-pressed="false">Đảo nổi</button>
-          </div>
           <div id="sanctuary-season-bar" class="sanctuary-season-bar" role="group" aria-label="Chọn mùa nền Pixel">
             <button type="button" class="sanctuary-season-btn" data-season-btn="auto" title="Mùa tự động theo tháng" aria-label="Mùa tự động" aria-pressed="true">
               <span class="season-btn-icon" data-icon="spark" data-icon-size="12" aria-hidden="true"></span>
@@ -205,28 +211,28 @@
   </div>
   <div id="modal-root" class="modal-root hidden"></div>
 
-  <script defer src="js/date.js"></script>
-  <script defer src="js/lunar.js"></script>
-  <script defer src="js/icons.js"></script>
-  <script defer src="js/store.js"></script>
-  <script defer src="js/audio.js"></script>
-  <script defer src="js/pixel-world.js"></script>
-  <script defer src="js/calendar-views.js"></script>
-  <script defer src="js/pickers.js"></script>
-  <script defer src="js/modal.js"></script>
-  <script defer src="js/interactions.js"></script>
-  <script defer src="js/toast.js"></script>
-  <script defer src="js/habits.js"></script>
-  <script defer src="js/tasks.js"></script>
-  <script defer src="js/analytics.js"></script>
-  <script defer src="js/focus.js"></script>
-  <script defer src="js/ai.js"></script>
-  <script defer src="js/ai-ui.js"></script>
-  <script defer src="js/cmdk.js"></script>
-  <script defer src="js/firebase-config.js"></script>
-  <script defer src="js/sync-core.js"></script>
-  <script defer src="js/sync-ui.js"></script>
-  <script defer src="js/app.js"></script>
-  <script type="module" src="js/sync.js"></script>
+  <script defer src="js/date.js?v=20261227b"></script>
+  <script defer src="js/lunar.js?v=20261227b"></script>
+  <script defer src="js/icons.js?v=20261227b"></script>
+  <script defer src="js/store.js?v=20261227b"></script>
+  <script defer src="js/audio.js?v=20261227b"></script>
+  <script defer src="js/pixel-world.js?v=20261227b"></script>
+  <script defer src="js/calendar-views.js?v=20261227b"></script>
+  <script defer src="js/pickers.js?v=20261227b"></script>
+  <script defer src="js/modal.js?v=20261227b"></script>
+  <script defer src="js/interactions.js?v=20261227b"></script>
+  <script defer src="js/toast.js?v=20261227b"></script>
+  <script defer src="js/habits.js?v=20261227b"></script>
+  <script defer src="js/tasks.js?v=20261227b"></script>
+  <script defer src="js/analytics.js?v=20261227b"></script>
+  <script defer src="js/focus.js?v=20261227b"></script>
+  <script defer src="js/ai.js?v=20261227b"></script>
+  <script defer src="js/ai-ui.js?v=20261227b"></script>
+  <script defer src="js/cmdk.js?v=20261227b"></script>
+  <script defer src="js/firebase-config.js?v=20261227b"></script>
+  <script defer src="js/sync-core.js?v=20261227b"></script>
+  <script defer src="js/sync-ui.js?v=20261227b"></script>
+  <script defer src="js/app.js?v=20261227b"></script>
+  <script type="module" src="js/sync.js?v=20261227b"></script>
 </body>
 </html>

@@ -452,7 +452,7 @@
         id: "scene-lakeside",
         group: "Khung cảnh Pixel Sanctuary",
         icon: "spark",
-        label: "Nền: Hồ rừng 4 mùa",
+        label: "Nền: Hồ 4 mùa",
         hint: "",
         keywords: "nen canh ho rung 4 mua lakeside cabin scene wallpaper",
         keepFocusOpen: true,

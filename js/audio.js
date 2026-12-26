@@ -8,9 +8,23 @@
     brown: 0.25
   };
 
+  // Real studio ambient recordings (remvze/moodist — Pixabay/CC0), with procedural fallback
+  const AMBIENT_URLS = {
+    rain: "assets/audio/rain.mp3",
+    campfire: "assets/audio/campfire.mp3",
+    brown: "assets/audio/brown-noise.wav"
+  };
+
+  // Built-in CC0 1.0 Universal (Public Domain) Lo-Fi study tracks (btahir/open-lofi)
+  const MUSIC_TRACKS = [
+    { id: "lofi-rain", shortTitle: "Rain Lo-Fi", title: "Brushstrokes & Rain (Lo-Fi)", src: "assets/audio/lofi-rain.mp3" },
+    { id: "lofi-lamplight", shortTitle: "Lamplight", title: "Chapter By Lamplight (Lo-Fi)", src: "assets/audio/lofi-lamplight.mp3" },
+    { id: "lofi-pixel", shortTitle: "Pixel Quest", title: "Pixel Quest Save Point (Lo-Fi)", src: "assets/audio/lofi-pixel.mp3" }
+  ];
+
   const CHANNEL_GAINS = {
-    rain: 0.55,
-    campfire: 0.72,
+    rain: 0.65,
+    campfire: 0.78,
     campfireCrackle: 0.52,
     brown: 0.58
   };
@@ -30,6 +44,25 @@
   let crackleTimer = null;
   let stopTimer = null;
   let generation = 0;
+
+  // Cached decoded real AudioBuffers per channel (loaded once per session)
+  const decodedAmbient = { rain: null, campfire: null, brown: null };
+  const loadingAmbient = { rain: false, campfire: false, brown: false };
+
+  // Background Music state (independent of ambient soundscape so user can mix freely!)
+  const musicState = {
+    enabled: false,
+    volume: 0.45,
+    sourceType: "preset", // "preset" | "file" | "youtube"
+    presetId: MUSIC_TRACKS[0].id,
+    title: MUSIC_TRACKS[0].title,
+    fileUrl: null,
+    fileName: "",
+    youtubeId: null
+  };
+  let musicAudioEl = null;
+  let youtubeIframeEl = null;
+  let youtubeCurrentEmbedId = null;
 
   function getAudioCtor() {
     if (typeof window === "undefined") return null;
@@ -211,6 +244,7 @@
 
     if (g.rain) {
       safeStopAndDisconnect(g.rain.source);
+      safeStopAndDisconnect(g.rain.realSource);
       safeStopAndDisconnect(g.rain.lfo);
       safeStopAndDisconnect(g.rain.lfoGain);
       safeStopAndDisconnect(g.rain.bandpass);
@@ -220,12 +254,14 @@
     }
     if (g.campfire) {
       safeStopAndDisconnect(g.campfire.source);
+      safeStopAndDisconnect(g.campfire.realSource);
       safeStopAndDisconnect(g.campfire.lowpass);
       safeStopAndDisconnect(g.campfire.gain);
       safeStopAndDisconnect(g.campfire.crackleGain);
     }
     if (g.brown) {
       safeStopAndDisconnect(g.brown.source);
+      safeStopAndDisconnect(g.brown.realSource);
       safeStopAndDisconnect(g.brown.gain);
     }
     safeStopAndDisconnect(g.masterGain);
@@ -233,6 +269,7 @@
 
   function triggerCrackleBurst(activeGen) {
     if (!masterEnabled || activeGen !== generation || !ctx || !graph || !graph.campfire) return;
+    if (graph.campfire.usingReal) return;
     if (volumes.campfire <= 0.001) return;
 
     try {
@@ -272,124 +309,239 @@
       crackleTimer = null;
     }
     if (!masterEnabled || activeGen !== generation || !graph) return;
+    if (graph.campfire && graph.campfire.usingReal) return;
     const delayMs = 95 + Math.floor(Math.random() * 340);
     crackleTimer = setTimeout(function () {
       crackleTimer = null;
       if (!masterEnabled || activeGen !== generation || !graph) return;
+      if (graph.campfire && graph.campfire.usingReal) return;
       triggerCrackleBurst(activeGen);
       scheduleCrackle(activeGen);
     }, delayMs);
   }
 
-  function buildGraph(audioCtx) {
+  function swapChannelToRealBuffer(channel, buffer, activeGen) {
+    if (!masterEnabled || activeGen !== generation || !ctx || !graph || !graph[channel] || !buffer) return;
+    try {
+      const ch = graph[channel];
+      const now = ctx.currentTime;
+      const realSrc = ctx.createBufferSource();
+      realSrc.buffer = buffer;
+      realSrc.loop = true;
+      realSrc.connect(ch.gain);
+      realSrc.start(now);
+
+      // Tear down procedural source for this channel cleanly
+      safeStopAndDisconnect(ch.source);
+      ch.source = null;
+      if (channel === "rain") {
+        safeStopAndDisconnect(ch.lfo);
+        safeStopAndDisconnect(ch.lfoGain);
+        safeStopAndDisconnect(ch.bandpass);
+        safeStopAndDisconnect(ch.lowpass);
+        safeStopAndDisconnect(ch.dropletGain);
+        ch.lfo = ch.lfoGain = ch.bandpass = ch.lowpass = ch.dropletGain = null;
+      } else if (channel === "campfire") {
+        safeStopAndDisconnect(ch.lowpass);
+        ch.lowpass = null;
+        if (crackleTimer !== null) {
+          clearTimeout(crackleTimer);
+          crackleTimer = null;
+        }
+        if (ch.crackleGain) rampGain(ch.crackleGain.gain, 0, RAMP_SEC);
+      }
+      ch.realSource = realSrc;
+      ch.usingReal = true;
+    } catch (e) {}
+  }
+
+  function loadAndUpgradeAmbientChannel(audioCtx, channel, activeGen) {
+    if (decodedAmbient[channel]) {
+      swapChannelToRealBuffer(channel, decodedAmbient[channel], activeGen);
+      return;
+    }
+    if (loadingAmbient[channel]) return;
+    if (typeof fetch !== "function" || typeof audioCtx.decodeAudioData !== "function") return;
+    const url = AMBIENT_URLS[channel];
+    if (!url) return;
+
+    loadingAmbient[channel] = true;
+    fetch(url)
+      .then(function (resp) {
+        if (!resp || !resp.ok) throw new Error("audio-fetch-failed");
+        return resp.arrayBuffer();
+      })
+      .then(function (arrBuf) {
+        return audioCtx.decodeAudioData(arrBuf);
+      })
+      .then(function (decoded) {
+        loadingAmbient[channel] = false;
+        if (!decoded) return;
+        decodedAmbient[channel] = decoded;
+        swapChannelToRealBuffer(channel, decoded, activeGen);
+      })
+      .catch(function () {
+        loadingAmbient[channel] = false;
+        // Procedural fallback continues seamlessly
+      });
+  }
+
+  function buildGraph(audioCtx, activeGen) {
     const now = audioCtx.currentTime;
     const masterGain = audioCtx.createGain();
     masterGain.gain.setValueAtTime(0, now);
     masterGain.connect(audioCtx.destination);
 
-    // Rain channel: looped stereo noise -> bandpass + lowpass -> LFO-modulated droplet gain -> rain gain
-    const rainSource = audioCtx.createBufferSource();
-    rainSource.buffer = createRainBuffer(audioCtx);
-    rainSource.loop = true;
+    // Rain channel (instant procedural start or cached real studio rain.mp3)
+    let rainObj;
+    if (decodedAmbient.rain) {
+      const rainGain = audioCtx.createGain();
+      rainGain.gain.setValueAtTime(volumes.rain * CHANNEL_GAINS.rain, now);
+      rainGain.connect(masterGain);
 
-    const rainBandpass = audioCtx.createBiquadFilter();
-    rainBandpass.type = "bandpass";
-    rainBandpass.frequency.setValueAtTime(1250, now);
-    rainBandpass.Q.setValueAtTime(0.55, now);
+      const realRain = audioCtx.createBufferSource();
+      realRain.buffer = decodedAmbient.rain;
+      realRain.loop = true;
+      realRain.connect(rainGain);
+      realRain.start(now);
+      rainObj = { realSource: realRain, gain: rainGain, usingReal: true };
+    } else {
+      const rainSource = audioCtx.createBufferSource();
+      rainSource.buffer = createRainBuffer(audioCtx);
+      rainSource.loop = true;
 
-    const rainLowpass = audioCtx.createBiquadFilter();
-    rainLowpass.type = "lowpass";
-    rainLowpass.frequency.setValueAtTime(3400, now);
-    rainLowpass.Q.setValueAtTime(0.7, now);
+      const rainBandpass = audioCtx.createBiquadFilter();
+      rainBandpass.type = "bandpass";
+      rainBandpass.frequency.setValueAtTime(1250, now);
+      rainBandpass.Q.setValueAtTime(0.55, now);
 
-    const dropletGain = audioCtx.createGain();
-    dropletGain.gain.setValueAtTime(1.0, now);
+      const rainLowpass = audioCtx.createBiquadFilter();
+      rainLowpass.type = "lowpass";
+      rainLowpass.frequency.setValueAtTime(3400, now);
+      rainLowpass.Q.setValueAtTime(0.7, now);
 
-    const rainLfo = audioCtx.createOscillator();
-    rainLfo.type = "sine";
-    rainLfo.frequency.setValueAtTime(0.22, now);
+      const dropletGain = audioCtx.createGain();
+      dropletGain.gain.setValueAtTime(1.0, now);
 
-    const rainLfoGain = audioCtx.createGain();
-    rainLfoGain.gain.setValueAtTime(0.14, now);
-    rainLfo.connect(rainLfoGain);
-    rainLfoGain.connect(dropletGain.gain);
+      const rainLfo = audioCtx.createOscillator();
+      rainLfo.type = "sine";
+      rainLfo.frequency.setValueAtTime(0.22, now);
 
-    const rainGain = audioCtx.createGain();
-    rainGain.gain.setValueAtTime(volumes.rain * CHANNEL_GAINS.rain, now);
+      const rainLfoGain = audioCtx.createGain();
+      rainLfoGain.gain.setValueAtTime(0.14, now);
+      rainLfo.connect(rainLfoGain);
+      rainLfoGain.connect(dropletGain.gain);
 
-    rainSource.connect(rainBandpass);
-    rainBandpass.connect(rainLowpass);
-    rainLowpass.connect(dropletGain);
-    dropletGain.connect(rainGain);
-    rainGain.connect(masterGain);
+      const rainGain = audioCtx.createGain();
+      rainGain.gain.setValueAtTime(volumes.rain * CHANNEL_GAINS.rain, now);
 
-    // Campfire channel: ~120Hz filtered rumble + periodic crackle bursts
-    const campfireSource = audioCtx.createBufferSource();
-    campfireSource.buffer = createRumbleBuffer(audioCtx);
-    campfireSource.loop = true;
+      rainSource.connect(rainBandpass);
+      rainBandpass.connect(rainLowpass);
+      rainLowpass.connect(dropletGain);
+      dropletGain.connect(rainGain);
+      rainGain.connect(masterGain);
 
-    const campfireLowpass = audioCtx.createBiquadFilter();
-    campfireLowpass.type = "lowpass";
-    campfireLowpass.frequency.setValueAtTime(165, now);
-    campfireLowpass.Q.setValueAtTime(0.85, now);
-
-    const campfireGain = audioCtx.createGain();
-    campfireGain.gain.setValueAtTime(volumes.campfire * CHANNEL_GAINS.campfire, now);
-
-    const crackleGain = audioCtx.createGain();
-    crackleGain.gain.setValueAtTime(volumes.campfire * CHANNEL_GAINS.campfireCrackle, now);
-
-    campfireSource.connect(campfireLowpass);
-    campfireLowpass.connect(campfireGain);
-    campfireGain.connect(masterGain);
-    crackleGain.connect(masterGain);
-
-    // Brown noise channel: integrated -6dB/oct noise
-    const brownSource = audioCtx.createBufferSource();
-    brownSource.buffer = createBrownBuffer(audioCtx);
-    brownSource.loop = true;
-
-    const brownGain = audioCtx.createGain();
-    brownGain.gain.setValueAtTime(volumes.brown * CHANNEL_GAINS.brown, now);
-
-    brownSource.connect(brownGain);
-    brownGain.connect(masterGain);
-
-    rainSource.start(now);
-    rainLfo.start(now);
-    campfireSource.start(now);
-    brownSource.start(now);
-
-    return {
-      masterGain: masterGain,
-      rain: {
+      rainSource.start(now);
+      rainLfo.start(now);
+      rainObj = {
         source: rainSource,
         lfo: rainLfo,
         lfoGain: rainLfoGain,
         bandpass: rainBandpass,
         lowpass: rainLowpass,
         dropletGain: dropletGain,
-        gain: rainGain
-      },
-      campfire: {
+        gain: rainGain,
+        usingReal: false
+      };
+    }
+
+    // Campfire channel (instant procedural start or cached real studio campfire.mp3)
+    const campfireGain = audioCtx.createGain();
+    campfireGain.gain.setValueAtTime(volumes.campfire * CHANNEL_GAINS.campfire, now);
+    campfireGain.connect(masterGain);
+
+    const crackleGain = audioCtx.createGain();
+    crackleGain.gain.setValueAtTime(decodedAmbient.campfire ? 0 : volumes.campfire * CHANNEL_GAINS.campfireCrackle, now);
+    crackleGain.connect(masterGain);
+
+    let campfireObj;
+    if (decodedAmbient.campfire) {
+      const realFire = audioCtx.createBufferSource();
+      realFire.buffer = decodedAmbient.campfire;
+      realFire.loop = true;
+      realFire.connect(campfireGain);
+      realFire.start(now);
+      campfireObj = { realSource: realFire, gain: campfireGain, crackleGain: crackleGain, usingReal: true };
+    } else {
+      const campfireSource = audioCtx.createBufferSource();
+      campfireSource.buffer = createRumbleBuffer(audioCtx);
+      campfireSource.loop = true;
+
+      const campfireLowpass = audioCtx.createBiquadFilter();
+      campfireLowpass.type = "lowpass";
+      campfireLowpass.frequency.setValueAtTime(165, now);
+      campfireLowpass.Q.setValueAtTime(0.85, now);
+
+      campfireSource.connect(campfireLowpass);
+      campfireLowpass.connect(campfireGain);
+      campfireSource.start(now);
+      campfireObj = {
         source: campfireSource,
         lowpass: campfireLowpass,
         gain: campfireGain,
         crackleGain: crackleGain,
-        crackleBuffer: createCrackleBuffer(audioCtx)
-      },
-      brown: {
-        source: brownSource,
-        gain: brownGain
-      }
+        crackleBuffer: createCrackleBuffer(audioCtx),
+        usingReal: false
+      };
+    }
+
+    // Brown noise channel (instant procedural start or cached real studio brown-noise.wav)
+    const brownGain = audioCtx.createGain();
+    brownGain.gain.setValueAtTime(volumes.brown * CHANNEL_GAINS.brown, now);
+    brownGain.connect(masterGain);
+
+    let brownObj;
+    if (decodedAmbient.brown) {
+      const realBrown = audioCtx.createBufferSource();
+      realBrown.buffer = decodedAmbient.brown;
+      realBrown.loop = true;
+      realBrown.connect(brownGain);
+      realBrown.start(now);
+      brownObj = { realSource: realBrown, gain: brownGain, usingReal: true };
+    } else {
+      const brownSource = audioCtx.createBufferSource();
+      brownSource.buffer = createBrownBuffer(audioCtx);
+      brownSource.loop = true;
+      brownSource.connect(brownGain);
+      brownSource.start(now);
+      brownObj = { source: brownSource, gain: brownGain, usingReal: false };
+    }
+
+    const built = {
+      masterGain: masterGain,
+      rain: rainObj,
+      campfire: campfireObj,
+      brown: brownObj
     };
+
+    // Kick off async upgrade to real studio recordings (non-blocking)
+    setTimeout(function () {
+      if (!masterEnabled || activeGen !== generation) return;
+      if (!rainObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "rain", activeGen);
+      if (!campfireObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "campfire", activeGen);
+      if (!brownObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "brown", activeGen);
+    }, 0);
+
+    return built;
   }
 
   function applyChannelGains() {
     if (!graph) return;
     rampGain(graph.rain.gain.gain, volumes.rain * CHANNEL_GAINS.rain, RAMP_SEC);
     rampGain(graph.campfire.gain.gain, volumes.campfire * CHANNEL_GAINS.campfire, RAMP_SEC);
-    rampGain(graph.campfire.crackleGain.gain, volumes.campfire * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+    if (!graph.campfire.usingReal) {
+      rampGain(graph.campfire.crackleGain.gain, volumes.campfire * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+    }
     rampGain(graph.brown.gain.gain, volumes.brown * CHANNEL_GAINS.brown, RAMP_SEC);
   }
 
@@ -413,7 +565,7 @@
         return getState();
       }
       if (!graph) {
-        graph = buildGraph(audioCtx);
+        graph = buildGraph(audioCtx, activeGen);
       } else {
         applyChannelGains();
       }
@@ -459,13 +611,209 @@
         rampGain(graph.rain.gain.gain, clamped * CHANNEL_GAINS.rain, RAMP_SEC);
       } else if (channel === "campfire") {
         rampGain(graph.campfire.gain.gain, clamped * CHANNEL_GAINS.campfire, RAMP_SEC);
-        rampGain(graph.campfire.crackleGain.gain, clamped * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+        if (!graph.campfire.usingReal) {
+          rampGain(graph.campfire.crackleGain.gain, clamped * CHANNEL_GAINS.campfireCrackle, RAMP_SEC);
+        }
       } else if (channel === "brown") {
         rampGain(graph.brown.gain.gain, clamped * CHANNEL_GAINS.brown, RAMP_SEC);
       }
     }
 
     return getState();
+  }
+
+  // ===== Background Music (Lo-Fi Presets + Local MP3/MP4 Loop + YouTube Loop) =====
+
+  function parseYouTubeId(input) {
+    if (typeof input !== "string") return null;
+    const raw = input.trim();
+    if (!raw) return null;
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+    const patterns = [
+      /(?:youtube\.com\/watch\?(?:[^#]*&)?v=)([A-Za-z0-9_-]{11})/i,
+      /(?:youtu\.be\/)([A-Za-z0-9_-]{11})/i,
+      /(?:youtube\.com\/(?:embed|shorts|live)\/)([A-Za-z0-9_-]{11})/i
+    ];
+    for (let i = 0; i < patterns.length; i++) {
+      const m = patterns[i].exec(raw);
+      if (m && m[1]) return m[1];
+    }
+    return null;
+  }
+
+  function ensureMusicAudioEl() {
+    if (musicAudioEl) return musicAudioEl;
+    if (typeof Audio === "function") {
+      try {
+        musicAudioEl = new Audio();
+        musicAudioEl.loop = true;
+        musicAudioEl.preload = "auto";
+        musicAudioEl.volume = musicState.volume;
+        return musicAudioEl;
+      } catch (e) {
+        musicAudioEl = null;
+      }
+    }
+    return null;
+  }
+
+  function sendYouTubeCommand(func, args) {
+    if (!youtubeIframeEl || !youtubeIframeEl.contentWindow || typeof youtubeIframeEl.contentWindow.postMessage !== "function") return;
+    try {
+      youtubeIframeEl.contentWindow.postMessage(JSON.stringify({
+        event: "command",
+        func: func,
+        args: args || []
+      }), "*");
+    } catch (e) {}
+  }
+
+  function getPresetTrack(id) {
+    for (let i = 0; i < MUSIC_TRACKS.length; i++) {
+      if (MUSIC_TRACKS[i].id === id) return MUSIC_TRACKS[i];
+    }
+    return MUSIC_TRACKS[0];
+  }
+
+  function syncMusicPlayback() {
+    // Pause HTML5 audio if disabled or switched to YouTube
+    if (!musicState.enabled || musicState.sourceType === "youtube") {
+      if (musicAudioEl && typeof musicAudioEl.pause === "function") {
+        try { musicAudioEl.pause(); } catch (e) {}
+      }
+    }
+
+    if (musicState.sourceType === "youtube") {
+      if (youtubeIframeEl) {
+        if (musicState.enabled && musicState.youtubeId) {
+          const embedUrl = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(musicState.youtubeId) +
+            "?autoplay=1&loop=1&playlist=" + encodeURIComponent(musicState.youtubeId) + "&enablejsapi=1&rel=0";
+          if (youtubeCurrentEmbedId !== musicState.youtubeId || youtubeIframeEl.src !== embedUrl) {
+            youtubeIframeEl.src = embedUrl;
+            youtubeCurrentEmbedId = musicState.youtubeId;
+          } else {
+            sendYouTubeCommand("playVideo", []);
+          }
+          sendYouTubeCommand("setVolume", [Math.round(musicState.volume * 100)]);
+        } else {
+          sendYouTubeCommand("pauseVideo", []);
+        }
+      }
+      return;
+    }
+
+    // Clear YouTube iframe if switched back to preset/file so it doesn't keep playing in background
+    if (youtubeIframeEl && youtubeCurrentEmbedId) {
+      youtubeIframeEl.src = "about:blank";
+      youtubeCurrentEmbedId = null;
+    }
+
+    if (!musicState.enabled) return;
+
+    const el = ensureMusicAudioEl();
+    if (!el) return;
+
+    const targetSrc = musicState.sourceType === "file"
+      ? musicState.fileUrl
+      : getPresetTrack(musicState.presetId).src;
+    if (!targetSrc) return;
+
+    el.loop = true;
+    el.volume = musicState.volume;
+    if (el._sanctuarySrc !== targetSrc) {
+      el.src = targetSrc;
+      el._sanctuarySrc = targetSrc;
+    }
+    if (typeof el.play === "function") {
+      try {
+        const p = el.play();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function getMusicState() {
+    return {
+      enabled: musicState.enabled,
+      volume: musicState.volume,
+      sourceType: musicState.sourceType,
+      presetId: musicState.presetId,
+      title: musicState.title,
+      youtubeId: musicState.youtubeId,
+      hasLocalFile: Boolean(musicState.fileUrl)
+    };
+  }
+
+  function setMusicEnabled(enabled) {
+    musicState.enabled = Boolean(enabled);
+    syncMusicPlayback();
+    return getMusicState();
+  }
+
+  function toggleMusic() {
+    return setMusicEnabled(!musicState.enabled);
+  }
+
+  function setMusicVolume(value) {
+    const clamped = clamp01(value);
+    if (clamped === null) return getMusicState();
+    musicState.volume = clamped;
+    if (musicAudioEl) {
+      try { musicAudioEl.volume = clamped; } catch (e) {}
+    }
+    if (musicState.sourceType === "youtube") {
+      sendYouTubeCommand("setVolume", [Math.round(clamped * 100)]);
+    }
+    return getMusicState();
+  }
+
+  function setMusicPreset(trackId, autoPlay) {
+    const tr = getPresetTrack(trackId);
+    musicState.sourceType = "preset";
+    musicState.presetId = tr.id;
+    musicState.title = tr.title;
+    if (autoPlay === true) musicState.enabled = true;
+    syncMusicPlayback();
+    return getMusicState();
+  }
+
+  function setMusicFile(blobOrUrl, name, autoPlay) {
+    if (!blobOrUrl) return getMusicState();
+    if (musicState.fileUrl && typeof URL !== "undefined" && URL.revokeObjectURL && musicState.fileUrl.indexOf("blob:") === 0) {
+      try { URL.revokeObjectURL(musicState.fileUrl); } catch (e) {}
+    }
+    let nextUrl = null;
+    if (typeof blobOrUrl === "string") {
+      nextUrl = blobOrUrl;
+    } else if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      nextUrl = URL.createObjectURL(blobOrUrl);
+    }
+    if (!nextUrl) return getMusicState();
+    musicState.fileUrl = nextUrl;
+    musicState.fileName = String(name || "Nhạc cục bộ").trim().slice(0, 48) || "Nhạc cục bộ";
+    musicState.sourceType = "file";
+    musicState.title = musicState.fileName;
+    if (autoPlay !== false) musicState.enabled = true;
+    syncMusicPlayback();
+    return getMusicState();
+  }
+
+  function setMusicYouTube(urlOrId, autoPlay) {
+    const ytId = parseYouTubeId(urlOrId);
+    if (!ytId) return { ok: false, youtubeId: null, state: getMusicState() };
+    musicState.sourceType = "youtube";
+    musicState.youtubeId = ytId;
+    musicState.title = "YouTube · " + ytId;
+    if (autoPlay !== false) musicState.enabled = true;
+    syncMusicPlayback();
+    return { ok: true, youtubeId: ytId, state: getMusicState() };
+  }
+
+  function attachYouTubeIframe(iframeEl) {
+    youtubeIframeEl = iframeEl || null;
+    if (youtubeIframeEl && musicState.sourceType === "youtube" && musicState.enabled && musicState.youtubeId) {
+      syncMusicPlayback();
+    }
   }
 
   function getState() {
@@ -476,7 +824,8 @@
         rain: volumes.rain,
         campfire: volumes.campfire,
         brown: volumes.brown
-      }
+      },
+      music: getMusicState()
     };
   }
 
@@ -527,62 +876,32 @@
     const now = audioCtx.currentTime;
     try {
       if (type === "check") {
-        // Soft two-note pixel chime (~65ms total, low gain ~0.06)
-        scheduleTone(audioCtx, {
-          type: "triangle",
-          freqStart: 659.25,
-          startAt: now,
-          duration: 0.032,
-          peakGain: 0.055
-        });
-        scheduleTone(audioCtx, {
-          type: "triangle",
-          freqStart: 987.77,
-          startAt: now + 0.028,
-          duration: 0.04,
-          peakGain: 0.06
-        });
+        scheduleTone(audioCtx, { type: "triangle", freqStart: 659.25, startAt: now, duration: 0.032, peakGain: 0.055 });
+        scheduleTone(audioCtx, { type: "triangle", freqStart: 987.77, startAt: now + 0.028, duration: 0.04, peakGain: 0.06 });
       } else if (type === "drop") {
-        // Soft tactile wood-like blip (~40ms, low gain ~0.06)
-        scheduleTone(audioCtx, {
-          type: "sine",
-          freqStart: 340,
-          freqEnd: 170,
-          startAt: now,
-          duration: 0.04,
-          peakGain: 0.06
-        });
+        scheduleTone(audioCtx, { type: "sine", freqStart: 340, freqEnd: 170, startAt: now, duration: 0.04, peakGain: 0.06 });
       } else if (type === "chime") {
-        // Gentle 3-note Focus complete arpeggio (~220ms total, low gain ~0.07)
-        scheduleTone(audioCtx, {
-          type: "sine",
-          freqStart: 523.25,
-          startAt: now,
-          duration: 0.085,
-          peakGain: 0.06
-        });
-        scheduleTone(audioCtx, {
-          type: "sine",
-          freqStart: 659.25,
-          startAt: now + 0.065,
-          duration: 0.09,
-          peakGain: 0.065
-        });
-        scheduleTone(audioCtx, {
-          type: "sine",
-          freqStart: 783.99,
-          startAt: now + 0.13,
-          duration: 0.095,
-          peakGain: 0.07
-        });
+        scheduleTone(audioCtx, { type: "sine", freqStart: 523.25, startAt: now, duration: 0.085, peakGain: 0.06 });
+        scheduleTone(audioCtx, { type: "sine", freqStart: 659.25, startAt: now + 0.065, duration: 0.09, peakGain: 0.065 });
+        scheduleTone(audioCtx, { type: "sine", freqStart: 783.99, startAt: now + 0.13, duration: 0.095, peakGain: 0.07 });
       }
     } catch (e) {}
   }
 
   Cal.audio = {
+    MUSIC_TRACKS: MUSIC_TRACKS.map(function (t) { return Object.assign({}, t); }),
+    parseYouTubeId: parseYouTubeId,
     toggleMaster: toggleMaster,
     setMasterEnabled: setMasterEnabled,
     setChannelVolume: setChannelVolume,
+    getMusicState: getMusicState,
+    setMusicEnabled: setMusicEnabled,
+    toggleMusic: toggleMusic,
+    setMusicVolume: setMusicVolume,
+    setMusicPreset: setMusicPreset,
+    setMusicFile: setMusicFile,
+    setMusicYouTube: setMusicYouTube,
+    attachYouTubeIframe: attachYouTubeIframe,
     getState: getState,
     playSfx: playSfx
   };
