@@ -83,9 +83,13 @@
       ? ctx.month
       : (new Date().getMonth() + 1);
     const seasonMode = ctx.seasonMode || settings.seasonMode || "auto";
+    const scene = ctx.pixelScene || settings.pixelScene || "lakeside";
     const habitStats = getTodayHabitStats();
     return {
+      scene: scene,
       seasonMode: seasonMode,
+      timeMode: ctx.timeMode || "auto",
+      theme: ctx.theme || settings.theme || "dark",
       month: month,
       habitDoneCount: habitStats.habitDoneCount,
       habitTotalCount: habitStats.habitTotalCount,

@@ -25,6 +25,7 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
   function backupRaw(raw){try{const k=backupKey();localStorage.setItem(k,raw);pruneBackups();return k;}catch(e){return null;}}
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island"];
   function genId(prefix) {
     if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
     return (prefix || "id") + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
@@ -184,7 +185,8 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
       hourHeight: hourHeight,
       showLunar: typeof s.showLunar === "boolean" ? s.showLunar : true,
       soundSfx: typeof s.soundSfx === "boolean" ? s.soundSfx : true,
-      seasonMode: VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto"
+      seasonMode: VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto",
+      pixelScene: VALID_PIXEL_SCENES.indexOf(s.pixelScene) !== -1 ? s.pixelScene : "lakeside"
     };
   }
   function getCategories() {
@@ -672,6 +674,7 @@ function restoreSettings(snap) { state.settings = snap; }
     if (partial.showLunar !== undefined && typeof partial.showLunar === "boolean") state.settings.showLunar = partial.showLunar;
     if (partial.soundSfx !== undefined && typeof partial.soundSfx === "boolean") state.settings.soundSfx = partial.soundSfx;
     if (partial.seasonMode !== undefined && VALID_SEASONS.indexOf(partial.seasonMode) !== -1) state.settings.seasonMode = partial.seasonMode;
+    if (partial.pixelScene !== undefined && VALID_PIXEL_SCENES.indexOf(partial.pixelScene) !== -1) state.settings.pixelScene = partial.pixelScene;
     if (partial.customCategories !== undefined) { state.settings.customCategories = normalizeCustomCategories(partial.customCategories); userDataChanged = true; }
     if (partial.habits !== undefined) {
       state.settings.habits = normalizeHabits(partial.habits);
@@ -1262,7 +1265,7 @@ function restoreSettings(snap) { state.settings = snap; }
   }
 
   // Dữ liệu được phép đẩy lên đám mây: CHỈ events hợp lệ + 7 khóa settings đồng bộ.
-  // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, view, theme, hourHeight, showLunar, soundSfx, seasonMode.
+  // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, view, theme, hourHeight, showLunar, soundSfx, seasonMode, pixelScene.
   function getSyncPayload() {
     const events = [];
     state.events.forEach(function (e) { if (validateEvent(e)) events.push(JSON.parse(JSON.stringify(e))); });

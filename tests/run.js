@@ -2902,7 +2902,7 @@ test("Sync: cài đặt AI (API key) không bao giờ có trong dữ liệu đ�
   const p = Cal.store.getSyncPayload();
   assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings", "chỉ các trường đồng bộ");
   assertEqual(Object.keys(p.settings).sort().join(","), "countdowns,customCategories,focusMinutesByDate,habitLogs,habits,hiddenCategories,tasks", "settings chỉ có 7 khóa đồng bộ");
-  ["sidebarCollapsed", "view", "theme", "hourHeight", "showLunar", "soundSfx", "seasonMode", "apiKey"].forEach(function (k) {
+  ["sidebarCollapsed", "view", "theme", "hourHeight", "showLunar", "soundSfx", "seasonMode", "pixelScene", "apiKey"].forEach(function (k) {
     assert(!(k in p.settings) && !(k in p), "payload không chứa khóa cục bộ " + k);
   });
   assert((localStorage.getItem("calendar.v1.sync") || "").indexOf("SECRET") === -1, "meta không chứa key");
@@ -4257,7 +4257,7 @@ test("Store Life OS: readOnly rejection and QuotaExceededError rollback on habit
 test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and restoreBackup preserves device-local settings", function () {
   const { Cal } = fresh(EMPTY);
   // Pre-seed local Life OS data and device-local prefs
-  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, showLunar: false, soundSfx: false, seasonMode: "winter", sidebarCollapsed: true });
+  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, showLunar: false, soundSfx: false, seasonMode: "winter", pixelScene: "rain", sidebarCollapsed: true });
   Cal.store.setAISettings({ provider: "gemini", apiKey: "LOCAL-AI-KEY" });
   const localH = Cal.store.addHabit({ title: "Local Habit" });
   Cal.store.toggleHabitLog(localH.id, "2026-12-01");
@@ -4303,8 +4303,8 @@ test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and
   assertEqual(Cal.store.getCountdowns().length, 1, "countdowns restored from backup");
   assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-01"], 45, "focusMinutes restored from backup");
   const sAfter = Cal.store.getSettings();
-  assertEqual(sAfter.view + "|" + sAfter.theme + "|" + sAfter.hourHeight + "|" + sAfter.showLunar + "|" + sAfter.soundSfx + "|" + sAfter.seasonMode + "|" + sAfter.sidebarCollapsed,
-    "week|light|60|false|false|winter|true", "device-local settings preserved across restoreBackup");
+  assertEqual(sAfter.view + "|" + sAfter.theme + "|" + sAfter.hourHeight + "|" + sAfter.showLunar + "|" + sAfter.soundSfx + "|" + sAfter.seasonMode + "|" + sAfter.pixelScene + "|" + sAfter.sidebarCollapsed,
+    "week|light|60|false|false|winter|rain|true", "device-local settings preserved across restoreBackup");
 
   const p = Cal.store.getSyncPayload();
   assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings");
@@ -4316,7 +4316,7 @@ test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and
 test("Sync Life OS: signature reactivity, reconcileInitial with 0 events + Life OS data, and mergeSettings", function () {
   const { Cal } = fresh(EMPTY);
   const sig0 = Cal.sync.signature(Cal.store.getSyncPayload());
-  Cal.store.setSettings({ theme: "light", view: "agenda", hourHeight: 72, showLunar: false, soundSfx: false, seasonMode: "autumn", sidebarCollapsed: true });
+  Cal.store.setSettings({ theme: "light", view: "agenda", hourHeight: 72, showLunar: false, soundSfx: false, seasonMode: "autumn", pixelScene: "island", sidebarCollapsed: true });
   assertEqual(Cal.sync.signature(Cal.store.getSyncPayload()), sig0, "device-local settings do not change signature");
 
   const hab = Cal.store.addHabit({ title: "Thiền" });
@@ -4419,6 +4419,76 @@ test("PixelWorld: seasons, day phases, threshold & ice helpers, multi-instance &
   assertEqual(rmScene.getState().season, "winter");
   assertEqual(rmScene.getState().seasonProgress, 1, "reduced-motion snaps seasonProgress to 1");
   rmScene.destroy();
+});
+
+test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scenes (light & dark), pixelScene local persistence & cmdk hook", function () {
+  const { Cal, document } = fresh(EMPTY);
+  assertEqual(Cal.pixelWorld.VALID_SCENES.join(","), "lakeside,lighthouse,rain,island", "4 valid scenes exported");
+  assertEqual(Cal.pixelWorld.SCENES.length, 4, "4 scene metadata entries");
+  assertEqual(Cal.pixelWorld.normalizeSceneId("rain"), "rain");
+  assertEqual(Cal.pixelWorld.normalizeSceneId("unknown-scene"), "lakeside", "invalid scene normalizes to lakeside");
+
+  // Local persistence & sync isolation
+  assertEqual(Cal.store.getSettings().pixelScene, "lakeside", "default pixelScene is lakeside");
+  const sigBefore = Cal.sync.signature(Cal.store.getSyncPayload());
+  Cal.store.setSettings({ pixelScene: "lighthouse" });
+  assertEqual(Cal.store.getSettings().pixelScene, "lighthouse", "pixelScene updated");
+  Cal.store.setSettings({ pixelScene: "mars" });
+  assertEqual(Cal.store.getSettings().pixelScene, "lighthouse", "invalid pixelScene ignored");
+  Cal.store.reload();
+  assertEqual(Cal.store.getSettings().pixelScene, "lighthouse", "pixelScene survives reload");
+  assertEqual(Cal.sync.signature(Cal.store.getSyncPayload()), sigBefore, "pixelScene never changes sync signature");
+  assert(!("pixelScene" in Cal.store.getSyncPayload().settings), "pixelScene excluded from sync payload");
+
+  // Full software render test across all 4 scenes in both light & dark modes
+  let putCount = 0;
+  let lastImgData = null;
+  const mockCanvas = document.createElement("canvas");
+  mockCanvas.getContext = function () {
+    return {
+      imageSmoothingEnabled: true,
+      createImageData: function (w, h) {
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
+      putImageData: function (img) {
+        putCount++;
+        lastImgData = img;
+      }
+    };
+  };
+
+  const ctl = Cal.pixelWorld.mount(mockCanvas, { scene: "lakeside", month: 4, seasonMode: "spring", theme: "dark" });
+  assertEqual(ctl.getState().scene, "lakeside", "mounted default scene");
+  ["lakeside", "lighthouse", "rain", "island"].forEach(function (sc) {
+    ["light", "dark"].forEach(function (th) {
+      const prevPuts = putCount;
+      ctl.setState({ scene: sc, theme: th, timeMode: "auto", focusActive: th === "dark" });
+      assertEqual(ctl.getState().scene, sc, "scene state switched to " + sc);
+      assert(putCount > prevPuts || (sc === "lakeside" && th === "light" && prevPuts >= 1), "rendered frame for " + sc + "/" + th);
+      assert(lastImgData && lastImgData.data.length === 480 * 270 * 4, "valid 480x270 buffer for " + sc);
+      // Verify opaque alpha on center & corner pixels
+      assertEqual(lastImgData.data[3], 255, "opaque top-left pixel for " + sc + "/" + th);
+      assertEqual(lastImgData.data[(135 * 480 + 240) * 4 + 3], 255, "opaque center pixel for " + sc + "/" + th);
+    });
+  });
+  ctl.setState({ scene: "bogus" });
+  assertEqual(ctl.getState().scene, "lakeside", "invalid setState scene falls back to lakeside");
+  ctl.destroy();
+
+  // Command palette includes scene commands and invokes onSetScene
+  let pickedScene = null;
+  Cal.cmdk.init({
+    onSetScene: function (id) { pickedScene = id; }
+  });
+  Cal.cmdk.open();
+  const cmdkInput = document.getElementById("cmdk-input");
+  const cmdkList = document.getElementById("cmdk-list");
+  cmdkInput.value = "hai dang";
+  cmdkInput.dispatchEvent({ type: "input" });
+  const firstOpt = cmdkList.querySelector(".cmdk-item");
+  assert(firstOpt, "lighthouse command matched in cmdk");
+  firstOpt.dispatchEvent({ type: "click" });
+  assertEqual(pickedScene, "lighthouse", "cmdk invoked onSetScene('lighthouse')");
 });
 
 // ---------- Cal.audio ----------

@@ -10,7 +10,7 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 | 3 | `js/icons.js` | `Cal.icons` | None | 16×16 crisp pixel SVG icon registry (`viewBox="0 0 16 16"`, integer `<rect>` primitives): `svg`, `renderInto`, `has`, `list`. |
 | 4 | `js/store.js` | `Cal.store` | `Cal.date` | Sole `localStorage` access (`calendar.v1`, `calendar.v1.ai`, `calendar.v1.sync`, `calendar.v1.backup.*`), validation, recurrence expansion, Life OS state, sync payload/restore, rollback & read-only guards. |
 | 5 | `js/audio.js` | `Cal.audio` | `Cal.store` (optional guard) | Procedural Web Audio API soundscapes (`rain`, `campfire`, `brown`), muted by default, plus micro-SFX (`check`, `drop`, `chime`). |
-| 6 | `js/pixel-world.js` | `Cal.pixelWorld` | `Cal.date` (optional) | `208×104` Living Pixel Sanctuary Canvas 2D engine, 4-season & day/night helpers, multi-instance scene controllers. |
+| 6 | `js/pixel-world.js` | `Cal.pixelWorld` | `Cal.date` (optional) | `480×270` Living Pixel Sanctuary Canvas 2D engine with 4 selectable animated worlds (`lakeside`, `lighthouse`, `rain`, `island`), CPU deferred 2D lighting (zero WebGL shader compile), 4-season & day/night helpers, multi-instance scene controllers. |
 | 7 | `js/calendar-views.js` | `Cal.views` | `Cal.date`, `Cal.store`, `Cal.lunar` (optional guard), `Cal.icons` (optional guard) | Pure DOM renderers (`renderMonth`, `renderWeek`, `renderDay`, `renderAgenda`, `renderSearchResults`, `renderMiniCal`), dynamic zoom (`getHourHeight`/`setHourHeight`/`HOUR_HEIGHT`), AI ghost preview (`setAiPreview`/`getAiPreview`). |
 | 8 | `js/pickers.js` | `Cal.pickers` | `Cal.date`, `Cal.icons` (optional guard) | Custom accessible popovers (`createDatePicker`, `createTimePicker`, `createSelect`). |
 | 9 | `js/modal.js` | `Cal.modal` | `Cal.store`, `Cal.date`, `Cal.toast`, `Cal.pickers`, `Cal.lunar` (optional guard) | Modal UI (`openNew`, `openView`, `openQuick`, `openImport`, `openShortcuts`, `openAddCategory`, `close`) with focus trap & ARIA. |
@@ -64,7 +64,8 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
     hourHeight: number,                                // integer 36..84, default 48
     showLunar: boolean,                                // default true
     soundSfx: boolean,                                 // default true
-    seasonMode: "auto" | "spring" | "summer" | "autumn" | "winter" // default "auto"
+    seasonMode: "auto" | "spring" | "summer" | "autumn" | "winter", // default "auto"
+    pixelScene: "lakeside" | "lighthouse" | "rain" | "island"       // default "lakeside"
   }
 }
 ```
@@ -91,13 +92,13 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ### Cloud Sync & `firestore.rules` Compatibility (`js/store.js` & `js/sync-core.js`)
 - **Firestore contract**: single document per user `users/{uid}/calendar/state` strictly matching `firestore.rules` top-level keys `['events', 'settings', 'schemaVersion', 'updatedAt']` (`events is list`, `settings is map`, `schemaVersion is int && >= 1`, `updatedAt == request.time`).
-- **`Cal.store.getSyncPayload()`**: emits `{ schemaVersion, events, settings: { hiddenCategories, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate } }`. Never emits `calendar.v1.ai` or device-local fields (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`).
+- **`Cal.store.getSyncPayload()`**: emits `{ schemaVersion, events, settings: { hiddenCategories, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate } }`. Never emits `calendar.v1.ai` or device-local fields (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`).
 - **`Cal.store.applyRemoteState(remote)`**:
   1. Checks `readOnly`, schema validity, and `remote.schemaVersion <= SCHEMA_VERSION`.
   2. Normalizes `remote.settings.customCategories` **before** running `sanitizeRecords(remote.events)` and `cleanHidden(...)` so events referencing remote custom categories pass `validateEvent()`.
   3. Backward-compatible with older clients: if a Life OS field (`customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`) is `undefined` in `remote.settings`, the local value is preserved; if present (`!== undefined`, including `[]`/`{}`), it is normalized and applied.
   4. Runs under `snapshotState()` / `save()` rollback protection and calls `notify("remote")` (ignored by `sync-core` to prevent echo loops).
-- **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`).
+- **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`).
 - **`Cal.sync.signature(payload)`**: canonicalizes `{ events, hidden, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate }`. Changing device-local settings never alters `signature` and never triggers a cloud push.
 - **Reconciliation & `mergeSettings()`**:
   - `hasLifeOSData(payload)` ensures users with `0` events but non-empty Life OS data are backed up, pushed, and merged properly.
@@ -111,16 +112,21 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ### Cozy Pixel-Modern Hybrid (70/30) Design, Full-Screen Frosted Glass & Icons (`js/icons.js`, `css/styles.css`, `js/app.js`, `js/sync-ui.js`)
 - Typography: `Inter` (`--font-sans`) for crisp Vietnamese readability paired with tabular `JetBrains Mono` (`--font-mono` / `--font-pixel`) for timers (`MM:SS`), day numbers, `Ctrl+K`, zoom badge, and HUD metadata (never using ambiguous pixel display glyphs).
-- Full-screen Frosted Glass: `#pixel-bg-canvas` (`position: fixed; inset: 0; z-index: 0; object-fit: cover; image-rendering: pixelated`) renders the living pixel world across the full viewport while `#app-header`, `#sidebar`, calendar grids, `#ai-dock`, `#status-bar`, modals, and Focus HUD float above in translucent frosted glass (`backdrop-filter: blur(...)`). `html` and `body` lock strictly to `100dvh` with `overflow: hidden`, and `.sr-only` pins to `top: 0; left: 0` inside relative containers so zero blank vertical scroll void can occur.
-- Peek World (`P` / `#btn-peek-world` "Ngắm cảnh"): toggles `body.peek-world` to smoothly fade out calendar chrome and reveal the full unobstructed pixel world with a floating `#pixel-peek-bar` exit pill.
+- Full-screen Frosted Glass: `#pixel-bg-canvas` (`position: fixed; inset: 0; z-index: 0; object-fit: cover; object-position: right bottom; image-rendering: pixelated`) renders the living pixel world across the full viewport while `#app-header`, `#sidebar`, calendar grids, `#ai-dock`, `#status-bar`, modals, and Focus HUD float above in translucent frosted glass (`backdrop-filter: blur(...)`). `html` and `body` lock strictly to `100dvh` with `overflow: hidden`, and `.sr-only` pins to `top: 0; left: 0` inside relative containers so zero blank vertical scroll void can occur.
+- Peek World (`P` / `#btn-peek-world` "Ngắm cảnh"): toggles `body.peek-world` to smoothly fade out calendar chrome and reveal the full unobstructed pixel world with a floating `#pixel-peek-bar` containing inline `#peek-scene-bar` scene pills and exit button.
 - Crisp 16×16 SVG icons (`Cal.icons.svg` / `renderInto` / `has` / `list`) use `shape-rendering="crispEdges"` and integer `<rect>` geometry across header, sidebar, views, modals, AI dock, and sync status.
 - Themes & Seasons: `data-theme="dark|light"` and `data-season="spring|summer|autumn|winter"` on `<html>`; single-row desktop header (`~49px`) at `>= 1200px`.
 
 ### Living Pixel Sanctuary (`js/pixel-world.js`)
-- Renders a `480×270` 16:9 virtual canvas (`imageSmoothingEnabled = false`, `image-rendering: pixelated`, ~24fps studio pixel cadence) mounted full-screen on `#pixel-bg-canvas`.
-- Combines `@asynkimo` per-pixel `stageThreshold` seasonal transitions & BFS `shoreDistance` inward lake freezing (retaining a reflective central mirror pool), `pixelcore`-style computed 2D lighting (4×4 Bayer ordered dithered sky bands, jagged alpine ridges with solar/lunar rim-lighting, atmospheric valley haze, real-time rippled lake reflections, radial warm point lights for cabin windows, pier lantern, shore lanterns, and flickering campfire), and `pixelfx`-style seeded weather particles (Spring sakura petals, Summer fireflies, Autumn leaves, 3-depth Winter snowfall, chimney smoke, campfire sparks).
-- Pure testable helpers: `getSeasonForMonth(month1to12, seasonMode)`, `getDayPhase(hourFloat)` (`dawn`/`day`/`dusk`/`night` + `nightFactor` + `windowsLit`), `computePixelActive(threshold, progress)`, `computeIceFrozen(shoreDist, noise, winterProgress)`.
-- Supports `seasonMode` (`auto|spring|summer|autumn|winter`), `timeMode` (`auto|dawn|day|dusk|night`, harmonizing `auto` with Dark/Light UI theme), `habitDoneCount` wildflowers & shore lanterns, `focusActive` roaring campfire & chimney smoke, and `prefers-reduced-motion: reduce`.
+- Renders a `480×270` 16:9 virtual canvas (`imageSmoothingEnabled = false`, `image-rendering: pixelated`, ~30fps studio pixel cadence, pure Canvas 2D with zero WebGL shader compile overhead) mounted full-screen on `#pixel-bg-canvas`.
+- Exports `VALID_SCENES` (`["lakeside", "lighthouse", "rain", "island"]`), `SCENES` metadata, and `normalizeSceneId(id)` powering 4 selectable animated worlds (persisted locally via `settings.pixelScene` and switchable from `#sanctuary-scene-bar`, `#peek-scene-bar`, and `Ctrl+K`):
+  1. **`lakeside` (Hồ rừng 4 mùa)**: 4-season alpine cabin & mirror lake combining `@asynkimo` per-pixel `stageThreshold` seasonal transitions & BFS `shoreDistance` inward ice freezing, silky flat-band Bayer-dithered sky, wind-rustling canopies, swaying lakeside reeds & cattails, bobbing moored wooden rowboat with mooring rope & lake reflection, swinging pier lantern, gliding alpine birds, valley mist wisps, night shooting star & Winter polar aurora curtain, expanding lake water rings, habit-reactive wildflowers/shore lanterns, flickering campfire + sparks, continuous chimney smoke, swaying foreground grass, and seasonal weather particles.
+  2. **`lighthouse` (Hải đăng gió biển)**: CPU deferred 2D lit coastal granite cliff, striped lighthouse with rotating volumetric beam, keeper's cottage with chimney smoke, drifting cumulus clouds, gliding sailboat, circling gulls, surf foam, and sun/moon ocean glitter.
+  3. **`rain` (Trạm chờ mưa)**: CPU deferred 2D lit two-tier skyline, forked street tree, volumetric streetlamp cone, glass bus shelter with blinking/tail-swishing orange cat & poster, lit vending machine, slanting rain, roof drips, puddle ripples, wet asphalt reflections, and passing car with headlights & splashes.
+  4. **`island` (Đảo nổi thiên văn)**: CPU deferred 2D lit bobbing stratified floating island & mini-islets over billowing cloud sea, domed observatory with turning brass telescope, tree with swaying lantern, cascading waterfall + mist, fluttering diamond kite, sweeping night aurora, shooting star, glowing underside crystals, and fireflies.
+- Lazy G-buffer bake cache per `scene|mode` (~30–55ms first bake, ~1ms cached switch) ensures zero browser stall across all GPUs.
+- Pure testable helpers: `getSeasonForMonth(month1to12, seasonMode)`, `getDayPhase(hourFloat)` (`dawn`/`day`/`dusk`/`night` + `nightFactor` + `windowsLit`), `computePixelActive(threshold, progress)`, `computeIceFrozen(shoreDist, noise, winterProgress)`, `normalizeSceneId(id)`.
+- Supports `scene`, `animate` (default `true` so ambient art animates smoothly even when OS window animations are disabled), `seasonMode`, `timeMode` (`auto|dawn|day|dusk|night`, harmonizing `auto` with Dark/Light UI theme across all 4 scenes), `habitDoneCount`, `focusActive`, and instant `seasonProgress` snap under `prefers-reduced-motion: reduce`.
 
 ### Vietnamese Lunar Calendar (`js/lunar.js`)
 - Offline Ho Ngoc Duc astronomical calculation (`TIMEZONE = 7` GMT+7) supporting leap months.
@@ -147,8 +153,8 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ### Command Palette (`js/cmdk.js`)
 - Global `Ctrl+K` / `Cmd+K` and `#btn-cmdk` trigger opening `#cmdk-overlay`.
-- `Cal.cmdk.init(hooks)` accepts decoupled callbacks (`onNavigate`, `onSwitchView`, `onToggleTheme`, `onNewEvent`, `onAddTask`, `onOpenFocus`, `onSetSeason`, `getState`).
-- Supports live event search (`-90..+365` days), `parseQuickDate` (`"25/12"`, `"2026-12-25"`, `"hôm nay"`, `"mai"`, `"tháng 9"`), view switching, theme toggle, Focus Mode, season selection, and keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Esc`).
+- `Cal.cmdk.init(hooks)` accepts decoupled callbacks (`onNavigate`, `onSwitchView`, `onToggleTheme`, `onNewEvent`, `onAddTask`, `onOpenFocus`, `onSetSeason`, `onSetScene`, `getState`).
+- Supports live event search (`-90..+365` days), `parseQuickDate` (`"25/12"`, `"2026-12-25"`, `"hôm nay"`, `"mai"`, `"tháng 9"`), view switching, theme toggle, Focus Mode, scene switching (`lakeside`/`lighthouse`/`rain`/`island`), season selection, and keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Esc`).
 
 ### Multi-Day Spanning, Timeline Zoom & Ghost Preview (`js/calendar-views.js` + `js/interactions.js`)
 - **Timeline Zoom**: `Cal.views.getHourHeight()` / `setHourHeight(px)` (clamped `36..84`, live `Cal.views.HOUR_HEIGHT` getter). `Ctrl/Cmd + Wheel` on `.tg-body` adjusts `hourHeight` by `±6px` anchored to cursor time and persists via `Cal.store.setSettings({ hourHeight })`; header zoom controls provide `+/-` step buttons.
@@ -172,7 +178,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height with zero document overflow, sticky `.tg-timecol`, full-screen `#pixel-bg-canvas`, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
 
 ## Testing
-- Run `node tests/run.js` (no npm, no browser required): **296 passing tests** (`pass=296 fail=0 known-failing=0 known-passed=0`).
+- Run `node tests/run.js` (no npm, no browser required): **297 passing tests** (`pass=297 fail=0 known-failing=0 known-passed=0`).
 - `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 19 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
 - `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 

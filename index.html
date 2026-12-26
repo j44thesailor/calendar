@@ -16,6 +16,12 @@
   <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
   <div id="pixel-peek-bar" class="pixel-peek-bar hidden" aria-hidden="true">
     <span id="peek-scene-label" class="peek-scene-label">Sanctuary</span>
+    <div id="peek-scene-bar" class="peek-scene-bar" role="group" aria-label="Đổi khung cảnh nền Pixel">
+      <button type="button" class="peek-scene-btn active" data-scene-btn="lakeside" aria-pressed="true">Hồ rừng</button>
+      <button type="button" class="peek-scene-btn" data-scene-btn="lighthouse" aria-pressed="false">Hải đăng</button>
+      <button type="button" class="peek-scene-btn" data-scene-btn="rain" aria-pressed="false">Trạm mưa</button>
+      <button type="button" class="peek-scene-btn" data-scene-btn="island" aria-pressed="false">Đảo nổi</button>
+    </div>
     <button id="btn-peek-exit" class="btn btn-primary btn-xs" type="button">Quay lại lịch (Esc)</button>
   </div>
   <header id="app-header">
@@ -80,6 +86,12 @@
           </div>
         </div>
         <div class="sanctuary-body">
+          <div id="sanctuary-scene-bar" class="sanctuary-scene-bar" role="group" aria-label="Chọn khung cảnh nền Pixel">
+            <button type="button" class="sanctuary-scene-btn active" data-scene-btn="lakeside" title="Hồ rừng 4 mùa" aria-pressed="true">Hồ rừng</button>
+            <button type="button" class="sanctuary-scene-btn" data-scene-btn="lighthouse" title="Hải đăng gió biển" aria-pressed="false">Hải đăng</button>
+            <button type="button" class="sanctuary-scene-btn" data-scene-btn="rain" title="Trạm chờ mưa" aria-pressed="false">Trạm mưa</button>
+            <button type="button" class="sanctuary-scene-btn" data-scene-btn="island" title="Đảo nổi thiên văn" aria-pressed="false">Đảo nổi</button>
+          </div>
           <div id="sanctuary-season-bar" class="sanctuary-season-bar" role="group" aria-label="Chọn mùa nền Pixel">
             <button type="button" class="sanctuary-season-btn" data-season-btn="auto" title="Mùa tự động theo tháng" aria-label="Mùa tự động" aria-pressed="true">
               <span class="season-btn-icon" data-icon="spark" data-icon-size="12" aria-hidden="true"></span>

@@ -447,6 +447,48 @@
         }
       },
 
+      // Pixel Sanctuary Scenes
+      {
+        id: "scene-lakeside",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "spark",
+        label: "Nền: Hồ rừng 4 mùa",
+        hint: "",
+        keywords: "nen canh ho rung 4 mua lakeside cabin scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("lakeside"); }
+      },
+      {
+        id: "scene-lighthouse",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "sun",
+        label: "Nền: Hải đăng gió biển",
+        hint: "",
+        keywords: "nen canh hai dang gio bien lighthouse sea scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("lighthouse"); }
+      },
+      {
+        id: "scene-rain",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "flower",
+        label: "Nền: Trạm chờ mưa",
+        hint: "",
+        keywords: "nen canh tram cho mua meo xe buyt rain bus cat scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("rain"); }
+      },
+      {
+        id: "scene-island",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "moon",
+        label: "Nền: Đảo nổi thiên văn",
+        hint: "",
+        keywords: "nen canh dao noi thien van island observatory aurora scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("island"); }
+      },
+
       // Seasons
       {
         id: "season-auto",
@@ -505,6 +547,16 @@
     }
     if (Cal.store && typeof Cal.store.setSettings === "function" && !isReadOnly()) {
       Cal.store.setSettings({ seasonMode: mode });
+    }
+  }
+
+  function setScene(sceneId) {
+    if (typeof hooks.onSetScene === "function") {
+      hooks.onSetScene(sceneId);
+      return;
+    }
+    if (Cal.store && typeof Cal.store.setSettings === "function" && !isReadOnly()) {
+      Cal.store.setSettings({ pixelScene: sceneId });
     }
   }
 

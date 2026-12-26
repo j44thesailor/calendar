@@ -5,11 +5,24 @@
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
   const VALID_TIMES = ["auto", "dawn", "day", "dusk", "night"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island"];
   const SEASON_LABELS = {
     spring: "Xuân",
     summer: "Hạ",
     autumn: "Thu",
     winter: "Đông"
+  };
+  const SCENE_LABELS = {
+    lakeside: "Hồ rừng",
+    lighthouse: "Hải đăng",
+    rain: "Trạm mưa",
+    island: "Đảo nổi"
+  };
+  const SCENE_FULL_LABELS = {
+    lakeside: "Hồ rừng 4 mùa",
+    lighthouse: "Hải đăng gió biển",
+    rain: "Trạm chờ mưa",
+    island: "Đảo nổi thiên văn"
   };
 
   const state = {
@@ -20,6 +33,7 @@
     theme: "dark",
     showLunar: true,
     seasonMode: "auto",
+    pixelScene: "lakeside",
     timeMode: "auto",
     searchQuery: "",
     sanctuaryCollapsed: false,
@@ -83,17 +97,38 @@
   function applySeasonState() {
     const effective = getEffectiveSeason();
     document.documentElement.dataset.season = effective;
+    const sceneId = VALID_PIXEL_SCENES.indexOf(state.pixelScene) !== -1 ? state.pixelScene : "lakeside";
+    const sceneShort = SCENE_LABELS[sceneId] || "Hồ rừng";
+    const sceneFull = SCENE_FULL_LABELS[sceneId] || "Hồ rừng 4 mùa";
+    const isDarkVariant = (state.timeMode === "night" || state.timeMode === "dusk")
+      ? true
+      : ((state.timeMode === "day" || state.timeMode === "dawn") ? false : state.theme === "dark");
     const labelEl = document.getElementById("sanctuary-season-label");
     const seasonName = SEASON_LABELS[effective] || effective;
     if (labelEl) {
-      labelEl.textContent = state.seasonMode === "auto"
-        ? ("Nền · " + seasonName)
-        : ("Mùa " + seasonName);
+      if (sceneId === "lakeside") {
+        labelEl.textContent = state.seasonMode === "auto"
+          ? (sceneShort + " · " + seasonName)
+          : (sceneShort + " · Mùa " + seasonName);
+      } else {
+        labelEl.textContent = sceneShort + " · " + (isDarkVariant ? "Đêm" : "Ngày");
+      }
     }
     const peekLabel = document.getElementById("peek-scene-label");
     if (peekLabel) {
-      peekLabel.textContent = "Sanctuary · Mùa " + seasonName;
+      peekLabel.textContent = sceneId === "lakeside"
+        ? (sceneShort + " · Mùa " + seasonName)
+        : (sceneFull + " · " + (isDarkVariant ? "Đêm" : "Ngày"));
     }
+    ["sanctuary-scene-bar", "peek-scene-bar"].forEach(function (barId) {
+      const sBar = document.getElementById(barId);
+      if (!sBar) return;
+      sBar.querySelectorAll("[data-scene-btn]").forEach(function (btn) {
+        const active = btn.getAttribute("data-scene-btn") === sceneId;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    });
     const bar = document.getElementById("sanctuary-season-bar");
     if (bar) {
       bar.querySelectorAll("[data-season-btn]").forEach(function (btn) {
@@ -143,6 +178,7 @@
     const now = new Date();
     const stats = getTodayHabitStats();
     sanctuaryController.setState({
+      scene: state.pixelScene,
       month: state.currentDate.getMonth() + 1,
       seasonMode: state.seasonMode,
       timeMode: state.timeMode,
@@ -162,6 +198,7 @@
     state.theme = s.theme === "light" ? "light" : "dark";
     state.showLunar = s.showLunar !== false;
     state.seasonMode = VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto";
+    state.pixelScene = VALID_PIXEL_SCENES.indexOf(s.pixelScene) !== -1 ? s.pixelScene : "lakeside";
     if (Cal.views && typeof Cal.views.setHourHeight === "function" && typeof s.hourHeight === "number") {
       Cal.views.setHourHeight(s.hourHeight);
     }
@@ -177,7 +214,8 @@
       view: state.view,
       theme: state.theme,
       showLunar: state.showLunar,
-      seasonMode: state.seasonMode
+      seasonMode: state.seasonMode,
+      pixelScene: state.pixelScene
     });
   }
 
@@ -469,6 +507,7 @@
       const now = new Date();
       const stats = getTodayHabitStats();
       sanctuaryController = Cal.pixelWorld.mount(sanctuaryCanvas, {
+        scene: state.pixelScene,
         month: state.currentDate.getMonth() + 1,
         seasonMode: state.seasonMode,
         timeMode: state.timeMode,
@@ -502,6 +541,21 @@
         setPeekWorld(false);
       });
     }
+    function bindSceneBar(barId) {
+      const barEl = document.getElementById(barId);
+      if (!barEl) return;
+      barEl.addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-scene-btn]");
+        if (!btn) return;
+        const nextScene = btn.getAttribute("data-scene-btn");
+        if (VALID_PIXEL_SCENES.indexOf(nextScene) === -1) return;
+        state.pixelScene = nextScene;
+        syncSanctuaryWorld();
+        if (!Cal.store.isReadOnly()) saveSettings();
+      });
+    }
+    bindSceneBar("sanctuary-scene-bar");
+    bindSceneBar("peek-scene-bar");
     const seasonBar = document.getElementById("sanctuary-season-bar");
     if (seasonBar) {
       seasonBar.addEventListener("click", function (e) {
@@ -658,6 +712,7 @@
           return {
             month: state.currentDate.getMonth() + 1,
             seasonMode: s.seasonMode || state.seasonMode || "auto",
+            pixelScene: s.pixelScene || state.pixelScene || "lakeside",
             timeMode: state.timeMode,
             theme: state.theme
           };
@@ -698,6 +753,7 @@
         onToggleTheme: function () {
           state.theme = state.theme === "light" ? "dark" : "light";
           applyTheme();
+          syncSanctuaryWorld();
           saveSettings();
         },
         onToggleLunar: function () {
@@ -744,13 +800,20 @@
           syncSanctuaryWorld();
           if (!Cal.store.isReadOnly()) saveSettings();
         },
+        onSetScene: function (sceneId) {
+          if (VALID_PIXEL_SCENES.indexOf(sceneId) === -1) return;
+          state.pixelScene = sceneId;
+          syncSanctuaryWorld();
+          if (!Cal.store.isReadOnly()) saveSettings();
+        },
         getState: function () {
           return {
             currentDate: new Date(state.currentDate),
             view: state.view,
             theme: state.theme,
             showLunar: state.showLunar,
-            seasonMode: state.seasonMode
+            seasonMode: state.seasonMode,
+            pixelScene: state.pixelScene
           };
         }
       });
