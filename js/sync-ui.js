@@ -4,11 +4,11 @@
 
   // UI đồng bộ: nút tài khoản ở header (#btn-account + menu #account-menu) và chỉ báo trạng thái ở thanh trạng thái (#status-sync).
   // Mọi nội dung người dùng (tên, email) chỉ render bằng textContent.
-  const STATUS_TEXT = {
-    "synced": "✓ đã đồng bộ",
-    "syncing": "⟳ đang đồng bộ",
-    "offline": "⚠ offline",
-    "error": "⚠ lỗi đồng bộ"
+  const STATUS_META = {
+    "synced": { icon: "check", text: "đã đồng bộ", fallback: "OK" },
+    "syncing": { icon: "clock", text: "đang đồng bộ", fallback: "..." },
+    "offline": { icon: "lock", text: "offline", fallback: "OFF" },
+    "error": { icon: "close", text: "lỗi đồng bộ", fallback: "ERR" }
   };
 
   function init() {
@@ -86,12 +86,33 @@
 
     function renderStatus(info) {
       if (!statusEl) return;
-      if (!info.user) { statusEl.hidden = true; statusEl.textContent = ""; statusEl.removeAttribute("title"); return; }
+      if (!info.user) {
+        statusEl.hidden = true;
+        statusEl.textContent = "";
+        statusEl.removeAttribute("title");
+        statusEl.removeAttribute("aria-label");
+        return;
+      }
       statusEl.hidden = false;
-      statusEl.textContent = STATUS_TEXT[info.status] || "";
+      statusEl.textContent = "";
+      const meta = STATUS_META[info.status];
+      if (meta) {
+        if (Cal.icons && typeof Cal.icons.svg === "function") {
+          const iconNode = Cal.icons.svg(meta.icon, { size: 12, className: "status-sync-icon" });
+          if (iconNode) statusEl.appendChild(iconNode);
+          else statusEl.appendChild(document.createTextNode(meta.fallback + " "));
+        } else {
+          statusEl.appendChild(document.createTextNode(meta.fallback + " "));
+        }
+        const txt = document.createElement("span");
+        txt.className = "status-sync-text";
+        txt.textContent = meta.text;
+        statusEl.appendChild(txt);
+      }
       statusEl.dataset.status = info.status;
       if (info.message) statusEl.title = info.message; else statusEl.removeAttribute("title");
-      statusEl.setAttribute("aria-label", "Trạng thái đồng bộ: " + (STATUS_TEXT[info.status] || "") + (info.message ? ". " + info.message : ""));
+      const labelText = meta ? meta.text : "";
+      statusEl.setAttribute("aria-label", "Trạng thái đồng bộ: " + labelText + (info.message ? ". " + info.message : ""));
     }
 
     function render(info) {

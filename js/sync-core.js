@@ -31,10 +31,63 @@
     }
     return JSON.stringify(v === undefined ? null : v);
   }
+  function sortById(arr) {
+    return (arr || []).filter(function (x) { return x && typeof x === "object"; }).slice().sort(function (a, b) {
+      const x = String(a.id), y = String(b.id);
+      return x < y ? -1 : (x > y ? 1 : 0);
+    });
+  }
+  function normHabitLogs(obj) {
+    const out = {};
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+    Object.keys(obj).forEach(function (d) {
+      const arr = obj[d];
+      if (!Array.isArray(arr) || arr.length === 0) return;
+      const clean = arr.filter(function (x) { return typeof x === "string"; }).slice().sort();
+      if (clean.length > 0) out[d] = clean;
+    });
+    return out;
+  }
+  function normFocusMap(obj) {
+    const out = {};
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+    Object.keys(obj).forEach(function (d) {
+      if (typeof obj[d] === "number" && isFinite(obj[d]) && obj[d] > 0) out[d] = obj[d];
+    });
+    return out;
+  }
   function signature(payload) {
-    const events = ((payload && payload.events) || []).filter(function (e) { return e && typeof e === "object"; }).sort(function (a, b) { const x = String(a.id), y = String(b.id); return x < y ? -1 : (x > y ? 1 : 0); });
-    const hidden = ((payload && payload.settings && payload.settings.hiddenCategories) || []).slice().sort();
-    return canon({ events: events, hidden: hidden });
+    const s = (payload && payload.settings && typeof payload.settings === "object") ? payload.settings : {};
+    const events = sortById(payload && payload.events);
+    const hidden = (Array.isArray(s.hiddenCategories) ? s.hiddenCategories : []).slice().sort();
+    const customCategories = sortById(s.customCategories);
+    const habits = sortById(s.habits);
+    const habitLogs = normHabitLogs(s.habitLogs);
+    const tasks = sortById(s.tasks);
+    const countdowns = sortById(s.countdowns);
+    const focusMinutesByDate = normFocusMap(s.focusMinutesByDate);
+    return canon({
+      events: events,
+      hidden: hidden,
+      customCategories: customCategories,
+      habits: habits,
+      habitLogs: habitLogs,
+      tasks: tasks,
+      countdowns: countdowns,
+      focusMinutesByDate: focusMinutesByDate
+    });
+  }
+
+  function hasLifeOSData(payload) {
+    const s = payload && payload.settings;
+    if (!s || typeof s !== "object") return false;
+    if (Array.isArray(s.customCategories) && s.customCategories.length > 0) return true;
+    if (Array.isArray(s.habits) && s.habits.length > 0) return true;
+    if (s.habitLogs && typeof s.habitLogs === "object" && Object.keys(s.habitLogs).some(function (k) { return Array.isArray(s.habitLogs[k]) && s.habitLogs[k].length > 0; })) return true;
+    if (Array.isArray(s.tasks) && s.tasks.length > 0) return true;
+    if (Array.isArray(s.countdowns) && s.countdowns.length > 0) return true;
+    if (s.focusMinutesByDate && typeof s.focusMinutesByDate === "object" && Object.keys(s.focusMinutesByDate).some(function (k) { return s.focusMinutesByDate[k] > 0; })) return true;
+    return false;
   }
 
   // Gộp theo id; updatedAt mới hơn thắng; bằng nhau → giữ bản đám mây. Xóa KHÔNG được theo dõi (không tombstone).
@@ -53,6 +106,65 @@
       else if ((e.updatedAt || 0) > (r.updatedAt || 0)) map[e.id] = e;
     });
     return order.map(function (id) { return map[id]; });
+  }
+
+  function mergeSettings(localSettings, remoteSettings) {
+    const ls = (localSettings && typeof localSettings === "object") ? localSettings : {};
+    const rs = (remoteSettings && typeof remoteSettings === "object") ? remoteSettings : {};
+
+    // customCategories: union by id (local wins or remote wins if missing)
+    const catMap = {};
+    const catOrder = [];
+    (ls.customCategories || []).forEach(function (c) {
+      if (!c || typeof c.id !== "string") return;
+      if (!catMap[c.id]) catOrder.push(c.id);
+      catMap[c.id] = c;
+    });
+    (rs.customCategories || []).forEach(function (c) {
+      if (!c || typeof c.id !== "string") return;
+      if (!catMap[c.id]) { catMap[c.id] = c; catOrder.push(c.id); }
+    });
+    const customCategories = catOrder.map(function (id) { return catMap[id]; });
+
+    // habitLogs: union habit IDs per date
+    const habitLogs = {};
+    const lLogs = (ls.habitLogs && typeof ls.habitLogs === "object") ? ls.habitLogs : {};
+    const rLogs = (rs.habitLogs && typeof rs.habitLogs === "object") ? rs.habitLogs : {};
+    const dateSet = {};
+    Object.keys(lLogs).forEach(function (d) { dateSet[d] = true; });
+    Object.keys(rLogs).forEach(function (d) { dateSet[d] = true; });
+    Object.keys(dateSet).forEach(function (d) {
+      const seen = {};
+      const union = [];
+      (Array.isArray(lLogs[d]) ? lLogs[d] : []).concat(Array.isArray(rLogs[d]) ? rLogs[d] : []).forEach(function (id) {
+        if (typeof id === "string" && !seen[id]) { seen[id] = true; union.push(id); }
+      });
+      if (union.length > 0) habitLogs[d] = union;
+    });
+
+    // focusMinutesByDate: max per date
+    const focusMinutesByDate = {};
+    const lFocus = (ls.focusMinutesByDate && typeof ls.focusMinutesByDate === "object") ? ls.focusMinutesByDate : {};
+    const rFocus = (rs.focusMinutesByDate && typeof rs.focusMinutesByDate === "object") ? rs.focusMinutesByDate : {};
+    const fDates = {};
+    Object.keys(lFocus).forEach(function (d) { fDates[d] = true; });
+    Object.keys(rFocus).forEach(function (d) { fDates[d] = true; });
+    Object.keys(fDates).forEach(function (d) {
+      const lv = (typeof lFocus[d] === "number" && isFinite(lFocus[d])) ? lFocus[d] : 0;
+      const rv = (typeof rFocus[d] === "number" && isFinite(rFocus[d])) ? rFocus[d] : 0;
+      const mx = Math.max(lv, rv);
+      if (mx > 0) focusMinutesByDate[d] = mx;
+    });
+
+    return {
+      hiddenCategories: Array.isArray(ls.hiddenCategories) ? ls.hiddenCategories.slice() : [],
+      customCategories: customCategories,
+      habits: mergeEvents(ls.habits, rs.habits),
+      habitLogs: habitLogs,
+      tasks: mergeEvents(ls.tasks, rs.tasks),
+      countdowns: mergeEvents(ls.countdowns, rs.countdowns),
+      focusMinutesByDate: focusMinutesByDate
+    };
   }
 
   function makeErr(code, message) { const e = new Error(message || code); e.code = code; return e; }
@@ -234,7 +346,7 @@
       const remoteMs = snap.updatedAtMs || 0;
       const sameAccount = meta.uid === uid;
       const otherAccount = !!meta.uid && meta.uid !== uid;
-      const localEmpty = local.events.length === 0 || store.isPristineSeed();
+      const localEmpty = (local.events.length === 0 || store.isPristineSeed()) && !hasLifeOSData(local);
 
       function finishSynced(ms) {
         lastSyncedSig = signature(store.getSyncPayload());
@@ -260,7 +372,8 @@
       function mergeAndPush() {
         const key = store.backupState();
         const merged = mergeEvents(local.events, remote.events);
-        const r = store.applyRemoteState({ events: merged, settings: local.settings });
+        const mergedSettings = mergeSettings(local.settings, remote.settings);
+        const r = store.applyRemoteState({ events: merged, settings: mergedSettings });
         if (!r.applied) { rejectRemote("invalid", "Không gộp được dữ liệu từ đám mây (" + r.reason + ") — dữ liệu trên máy được giữ nguyên."); return; }
         queuePush();
         const opts = { type: "success", timeout: 15000 };
@@ -278,10 +391,24 @@
 
       if (otherAccount) {
         // Máy này từng gắn với tài khoản khác: KHÔNG gộp (tránh rò dữ liệu giữa hai tài khoản) → thay bằng dữ liệu của tài khoản mới.
-        const hadData = local.events.length > 0 && !store.isPristineSeed();
+        const hadData = (local.events.length > 0 && !store.isPristineSeed()) || hasLifeOSData(local);
         if (hadData) store.backupState();
         if (remote) { if (!adoptRemote()) return; }
-        else if (hadData) { store.applyRemoteState({ events: [], settings: { hiddenCategories: [] } }); finishSynced(0); }
+        else if (hadData) {
+          store.applyRemoteState({
+            events: [],
+            settings: {
+              hiddenCategories: [],
+              customCategories: [],
+              habits: [],
+              habitLogs: {},
+              tasks: [],
+              countdowns: [],
+              focusMinutesByDate: {}
+            }
+          });
+          finishSynced(0);
+        }
         else finishSynced(0);
         if (hadData) say("Đã đổi sang tài khoản khác: dữ liệu trên máy được thay bằng dữ liệu của tài khoản này.", { type: "success", timeout: 10000 });
         return;
@@ -308,7 +435,7 @@
 
       // Lần đăng nhập đầu tiên trên thiết bị này
       if (localEmpty) { adoptRemote(); return; }
-      if (remote.events.length === 0) { queuePush(); return; }
+      if (remote.events.length === 0 && !hasLifeOSData(remote)) { queuePush(); return; }
       if (remoteSig === localSig) { finishSynced(remoteMs); return; }
       mergeAndPush();
     }
@@ -448,6 +575,7 @@
   Cal.sync = Object.assign(controller, {
     createController: createController,
     mergeEvents: mergeEvents,
+    mergeSettings: mergeSettings,
     signature: signature,
     utf8Length: utf8Length,
     DEBOUNCE_MS: DEBOUNCE_MS,

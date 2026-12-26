@@ -2449,7 +2449,7 @@ test("AI: until trước date bị bỏ; interval sai về 1; freq lạ -> khôn
   const { Cal } = fresh(EMPTY);
   const r = Cal.ai.normalizeResponse(JSON.stringify({ events: [
     { title: "A", date: "2026-12-09", start: "08:00", end: "09:00", categoryId: "work", recurrence: { freq: "daily", interval: 0, until: "2026-01-01" } },
-    { title: "B", date: "2026-12-09", start: "08:00", end: "09:00", categoryId: "work", recurrence: { freq: "yearly" } }
+    { title: "B", date: "2026-12-09", start: "08:00", end: "09:00", categoryId: "work", recurrence: { freq: "hourly" } }
   ] }));
   assertEqual(r.events[0].recurrence.interval, 1, "interval");
   assertEqual(r.events[0].recurrence.until, null, "until");
@@ -2901,7 +2901,10 @@ test("Sync: cài đặt AI (API key) không bao giờ có trong dữ liệu đ�
   });
   const p = Cal.store.getSyncPayload();
   assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings", "chỉ các trường đồng bộ");
-  assertEqual(Object.keys(p.settings).join(","), "hiddenCategories", "settings chỉ có hiddenCategories");
+  assertEqual(Object.keys(p.settings).sort().join(","), "countdowns,customCategories,focusMinutesByDate,habitLogs,habits,hiddenCategories,tasks", "settings chỉ có 7 khóa đồng bộ");
+  ["sidebarCollapsed", "view", "theme", "hourHeight", "showLunar", "soundSfx", "seasonMode", "apiKey"].forEach(function (k) {
+    assert(!(k in p.settings) && !(k in p), "payload không chứa khóa cục bộ " + k);
+  });
   assert((localStorage.getItem("calendar.v1.sync") || "").indexOf("SECRET") === -1, "meta không chứa key");
   assertEqual(Cal.store.getAISettings().apiKey, "SECRET-KEY-123", "key vẫn nằm nguyên ở máy");
   });
@@ -4038,6 +4041,659 @@ test("Stage 3: agenda view, theme setting, and custom categories add/delete work
   assertEqual(Cal.store.deleteCategory(cat.id), true, "custom category deleted");
   const updatedEv = Cal.store.allEvents().find(function (e) { return e.id === ev.id; });
   assertEqual(updatedEv.categoryId, "personal", "orphaned event reassigned to personal");
+});
+
+// ==================== STAGE 4-5 / SANCTUARY LIFE OS TESTS ====================
+
+// ---------- Cal.lunar ----------
+test("Lunar: Tết 2025, Tết 2026, Trung Thu 2026, leap month 2023, getHoliday, formatShort, invalid dates", function () {
+  const { Cal } = fresh(EMPTY);
+  const tet2025 = Cal.lunar.fromISODate("2025-01-29");
+  assert(tet2025 && tet2025.day === 1 && tet2025.month === 1 && tet2025.year === 2025 && tet2025.leap === false, "2025-01-29 -> 1/1/2025");
+  assertEqual(Cal.lunar.formatShort(tet2025), "1/1", "formatShort 1/1");
+  const hTet25 = Cal.lunar.getHoliday(tet2025);
+  assert(hTet25 && hTet25.name === "Tết Nguyên Đán" && hTet25.major === true, "Tết 2025 holiday");
+
+  const tet2026 = Cal.lunar.fromISODate("2026-02-17");
+  assert(tet2026 && tet2026.day === 1 && tet2026.month === 1 && tet2026.year === 2026 && tet2026.leap === false, "2026-02-17 -> 1/1/2026");
+  assertEqual(Cal.lunar.formatShort(tet2026), "1/1", "formatShort 2026 Tết");
+
+  const midAutumn2026 = Cal.lunar.fromISODate("2026-09-25");
+  assert(midAutumn2026 && midAutumn2026.day === 15 && midAutumn2026.month === 8 && midAutumn2026.year === 2026 && midAutumn2026.leap === false, "2026-09-25 -> 15/8/2026");
+  assertEqual(Cal.lunar.formatShort(midAutumn2026), "15/8", "formatShort 15/8");
+  const hMid = Cal.lunar.getHoliday(midAutumn2026);
+  assert(hMid && hMid.name === "Tết Trung Thu" && hMid.major === true, "Trung Thu holiday");
+
+  const leap2023 = Cal.lunar.fromISODate("2023-03-22");
+  assert(leap2023 && leap2023.day === 1 && leap2023.month === 2 && leap2023.year === 2023 && leap2023.leap === true, "2023-03-22 -> 1/2N/2023");
+  assertEqual(Cal.lunar.formatShort(leap2023), "1/2N", "formatShort leap month");
+  assertEqual(Cal.lunar.getHoliday(leap2023).name, "Mùng 1", "leap month day 1 -> Mùng 1");
+
+  const day2 = Cal.lunar.fromISODate("2026-02-18");
+  assertEqual(Cal.lunar.formatShort(day2), "2", "regular day formatShort");
+
+  assertEqual(Cal.lunar.fromISODate("2026-02-29"), null, "invalid ISO date returns null");
+  assertEqual(Cal.lunar.fromISODate("bad-date"), null, "bad string returns null");
+  assertEqual(Cal.lunar.solarToLunar(31, 4, 2026), null, "Apr 31 returns null");
+  assertEqual(Cal.lunar.solarToLunar(0, 1, 2026), null, "day 0 returns null");
+});
+
+// ---------- Cal.icons ----------
+test("Icons: all 35 icons exist, svg attributes crispEdges/viewBox, unknown name falls back cleanly", function () {
+  const { Cal, document } = fresh(EMPTY);
+  const expected35 = [
+    "menu", "chevron-left", "chevron-right", "chevron-down", "plus", "minus", "search",
+    "sun", "moon", "keyboard", "spark", "settings", "mic", "image", "focus",
+    "volume", "volume-mute", "check", "flame", "trash", "edit", "close", "export", "import",
+    "calendar", "clock", "leaf", "snowflake", "flower", "sun-season", "lock",
+    "chart", "inbox", "countdown", "cmdk"
+  ];
+  assertEqual(expected35.length, 35, "35 icon names");
+  expected35.forEach(function (name) {
+    assert(Cal.icons.has(name) === true, "icon missing: " + name);
+  });
+
+  const ico = Cal.icons.svg("flame", { size: 20, className: "custom-ico", label: "Chuỗi" });
+  assert(ico !== null, "svg returns element");
+  assertEqual(ico.getAttribute("viewBox"), "0 0 16 16", "viewBox");
+  assertEqual(ico.getAttribute("shape-rendering"), "crispEdges", "crispEdges");
+  assertEqual(ico.getAttribute("width"), "20", "width");
+  assertEqual(ico.getAttribute("height"), "20", "height");
+  assertEqual(ico.getAttribute("role"), "img", "role=img with label");
+  assertEqual(ico.getAttribute("aria-label"), "Chuỗi", "aria-label");
+  assertEqual(ico.getAttribute("aria-hidden"), undefined, "aria-hidden removed when label set");
+  assert(ico.children.length > 0, "has rect primitives");
+  assertEqual(ico.children[0].tagName, "RECT", "rect element");
+
+  const hiddenIco = Cal.icons.svg("check");
+  assertEqual(hiddenIco.getAttribute("aria-hidden"), "true", "aria-hidden without label");
+
+  assertEqual(Cal.icons.has("nonexistent-icon"), false, "unknown name has()=false");
+  const fallback = Cal.icons.svg("nonexistent-icon");
+  assert(fallback !== null && fallback.getAttribute("viewBox") === "0 0 16 16" && fallback.children.length === 0, "unknown icon falls back cleanly");
+
+  const host = document.createElement("button");
+  host.textContent = "old";
+  Cal.icons.renderInto(host, "plus");
+  assertEqual(host.children.length, 1, "renderInto replaces content with svg");
+});
+
+// ---------- Cal.store Life OS + Sync ----------
+test("Store Life OS: habits CRUD, toggleHabitLog, and deleteHabit prunes habitLogs", function () {
+  const { Cal } = fresh(EMPTY);
+  const h1 = Cal.store.addHabit({ title: "Đọc sách", icon: "flame", color: "#5fe3a1" });
+  const h2 = Cal.store.addHabit({ title: "Chạy bộ", color: "#6ea8ff" });
+  assert(h1 && h2, "habits created");
+  assertEqual(Cal.store.getHabits().length, 2);
+
+  const upd = Cal.store.updateHabit(h1.id, { title: "Đọc 20 trang", color: "#f472b6" });
+  assertEqual(upd.title, "Đọc 20 trang");
+  assertEqual(upd.color, "#f472b6");
+
+  assertEqual(Cal.store.toggleHabitLog(h1.id, "2026-12-05"), true, "check h1 day 1");
+  assertEqual(Cal.store.toggleHabitLog(h2.id, "2026-12-05"), true, "check h2 day 1");
+  assertEqual(Cal.store.toggleHabitLog(h1.id, "2026-12-06"), true, "check h1 day 2");
+  assertEqual(Cal.store.toggleHabitLog(h1.id, "2026-12-06"), false, "uncheck h1 day 2");
+  assert(!Cal.store.getHabitLogs()["2026-12-06"], "empty day log key removed");
+
+  assertEqual(Cal.store.toggleHabitLog(h1.id, "2026-12-06"), true, "re-check h1 day 2");
+  assertEqual(Cal.store.deleteHabit(h1.id), true, "deleteHabit h1");
+  const logsAfter = Cal.store.getHabitLogs();
+  assertEqual(logsAfter["2026-12-05"].join(","), h2.id, "h1 pruned from 2026-12-05");
+  assert(!logsAfter["2026-12-06"], "2026-12-06 pruned completely when only h1");
+});
+
+test("Store Life OS: tasks CRUD, scheduleTask re-link, bidirectional completion sync, deleteEvent & restoreEvent", function () {
+  const { Cal } = fresh(EMPTY);
+  const t = Cal.store.addTask({ title: "Hoàn thành báo cáo", durationMin: 90, categoryId: "work" });
+  assert(t && t.durationMin === 90 && t.scheduledEventId === null && t.completed === false, "task created");
+  const tUpd = Cal.store.updateTask(t.id, { title: "Báo cáo Q4" });
+  assertEqual(tUpd.title, "Báo cáo Q4");
+
+  const s1 = Cal.store.scheduleTask(t.id, { date: "2026-12-10", start: "09:00", end: "10:30" });
+  assert(s1 && s1.event.taskId === t.id && s1.task.scheduledEventId === s1.event.id, "scheduled first event");
+
+  const s2 = Cal.store.scheduleTask(t.id, { date: "2026-12-11", start: "14:00", end: "15:30" });
+  assert(s2 && s2.event.id !== s1.event.id && s2.task.scheduledEventId === s2.event.id, "re-scheduled to new event");
+  const oldEv = Cal.store.allEvents().find(function (e) { return e.id === s1.event.id; });
+  assert(oldEv && oldEv.taskId === undefined, "old event unlinked when task re-scheduled");
+
+  const tDone = Cal.store.toggleTaskCompleted(t.id);
+  assertEqual(tDone.completed, true, "task completed");
+  assertEqual(Cal.store.allEvents().find(function (e) { return e.id === s2.event.id; }).completed, true, "linked event synced to completed");
+
+  const eUndone = Cal.store.toggleEventCompleted(s2.event.id);
+  assertEqual(eUndone.completed, false, "event toggled to uncompleted");
+  assertEqual(Cal.store.getTasks()[0].completed, false, "linked task synced to uncompleted");
+
+  const snapshotEv = Object.assign({}, eUndone);
+  assertEqual(Cal.store.deleteEvent(s2.event.id), true, "delete linked event");
+  assertEqual(Cal.store.getTasks()[0].scheduledEventId, null, "deleteEvent clears task.scheduledEventId");
+
+  assertEqual(Cal.store.restoreEvent(snapshotEv), true, "restoreEvent succeeds");
+  assertEqual(Cal.store.getTasks()[0].scheduledEventId, snapshotEv.id, "restoreEvent re-links task.scheduledEventId");
+
+  assertEqual(Cal.store.deleteTask(t.id), true, "deleteTask succeeds");
+  const evAfterDelTask = Cal.store.allEvents().find(function (e) { return e.id === snapshotEv.id; });
+  assert(evAfterDelTask && evAfterDelTask.taskId === undefined, "deleteTask keeps historical event and clears taskId");
+});
+
+test("Store Life OS: countdowns CRUD and logFocusMinutes caps at 1440", function () {
+  const { Cal } = fresh(EMPTY);
+  const c = Cal.store.addCountdown({ title: "Thi cuối kỳ", targetDate: "2026-12-30", color: "#8b7bff" });
+  assert(c && c.title === "Thi cuối kỳ", "countdown created");
+  const c2 = Cal.store.updateCountdown(c.id, { title: "Thi tốt nghiệp", targetDate: "2027-01-10", color: "#5fe3a1" });
+  assertEqual(c2.title, "Thi tốt nghiệp");
+  assertEqual(c2.targetDate, "2027-01-10");
+  assertEqual(Cal.store.deleteCountdown(c.id), true, "countdown deleted");
+  assertEqual(Cal.store.getCountdowns().length, 0);
+
+  assertEqual(Cal.store.logFocusMinutes("2026-12-06", 25), 25, "log 25m");
+  assertEqual(Cal.store.logFocusMinutes("2026-12-06", 50), 75, "accumulate 75m");
+  assertEqual(Cal.store.logFocusMinutes("2026-12-06", 2000), 1440, "cap at 1440m/day");
+  assertEqual(Cal.store.logFocusMinutes("2026-12-06", 0), null, "reject < 1m");
+  assertEqual(Cal.store.logFocusMinutes("bad-date", 25), null, "reject invalid date");
+  assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-06"], 1440);
+});
+
+test("Store Life OS: readOnly rejection and QuotaExceededError rollback on habits/tasks/countdowns/focusMinutes", function () {
+  const roRaw = JSON.stringify({
+    schemaVersion: 99,
+    events: [],
+    settings: {
+      hiddenCategories: [],
+      habits: [{ id: "h1", title: "H1", icon: "flame", color: "#5fe3a1", createdAt: 1, updatedAt: 1 }],
+      tasks: [{ id: "t1", title: "T1", durationMin: 60, categoryId: "work", completed: false, scheduledEventId: null, createdAt: 1, updatedAt: 1 }],
+      countdowns: [{ id: "c1", title: "C1", targetDate: "2026-12-30", color: "#8b7bff", createdAt: 1, updatedAt: 1 }]
+    }
+  });
+  const ro = fresh(roRaw);
+  assertEqual(ro.Cal.store.addHabit({ title: "X" }), null, "ro addHabit");
+  assertEqual(ro.Cal.store.updateHabit("h1", { title: "Y" }), null, "ro updateHabit");
+  assertEqual(ro.Cal.store.deleteHabit("h1"), false, "ro deleteHabit");
+  assertEqual(ro.Cal.store.toggleHabitLog("h1", "2026-12-06"), null, "ro toggleHabitLog");
+  assertEqual(ro.Cal.store.addTask({ title: "X" }), null, "ro addTask");
+  assertEqual(ro.Cal.store.updateTask("t1", { title: "Y" }), null, "ro updateTask");
+  assertEqual(ro.Cal.store.deleteTask("t1"), false, "ro deleteTask");
+  assertEqual(ro.Cal.store.toggleTaskCompleted("t1"), null, "ro toggleTaskCompleted");
+  assertEqual(ro.Cal.store.scheduleTask("t1", { date: "2026-12-06", start: "09:00", end: "10:00" }), null, "ro scheduleTask");
+  assertEqual(ro.Cal.store.addCountdown({ title: "X", targetDate: "2026-12-30" }), null, "ro addCountdown");
+  assertEqual(ro.Cal.store.updateCountdown("c1", { title: "Y" }), null, "ro updateCountdown");
+  assertEqual(ro.Cal.store.deleteCountdown("c1"), false, "ro deleteCountdown");
+  assertEqual(ro.Cal.store.logFocusMinutes("2026-12-06", 25), null, "ro logFocusMinutes");
+  assertEqual(ro.Cal.store.lastSaveReason(), "readonly");
+
+  const { Cal, localStorage } = fresh(EMPTY);
+  const h = Cal.store.addHabit({ title: "Giữ nguyên" });
+  const t = Cal.store.addTask({ title: "Việc giữ nguyên" });
+  const c = Cal.store.addCountdown({ title: "Mốc giữ nguyên", targetDate: "2026-12-31" });
+  Cal.store.logFocusMinutes("2026-12-06", 30);
+
+  localStorage.quotaExceeded = true;
+  assertEqual(Cal.store.addHabit({ title: "Fail" }), null, "quota addHabit");
+  assertEqual(Cal.store.updateHabit(h.id, { title: "Fail" }), null, "quota updateHabit");
+  assertEqual(Cal.store.deleteHabit(h.id), false, "quota deleteHabit");
+  assertEqual(Cal.store.toggleHabitLog(h.id, "2026-12-06"), null, "quota toggleHabitLog");
+  assertEqual(Cal.store.addTask({ title: "Fail" }), null, "quota addTask");
+  assertEqual(Cal.store.scheduleTask(t.id, { date: "2026-12-06", start: "09:00", end: "10:00" }), null, "quota scheduleTask");
+  assertEqual(Cal.store.toggleTaskCompleted(t.id), null, "quota toggleTaskCompleted");
+  assertEqual(Cal.store.deleteTask(t.id), false, "quota deleteTask");
+  assertEqual(Cal.store.addCountdown({ title: "Fail", targetDate: "2026-12-31" }), null, "quota addCountdown");
+  assertEqual(Cal.store.deleteCountdown(c.id), false, "quota deleteCountdown");
+  assertEqual(Cal.store.logFocusMinutes("2026-12-06", 25), null, "quota logFocusMinutes");
+  assertEqual(Cal.store.lastSaveReason(), "quota");
+
+  localStorage.quotaExceeded = false;
+  assertEqual(Cal.store.getHabits().length, 1, "habits rolled back");
+  assertEqual(Cal.store.getHabits()[0].title, "Giữ nguyên", "habit title preserved");
+  assertEqual(Object.keys(Cal.store.getHabitLogs()).length, 0, "habitLogs rolled back");
+  assertEqual(Cal.store.getTasks().length, 1, "tasks rolled back");
+  assertEqual(Cal.store.getTasks()[0].completed, false, "task completed rolled back");
+  assertEqual(Cal.store.allEvents().length, 0, "scheduleTask event rolled back");
+  assertEqual(Cal.store.getCountdowns().length, 1, "countdowns rolled back");
+  assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-06"], 30, "focusMinutes rolled back");
+});
+
+test("Store Sync: applyRemoteState customCategories ordering, legacy compat, and restoreBackup preserves device-local settings", function () {
+  const { Cal } = fresh(EMPTY);
+  // Pre-seed local Life OS data and device-local prefs
+  Cal.store.setSettings({ view: "week", theme: "light", hourHeight: 60, showLunar: false, soundSfx: false, seasonMode: "winter", sidebarCollapsed: true });
+  Cal.store.setAISettings({ provider: "gemini", apiKey: "LOCAL-AI-KEY" });
+  const localH = Cal.store.addHabit({ title: "Local Habit" });
+  Cal.store.toggleHabitLog(localH.id, "2026-12-01");
+  Cal.store.addTask({ title: "Local Task" });
+  Cal.store.addCountdown({ title: "Local CD", targetDate: "2026-12-30" });
+  Cal.store.logFocusMinutes("2026-12-01", 45);
+
+  // 1. Legacy remote snapshot (no Life OS keys) preserves local Life OS data
+  const leg = Cal.store.applyRemoteState({
+    schemaVersion: 1,
+    events: [sevt("e-leg", "Legacy", 10)],
+    settings: { hiddenCategories: ["work"] }
+  });
+  assertEqual(leg.applied, true, "legacy snapshot applied");
+  assertEqual(Cal.store.getHabits().length, 1, "local habits preserved on legacy snapshot");
+  assertEqual(Cal.store.getTasks().length, 1, "local tasks preserved on legacy snapshot");
+  assertEqual(Cal.store.getCountdowns().length, 1, "local countdowns preserved on legacy snapshot");
+  assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-01"], 45, "local focus preserved on legacy snapshot");
+
+  // 2. Remote customCategories normalized BEFORE events
+  const backupKey = Cal.store.backupState();
+  const rem = Cal.store.applyRemoteState({
+    schemaVersion: 1,
+    events: [sevt("e-cust", "Custom Event", 20, { categoryId: "cat-remote-1" })],
+    settings: {
+      hiddenCategories: [],
+      customCategories: [{ id: "cat-remote-1", name: "Sức khỏe", color: "#22c55e", custom: true }],
+      habits: [],
+      habitLogs: {},
+      tasks: [],
+      countdowns: [],
+      focusMinutesByDate: {}
+    }
+  });
+  assertEqual(rem.applied, true, "remote custom category event applied");
+  assertEqual(Cal.store.allEvents()[0].categoryId, "cat-remote-1", "custom category event validated");
+  assertEqual(Cal.store.getHabits().length, 0, "explicit empty habits applied");
+
+  // 3. restoreBackup restores synced 7 keys while preserving device-local settings
+  assertEqual(Cal.store.restoreBackup(backupKey), true, "restoreBackup succeeds");
+  assertEqual(Cal.store.getHabits().length, 1, "habits restored from backup");
+  assertEqual(Cal.store.getTasks().length, 1, "tasks restored from backup");
+  assertEqual(Cal.store.getCountdowns().length, 1, "countdowns restored from backup");
+  assertEqual(Cal.store.getFocusMinutesByDate()["2026-12-01"], 45, "focusMinutes restored from backup");
+  const sAfter = Cal.store.getSettings();
+  assertEqual(sAfter.view + "|" + sAfter.theme + "|" + sAfter.hourHeight + "|" + sAfter.showLunar + "|" + sAfter.soundSfx + "|" + sAfter.seasonMode + "|" + sAfter.sidebarCollapsed,
+    "week|light|60|false|false|winter|true", "device-local settings preserved across restoreBackup");
+
+  const p = Cal.store.getSyncPayload();
+  assertEqual(Object.keys(p).sort().join(","), "events,schemaVersion,settings");
+  assertEqual(Object.keys(p.settings).sort().join(","), "countdowns,customCategories,focusMinutesByDate,habitLogs,habits,hiddenCategories,tasks");
+  assert(JSON.stringify(p).indexOf("LOCAL-AI-KEY") === -1, "AI settings excluded from sync payload");
+});
+
+// ---------- Cal.sync Life OS reactivity, reconcileInitial & mergeSettings ----------
+test("Sync Life OS: signature reactivity, reconcileInitial with 0 events + Life OS data, and mergeSettings", function () {
+  const { Cal } = fresh(EMPTY);
+  const sig0 = Cal.sync.signature(Cal.store.getSyncPayload());
+  Cal.store.setSettings({ theme: "light", view: "agenda", hourHeight: 72, showLunar: false, soundSfx: false, seasonMode: "autumn", sidebarCollapsed: true });
+  assertEqual(Cal.sync.signature(Cal.store.getSyncPayload()), sig0, "device-local settings do not change signature");
+
+  const hab = Cal.store.addHabit({ title: "Thiền" });
+  const sig1 = Cal.sync.signature(Cal.store.getSyncPayload());
+  assert(sig1 !== sig0, "addHabit changes signature");
+  Cal.store.toggleHabitLog(hab.id, "2026-12-06");
+  const sig2 = Cal.sync.signature(Cal.store.getSyncPayload());
+  assert(sig2 !== sig1, "toggleHabitLog changes signature");
+
+  // mergeSettings unit test
+  const merged = Cal.sync.mergeSettings(
+    {
+      hiddenCategories: ["work"],
+      customCategories: [{ id: "c1", name: "L", color: "#111111", custom: true }],
+      habits: [{ id: "h1", title: "L-H1", updatedAt: 200 }, { id: "h2", title: "L-H2", updatedAt: 50 }],
+      habitLogs: { "2026-12-06": ["h1"] },
+      tasks: [{ id: "t1", title: "L-T1", updatedAt: 100 }],
+      countdowns: [{ id: "cd1", title: "L-CD1", updatedAt: 100 }],
+      focusMinutesByDate: { "2026-12-06": 50, "2026-12-05": 20 }
+    },
+    {
+      hiddenCategories: ["study"],
+      customCategories: [{ id: "c1", name: "R", color: "#222222", custom: true }, { id: "c2", name: "R2", color: "#333333", custom: true }],
+      habits: [{ id: "h1", title: "R-H1", updatedAt: 100 }, { id: "h2", title: "R-H2", updatedAt: 300 }],
+      habitLogs: { "2026-12-06": ["h2"] },
+      tasks: [{ id: "t1", title: "R-T1", updatedAt: 100 }],
+      countdowns: [{ id: "cd1", title: "R-CD1", updatedAt: 200 }],
+      focusMinutesByDate: { "2026-12-06": 25, "2026-12-07": 40 }
+    }
+  );
+  assertEqual(merged.hiddenCategories.join(","), "work", "hiddenCategories keeps local");
+  assertEqual(merged.customCategories.length, 2, "customCategories union");
+  assertEqual(merged.habits.find(function (x) { return x.id === "h1"; }).title, "L-H1", "habit higher updatedAt wins");
+  assertEqual(merged.habits.find(function (x) { return x.id === "h2"; }).title, "R-H2", "habit remote higher updatedAt wins");
+  assertEqual(merged.tasks[0].title, "R-T1", "tie updatedAt -> remote wins");
+  assertEqual(merged.countdowns[0].title, "R-CD1", "countdown remote higher updatedAt wins");
+  assertEqual(merged.habitLogs["2026-12-06"].sort().join(","), "h1,h2", "habitLogs union per date");
+  assertEqual(merged.focusMinutesByDate["2026-12-06"], 50, "focusMinutes max per date");
+  assertEqual(merged.focusMinutesByDate["2026-12-07"], 40, "focusMinutes remote date kept");
+
+  // reconcileInitial: 0 events + Life OS data on local vs no remote doc -> pushes local
+  const env = syncSetup(EMPTY);
+  env.Cal.store.addHabit({ title: "Uống nước" });
+  env.backend.authCb(U1);
+  env.backend.snapCb({ exists: false, data: null, updatedAtMs: null, hasPendingWrites: false, fromCache: false });
+  assertEqual(env.backend.writes.length, 1, "pushes when 0 events but Life OS data exists");
+  assertEqual(env.backend.writes[0].payload.settings.habits.length, 1, "pushed payload includes Life OS habit");
+
+  // reconcileInitial: 0 events + local Life OS data vs remote event -> merges rather than wiping local Life OS
+  const env2 = syncSetup(EMPTY);
+  env2.Cal.store.addTask({ title: "Local Task Keep" });
+  env2.backend.authCb(U1);
+  env2.backend.snapCb(snapOf([sevt("r1", "Remote Ev", 50)], 1000));
+  assertEqual(env2.Cal.store.allEvents().length, 1, "remote event merged");
+  assertEqual(env2.Cal.store.getTasks().length, 1, "local task preserved after merge");
+  assertEqual(env2.backend.writes.length, 1, "merged state pushed");
+  assert(undoToast(env2.toasts), "undo toast created");
+});
+
+// ---------- Cal.pixelWorld ----------
+test("PixelWorld: seasons, day phases, threshold & ice helpers, multi-instance & reduced-motion snap", function () {
+  const { Cal, document } = fresh(EMPTY);
+  assertEqual(Cal.pixelWorld.getSeasonForMonth(1, "auto"), "spring");
+  assertEqual(Cal.pixelWorld.getSeasonForMonth(5, "auto"), "summer");
+  assertEqual(Cal.pixelWorld.getSeasonForMonth(8, "auto"), "autumn");
+  assertEqual(Cal.pixelWorld.getSeasonForMonth(12, "auto"), "winter");
+  assertEqual(Cal.pixelWorld.getSeasonForMonth(1, "winter"), "winter", "manual override");
+
+  const dayP = Cal.pixelWorld.getDayPhase(12);
+  assert(dayP.phase === "day" && dayP.nightFactor === 0 && dayP.windowsLit === false, "day phase");
+  const nightP = Cal.pixelWorld.getDayPhase(22);
+  assert(nightP.phase === "night" && nightP.nightFactor > 0.5 && nightP.windowsLit === true, "night phase");
+  assertEqual(Cal.pixelWorld.getDayPhase(6).phase, "dawn", "dawn phase");
+  assertEqual(Cal.pixelWorld.getDayPhase(18).phase, "dusk", "dusk phase");
+
+  assertEqual(Cal.pixelWorld.computePixelActive(0.4, 0.39), false);
+  assertEqual(Cal.pixelWorld.computePixelActive(0.4, 0.4), true);
+  assertEqual(Cal.pixelWorld.computeIceFrozen(0.1, 0, 0), false);
+  assertEqual(Cal.pixelWorld.computeIceFrozen(0.9, 0.2, 1), true);
+  assertEqual(Cal.pixelWorld.computeIceFrozen(0.2, 0.05, 0.5), true, "shore freezes first");
+  assertEqual(Cal.pixelWorld.computeIceFrozen(0.8, 0.05, 0.5), false, "center freezes later");
+
+  const c1 = document.createElement("canvas");
+  const c2 = document.createElement("canvas");
+  const s1 = Cal.pixelWorld.mount(c1, { month: 2, seasonMode: "auto", focusActive: false });
+  const s2 = Cal.pixelWorld.mount(c2, { month: 11, seasonMode: "winter", focusActive: true });
+  assertEqual(s1.getState().season, "spring", "instance 1 spring");
+  assertEqual(s2.getState().season, "winter", "instance 2 winter");
+  s1.setState({ focusActive: true });
+  assertEqual(s1.getState().focusActive, true);
+  assertEqual(s2.getState().season, "winter", "instance 2 unaffected by instance 1");
+  s1.destroy();
+  s2.destroy();
+
+  // Reduced motion snaps seasonProgress directly to 1
+  const rm = fresh(EMPTY, { reducedMotion: true });
+  const rmCanvas = rm.document.createElement("canvas");
+  const rmScene = rm.Cal.pixelWorld.mount(rmCanvas, { month: 2, seasonMode: "spring" });
+  rmScene.setState({ seasonMode: "winter" });
+  assertEqual(rmScene.getState().season, "winter");
+  assertEqual(rmScene.getState().seasonProgress, 1, "reduced-motion snaps seasonProgress to 1");
+  rmScene.destroy();
+});
+
+// ---------- Cal.audio ----------
+test("Audio: default muted, setChannelVolume clamping, and playSfx safe no-op without AudioContext", function () {
+  const { Cal } = fresh(EMPTY);
+  const st0 = Cal.audio.getState();
+  assertEqual(st0.masterEnabled, false, "master muted by default");
+  assertEqual(st0.supported, false, "no AudioContext in Node");
+
+  const st1 = Cal.audio.setChannelVolume("rain", 2.5);
+  assertEqual(st1.channels.rain, 1, "clamped upper bound 1");
+  const st2 = Cal.audio.setChannelVolume("brown", -1);
+  assertEqual(st2.channels.brown, 0, "clamped lower bound 0");
+  Cal.audio.setChannelVolume("invalid", 0.5);
+
+  // Should safely no-op without throwing
+  Cal.audio.playSfx("check");
+  Cal.audio.playSfx("drop");
+  Cal.audio.playSfx("chime");
+  Cal.audio.setMasterEnabled(true);
+  assertEqual(Cal.audio.getState().masterEnabled, true);
+  Cal.audio.setMasterEnabled(false);
+});
+
+// ---------- Cal.views (zoom, spanning bars, lunar, task checkbox, AI ghost preview) ----------
+test("Views: setHourHeight clamping + live HOUR_HEIGHT, multi-day spanning bars, lunar badges, task check, AI ghosts", function () {
+  const { Cal, document } = fresh(EMPTY);
+  assertEqual(Cal.views.setHourHeight(10), 36, "clamped min 36");
+  assertEqual(Cal.views.HOUR_HEIGHT, 36, "HOUR_HEIGHT getter live at 36");
+  assertEqual(Cal.views.setHourHeight(200), 84, "clamped max 84");
+  assertEqual(Cal.views.HOUR_HEIGHT, 84, "HOUR_HEIGHT getter live at 84");
+  assertEqual(Cal.views.setHourHeight(48), 48, "reset 48");
+
+  // Multi-day spanning bars + Lunar badges + Task checkbox in Month view
+  const cMonth = document.createElement("div");
+  const task = Cal.store.addTask({ title: "Task sự kiện", durationMin: 60, categoryId: "work" });
+  const sched = Cal.store.scheduleTask(task.id, { date: "2026-12-09", start: "10:00", end: "11:00" });
+  Cal.store.toggleTaskCompleted(task.id);
+  Cal.store.createEvent({
+    title: "Hội nghị 3 ngày",
+    date: "2026-12-07",
+    endDate: "2026-12-09",
+    allDay: true,
+    start: "00:00",
+    end: "23:59",
+    categoryId: "work"
+  });
+  const monthEvs = Cal.store.eventsInRange("2026-11-30", "2027-01-10");
+  Cal.views.renderMonth(cMonth, { currentDate: Cal.date.parseISODate("2026-12-12"), view: "month", hiddenCategories: [], showLunar: true }, monthEvs);
+
+  function hasCls(n, cls) {
+    return (n.classList && n.classList.contains(cls)) || (" " + (n.className || "") + " ").indexOf(" " + cls + " ") !== -1;
+  }
+  let cells = 0, spans = 0, spacers = 0, lunars = 0, taskChecks = 0, completedNodes = 0;
+  (function walk(n) {
+    if (!n) return;
+    if (hasCls(n, "month-cell")) cells++;
+    if (hasCls(n, "month-event-span")) spans++;
+    if (hasCls(n, "month-event-spacer")) spacers++;
+    if (hasCls(n, "month-lunar")) lunars++;
+    if (hasCls(n, "ev-check-btn")) taskChecks++;
+    if (hasCls(n, "ev-completed")) completedNodes++;
+    if (n.children) n.children.forEach(walk);
+  })(cMonth);
+  assertEqual(cells, 42, "42 month cells preserved");
+  assertEqual(spans, 1, "1 spanning bar rendered");
+  assertEqual(spacers, 2, "2 spacer slots on covered days");
+  assertEqual(lunars, 42, "42 lunar badges rendered");
+  assertEqual(taskChecks, 1, "task checkbox rendered on linked event");
+  assertEqual(completedNodes, 1, "ev-completed class applied");
+  assert(sched.event.id, "scheduled event id present");
+
+  // AI Ghost Preview blocks in Week view
+  Cal.views.setAiPreview({
+    events: [{ title: "Mới AI", date: "2026-12-08", start: "10:00", end: "11:00" }],
+    updates: [{
+      before: { title: "Dời", date: "2026-12-09", start: "09:00", end: "10:00" },
+      after: { title: "Dời", date: "2026-12-09", start: "14:00", end: "15:00" }
+    }],
+    deletes: [{ occDate: "2026-12-10", before: { title: "Xóa AI", date: "2026-12-10", start: "16:00", end: "17:00" } }]
+  });
+  const cWeek = document.createElement("div");
+  Cal.views.renderWeek(cWeek, { currentDate: Cal.date.parseISODate("2026-12-08"), view: "week", hiddenCategories: [] }, []);
+  let gNew = 0, gBefore = 0, gAfter = 0, gDel = 0;
+  (function walk(n) {
+    if (!n) return;
+    if (hasCls(n, "tg-ghost-ai-new")) gNew++;
+    if (hasCls(n, "tg-ghost-ai-before")) gBefore++;
+    if (hasCls(n, "tg-ghost-ai-after")) gAfter++;
+    if (hasCls(n, "tg-ghost-ai-del")) gDel++;
+    if (n.children) n.children.forEach(walk);
+  })(cWeek);
+  assertEqual(gNew + "|" + gBefore + "|" + gAfter + "|" + gDel, "1|1|1|1", "all 4 AI ghost classes rendered");
+  Cal.views.setAiPreview(null);
+
+  // Verify el.closest() stub & documentElement in helpers
+  const dlg = document.createElement("div");
+  dlg.setAttribute("role", "dialog");
+  const inner = document.createElement("span");
+  dlg.appendChild(inner);
+  assertEqual(inner.closest("button, a, input, textarea, select, [role='dialog']"), dlg, "closest matches [role='dialog']");
+  assert(document.documentElement && document.documentElement.classList && document.documentElement.dataset && document.documentElement.style, "documentElement stub complete");
+});
+
+// ---------- Cal.analytics ----------
+test("Analytics: computeYearHeatmapData (365/366 days, buckets) and computeCategoryBreakdown", function () {
+  const { Cal } = fresh(EMPTY);
+  const habits = [{ id: "h1", title: "H1" }, { id: "h2", title: "H2" }];
+  const logs = { "2026-03-01": ["h1", "h2"], "2026-03-02": ["h1"] };
+  const focus = { "2026-03-01": 100 }; // floor(100/25) = 4
+  const events = [
+    { id: "e1", title: "Work", date: "2026-03-01", start: "09:00", end: "11:00", categoryId: "work" }, // 120m
+    { id: "e2", title: "AllDay", date: "2026-03-02", start: "00:00", end: "23:59", allDay: true, categoryId: "personal" }, // 480m
+    { id: "e3", title: "Hidden", date: "2026-03-02", start: "12:00", end: "14:00", categoryId: "study" },
+    { id: "e4", title: "Overnight", date: "2026-03-03", endDate: "2026-03-04", start: "22:00", end: "02:00", categoryId: "work" } // 120 + 120 = 240m
+  ];
+  const hm2026 = Cal.analytics.computeYearHeatmapData(2026, events, habits, logs, focus, "2026-03-05");
+  assertEqual(hm2026.length, 365, "2026 has 365 days");
+  const hm2024 = Cal.analytics.computeYearHeatmapData(2024, [], [], {}, {}, "2024-03-05");
+  assertEqual(hm2024.length, 366, "2024 leap year has 366 days");
+
+  const mar1 = hm2026.find(function (d) { return d.iso === "2026-03-01"; });
+  // 1 event*2 + 2 habits*2 + floor(100/25)=4 => 10 => level 4
+  assertEqual(mar1.score, 10, "mar1 score");
+  assertEqual(mar1.level, 4, "mar1 level 4");
+  const mar2 = hm2026.find(function (d) { return d.iso === "2026-03-02"; });
+  // 2 events*2 + 1 habit*2 + 0 => 6 => level 3
+  assertEqual(mar2.score, 6, "mar2 score");
+  assertEqual(mar2.level, 3, "mar2 level 3");
+
+  const bd = Cal.analytics.computeCategoryBreakdown(events, Cal.store.getCategories(), ["study"]);
+  assertEqual(bd.length, 2, "hidden study excluded");
+  assertEqual(bd[0].id, "personal", "personal 480m sorted first");
+  assertEqual(bd[0].minutes, 480);
+  assertEqual(bd[1].id, "work", "work timed + overnight = 360m");
+  assertEqual(bd[1].minutes, 360);
+});
+
+// ---------- Cal.habits & Cal.cmdk ----------
+test("Habits & CmdK: computeStreak fallback to yesterday, formatDaysLeft, parseQuickDate", function () {
+  const { Cal } = fresh(EMPTY);
+  const logs = { "2026-12-04": ["h1"], "2026-12-05": ["h1"] };
+  assertEqual(Cal.habits.computeStreak("h1", logs, "2026-12-06"), 2, "today unchecked falls back to yesterday streak");
+  logs["2026-12-06"] = ["h1"];
+  assertEqual(Cal.habits.computeStreak("h1", logs, "2026-12-06"), 3, "today checked increments streak");
+
+  assertEqual(Cal.habits.formatDaysLeft("2026-12-06", "2026-12-06"), "Hôm nay!");
+  assertEqual(Cal.habits.formatDaysLeft("2026-12-10", "2026-12-06"), "Còn 4 ngày");
+  assertEqual(Cal.habits.formatDaysLeft("2026-12-03", "2026-12-06"), "Đã qua 3 ngày");
+
+  assertEqual(Cal.cmdk.parseQuickDate("hôm nay", "2026-12-06").iso, "2026-12-06");
+  assertEqual(Cal.cmdk.parseQuickDate("mai", "2026-12-06").iso, "2026-12-07");
+  assertEqual(Cal.cmdk.parseQuickDate("tháng 9", "2026-12-06").iso, "2026-09-01");
+  assertEqual(Cal.cmdk.parseQuickDate("25/12", "2026-12-06").iso, "2026-12-25");
+  assertEqual(Cal.cmdk.parseQuickDate("2026-12-25", "2026-12-06").iso, "2026-12-25");
+});
+
+// ---------- Cal.ai Stage 3/5 upgrades ----------
+test("AI: custom categories, allDay defaults, overnight endDate, yearly+count, tasks/countdowns applyOps+undo, multimodal content", function () {
+  const { Cal } = fresh(EMPTY);
+  const custom = Cal.store.addCategory({ name: "Sức khỏe", color: "#22c55e" });
+  assert(Cal.ai.buildContext(NOW).prompt.indexOf(custom.id) !== -1, "custom category listed in prompt");
+
+  const r = Cal.ai.normalizeResponse(JSON.stringify({
+    reply: "OK",
+    events: [
+      { title: "Nghỉ lễ", date: "2026-12-25", allDay: true, categoryId: custom.id },
+      { title: "Ca đêm", date: "2026-12-10", endDate: "2026-12-11", start: "22:00", end: "02:00", categoryId: "work" },
+      { title: "Sinh nhật", date: "2026-12-12", start: "19:00", end: "21:00", recurrence: { freq: "yearly", interval: 1, count: 3 } }
+    ],
+    tasks: [{ title: "Mua quà", durationMin: 45, categoryId: custom.id }],
+    countdowns: [{ title: "Tết 2027", targetDate: "2027-02-06", color: "#f472b6" }]
+  }));
+  assertEqual(r.events.length, 3, "3 events normalized");
+  assertEqual(r.events[0].categoryId, custom.id, "custom category accepted");
+  assertEqual(r.events[0].start + "-" + r.events[0].end, "00:00-23:59", "allDay defaults");
+  assertEqual(r.events[1].start + "-" + r.events[1].end, "22:00-02:00", "overnight preserved when endDate > date");
+  assertEqual(r.events[2].recurrence.freq, "yearly", "yearly freq valid");
+  assertEqual(r.events[2].recurrence.count, 3, "count preserved");
+  assertEqual(r.tasks.length, 1, "1 task normalized");
+  assertEqual(r.countdowns.length, 1, "1 countdown normalized");
+  assertEqual(r.total, 5, "total includes tasks + countdowns");
+
+  // Overnight multi-day conflict detection on second day
+  Cal.store.createEvent({ title: "Họp sáng", date: "2026-12-11", start: "01:00", end: "03:00", categoryId: "work" });
+  const conf = Cal.ai.findConflicts([r.events[1]]);
+  assert(conf[0].some(function (c) { return c.date === "2026-12-11" && c.title === "Họp sáng"; }), "overnight conflict detected on endDate");
+
+  // applyOps creates events + tasks + countdowns and restoreBackup undoes all of them
+  const out = Cal.ai.applyOps(r);
+  assertEqual(out.created, 3);
+  assertEqual(out.tasksCreated, 1);
+  assertEqual(out.countdownsCreated, 1);
+  assertEqual(Cal.store.getTasks().length, 1);
+  assertEqual(Cal.store.getCountdowns().length, 1);
+  assert(Cal.store.restoreBackup(out.backupKey) === true, "undo AI applyOps");
+  assertEqual(Cal.store.getTasks().length, 0, "tasks rolled back on undo");
+  assertEqual(Cal.store.getCountdowns().length, 0, "countdowns rolled back on undo");
+
+  // Multimodal buildUserMessageContent
+  assertEqual(Cal.ai.buildUserMessageContent("chỉ text", null), "chỉ text", "text-only string");
+  const mm = Cal.ai.buildUserMessageContent("", "data:image/png;base64,AAA");
+  assert(Array.isArray(mm) && mm.length === 2 && mm[0].type === "text" && mm[1].type === "image_url" && mm[1].image_url.url === "data:image/png;base64,AAA", "multimodal array");
+});
+
+// ---------- Gate 2 Regression Tests ----------
+test("Gate 2 regression: excludeOccurrence and unexcludeOccurrence in readOnly mode set lastSaveReason='readonly'", function () {
+  const raw = JSON.stringify({
+    schemaVersion: 99,
+    events: [{
+      id: "x",
+      title: "Daily",
+      date: "2026-12-01",
+      start: "09:00",
+      end: "10:00",
+      categoryId: "work",
+      description: "",
+      createdAt: 1,
+      updatedAt: 1,
+      recurrence: { freq: "daily", interval: 1, until: "2026-12-05", exdates: ["2026-12-03"] }
+    }],
+    settings: { hiddenCategories: [], sidebarCollapsed: false }
+  });
+  const ro1 = fresh(raw);
+  assertEqual(ro1.Cal.store.excludeOccurrence("x", "2026-12-02"), false, "excludeOccurrence returns false in readOnly");
+  assertEqual(ro1.Cal.store.saveError(), true, "saveError true after excludeOccurrence in readOnly");
+  assertEqual(ro1.Cal.store.lastSaveReason(), "readonly", "lastSaveReason is readonly after excludeOccurrence");
+  assertEqual(ro1.Cal.store.allEvents()[0].recurrence.exdates.join(","), "2026-12-03", "exdates unchanged");
+
+  const ro2 = fresh(raw);
+  assertEqual(ro2.Cal.store.unexcludeOccurrence("x", "2026-12-03"), false, "unexcludeOccurrence returns false in readOnly");
+  assertEqual(ro2.Cal.store.saveError(), true, "saveError true after unexcludeOccurrence in readOnly");
+  assertEqual(ro2.Cal.store.lastSaveReason(), "readonly", "lastSaveReason is readonly after unexcludeOccurrence");
+  assertEqual(ro2.Cal.store.allEvents()[0].recurrence.exdates.join(","), "2026-12-03", "exdates unchanged");
+});
+
+test("Gate 2 regression: scheduleTask rolls back task atomically on invalid event and supports overnight endDate", function () {
+  const { Cal } = fresh(EMPTY);
+  const task = Cal.store.addTask({ title: "Original Task", durationMin: 60, categoryId: "personal" });
+  assert(task !== null, "task created");
+
+  // Invalid same-day end <= start must fail and roll back task.title atomically
+  const failed = Cal.store.scheduleTask(task.id, {
+    date: "2026-12-26",
+    start: "10:00",
+    end: "09:00",
+    title: "ShouldRollback"
+  });
+  assertEqual(failed, null, "scheduleTask rejects invalid same-day end <= start");
+  const afterFail = Cal.store.getTasks()[0];
+  assertEqual(afterFail.title, "Original Task", "task.title rolled back atomically");
+  assertEqual(afterFail.scheduledEventId, null, "scheduledEventId stays null");
+  assertEqual(Cal.store.allEvents().length, 0, "no event created on rollback");
+
+  // Valid overnight scheduleTask with endDate > date succeeds atomically
+  const ok = Cal.store.scheduleTask(task.id, {
+    date: "2026-12-26",
+    endDate: "2026-12-27",
+    start: "22:00",
+    end: "06:00",
+    title: "Overnight Task",
+    categoryId: "work"
+  });
+  assert(ok !== null && ok.event && ok.task, "overnight scheduleTask succeeds");
+  assertEqual(ok.event.taskId, task.id, "overnight event linked to taskId");
+  assertEqual(ok.event.date, "2026-12-26");
+  assertEqual(ok.event.endDate, "2026-12-27");
+  assertEqual(ok.event.start, "22:00");
+  assertEqual(ok.event.end, "06:00");
+  assertEqual(ok.event.categoryId, "work");
+  assertEqual(ok.task.title, "Overnight Task", "task title updated atomically");
+  assertEqual(ok.task.categoryId, "work", "task categoryId updated atomically");
+  assertEqual(ok.task.scheduledEventId, ok.event.id, "task.scheduledEventId linked");
+  const expanded = Cal.store.eventsInRange("2026-12-26", "2026-12-27");
+  assertEqual(expanded.length, 2, "overnight event expands across both days");
 });
 
 Promise.all(pendingAsync).then(function () {

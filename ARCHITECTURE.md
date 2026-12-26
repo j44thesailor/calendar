@@ -1,162 +1,183 @@
-# Architecture
+# Architecture — Sanctuary: Living Pixel Life OS
 
 ## Module map and dependency direction
-- `js/date.js` — pure date helpers. No dependencies. Exposes `Cal.date`.
-- `js/store.js` — sole localStorage access. Depends on `Cal.date`. Exposes `Cal.store`.
-- `js/calendar-views.js` — pure render functions. Depends on `Cal.date`, `Cal.store.CATEGORIES`. Exposes `Cal.views`.
-- `js/toast.js` — toast UI. No dependencies. Exposes `Cal.toast`.
-- `js/modal.js` — modal UI. Depends on `Cal.store`, `Cal.date`, `Cal.toast`. Exposes `Cal.modal` (incl. openImport).
-- `js/pickers.js` — custom form controls (date, time, select). Depends on `Cal.date`. Exposes `Cal.pickers`.
-- `js/interactions.js` — pointer drag logic for create/move/resize. Depends on `Cal.date`, `Cal.views.HOUR_HEIGHT`, `Cal.store.CATEGORIES`, `Cal.modal`. Exposes `Cal.interactions`.
-- `js/ai.js` — trợ lý AI (logic, không DOM): dựng prompt, gọi LLM (OpenAI-compatible `POST {baseUrl}/chat/completions`), parse + validate JSON, phát hiện trùng lịch. Depends on `Cal.date`, `Cal.store`. Exposes `Cal.ai`.
-- `js/ai-ui.js` — ô chat `#ai-form`, bảng xem trước/xác nhận `#ai-panel`, form cài đặt API key. Depends on `Cal.ai`, `Cal.store`, `Cal.date`, `Cal.toast`. Exposes `Cal.aiUI` (`init({onNavigate})`).
-- `js/firebase-config.js` — đặt `Cal.firebaseConfig` (công khai theo thiết kế). Thiếu file/rỗng → app chạy chưa đăng nhập, nút đăng nhập ẩn.
-- `js/sync-core.js` — logic đồng bộ THUẦN (không import Firebase, test được với backend giả). Depends on `Cal.store` (+ `Cal.toast` khi hiện thông báo). Exposes `Cal.sync` (`init`, `signIn`, `signOut`, `getStatus`, `getInfo`, `subscribe`, `attachBackend`, `setUnavailable`, `setOnline`, `createController`, `mergeEvents`, `signature`).
-- `js/sync.js` — `<script type="module">`: nạp Firebase (app/auth/firestore) từ `https://www.gstatic.com/firebasejs/12.11.0/` bằng `import()` trong try/catch, dựng backend và gọi `Cal.sync.attachBackend`. Lỗi nạp → `Cal.sync.setUnavailable`, app vẫn chạy.
-- `js/sync-ui.js` — nút tài khoản `#btn-account` + menu `#account-menu` (Đăng xuất) + chỉ báo `#status-sync`. Depends on `Cal.sync`, `Cal.toast`. Exposes `Cal.syncUI` (`init`).
-- `js/app.js` — UI state, listeners, wiring. Depends on all above.
+All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.Cal || {}`, loaded in exact `index.html` order with `defer` (except `js/sync.js`, loaded as `<script type="module">`):
 
-Dependency direction: date ← store ← views/modal/pickers ← interactions ← ai ← ai-ui ← sync-core ← sync-ui ← app (sync.js là module độc lập, chỉ giao tiếp qua `Cal.sync`).
+| Order | File | Global | Allowed Dependencies | Responsibility |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `js/date.js` | `Cal.date` | None | Pure date/time helpers (`parseISODate`, `addDays`, `addMonths`, `addYears`, `startOfWeek`, `yToMinutes`, `snapMinutes`, `toTime`, `daysBetween`). |
+| 2 | `js/lunar.js` | `Cal.lunar` | None | Offline Vietnamese Lunar Calendar (Ho Ngoc Duc GMT+7 algorithm): `solarToLunar`, `fromISODate`, `formatShort`, `formatFull`, `getHoliday`. |
+| 3 | `js/icons.js` | `Cal.icons` | None | 16×16 crisp pixel SVG icon registry (`viewBox="0 0 16 16"`, integer `<rect>` primitives): `svg`, `renderInto`, `has`, `list`. |
+| 4 | `js/store.js` | `Cal.store` | `Cal.date` | Sole `localStorage` access (`calendar.v1`, `calendar.v1.ai`, `calendar.v1.sync`, `calendar.v1.backup.*`), validation, recurrence expansion, Life OS state, sync payload/restore, rollback & read-only guards. |
+| 5 | `js/audio.js` | `Cal.audio` | `Cal.store` (optional guard) | Procedural Web Audio API soundscapes (`rain`, `campfire`, `brown`), muted by default, plus micro-SFX (`check`, `drop`, `chime`). |
+| 6 | `js/pixel-world.js` | `Cal.pixelWorld` | `Cal.date` (optional) | `208×104` Living Pixel Sanctuary Canvas 2D engine, 4-season & day/night helpers, multi-instance scene controllers. |
+| 7 | `js/calendar-views.js` | `Cal.views` | `Cal.date`, `Cal.store`, `Cal.lunar` (optional guard), `Cal.icons` (optional guard) | Pure DOM renderers (`renderMonth`, `renderWeek`, `renderDay`, `renderAgenda`, `renderSearchResults`, `renderMiniCal`), dynamic zoom (`getHourHeight`/`setHourHeight`/`HOUR_HEIGHT`), AI ghost preview (`setAiPreview`/`getAiPreview`). |
+| 8 | `js/pickers.js` | `Cal.pickers` | `Cal.date`, `Cal.icons` (optional guard) | Custom accessible popovers (`createDatePicker`, `createTimePicker`, `createSelect`). |
+| 9 | `js/modal.js` | `Cal.modal` | `Cal.store`, `Cal.date`, `Cal.toast`, `Cal.pickers`, `Cal.lunar` (optional guard) | Modal UI (`openNew`, `openView`, `openQuick`, `openImport`, `openShortcuts`, `openAddCategory`, `close`) with focus trap & ARIA. |
+| 10 | `js/interactions.js` | `Cal.interactions` | `Cal.date`, `Cal.views`, `Cal.store`, `Cal.modal`, `Cal.toast`, `Cal.tasks` (optional guard), `Cal.audio` (optional guard) | Pointer drag create/move/resize, touch long-press, `Ctrl/Cmd + Wheel` timeline zoom, and Task-to-Timeblock drag-and-drop. |
+| 11 | `js/toast.js` | `Cal.toast` | None | Toast notifications with optional Undo action button. |
+| 12 | `js/habits.js` | `Cal.habits` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Habits & Countdowns UI, CRUD modals, `computeStreak`, `formatDaysLeft`. |
+| 13 | `js/tasks.js` | `Cal.tasks` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Task Inbox quick-add form, draggable `.task-item` payload (`getActiveDragPayload`/`clearActiveDragPayload`), mobile quick-schedule button. |
+| 14 | `js/analytics.js` | `Cal.analytics` | `Cal.store`, `Cal.date`, `Cal.icons` | `view === "analytics"` renderer, `computeYearHeatmapData` (365/366-day pixel grid), `computeCategoryBreakdown`. |
+| 15 | `js/focus.js` | `Cal.focus` | `Cal.store`, `Cal.date`, `Cal.pixelWorld`, `Cal.audio`, `Cal.icons`, `Cal.toast` | Full-screen Zen Focus Mode (`#focus-overlay`), expanded campfire Pixel Sanctuary, `25p`/`50p`/event-linked timer, soundscape mixer, quick notes. |
+| 16 | `js/ai.js` | `Cal.ai` | `Cal.date`, `Cal.store` | AI Time Architect logic (no DOM): prompt context (`buildContext`), OpenAI-compatible `chat()`, multimodal message builder, validation, conflict detection, atomic `applyOps()`. |
+| 17 | `js/ai-ui.js` | `Cal.aiUI` | `Cal.ai`, `Cal.store`, `Cal.date`, `Cal.views` (optional guard), `Cal.toast`, `Cal.icons` | `#ai-dock` chat form, preview/confirm panel, Ghost Preview sync with `Cal.views`, image paste/upload (`<= 4MB`), `vi-VN` speech recognition, API settings modal. |
+| 18 | `js/cmdk.js` | `Cal.cmdk` | `Cal.store`, `Cal.date`, `Cal.icons` | Global `Ctrl+K`/`Cmd+K` Command Palette (`init(hooks)`, `open`, `close`, `toggle`, `isOpen`, `parseQuickDate`). |
+| 19 | `js/firebase-config.js` | `Cal.firebaseConfig` | None | Public Firebase web config object. Missing/empty → app runs signed-out without sync UI errors. |
+| 20 | `js/sync-core.js` | `Cal.sync` | `Cal.store`, `Cal.toast` (optional) | Pure sync engine (backend-agnostic, testable in Node): `signature`, `mergeEvents`, `mergeSettings`, `createController`, `reconcileInitial`, offline retry & size checks. |
+| 21 | `js/sync-ui.js` | `Cal.syncUI` | `Cal.sync`, `Cal.toast`, `Cal.icons` | Header account button `#btn-account`, menu `#account-menu`, status indicator `#status-sync` with crisp pixel SVG icons. |
+| 22 | `js/app.js` | — | Orchestrates all `Cal.*` modules | UI state (`currentDate`, `searchQuery`), theme/season/lunar wiring, keyboard shortcuts, sidebar & navigation handlers, `renderAll()`. |
+| 23 | `js/sync.js` | — | Attaches to `Cal.sync` (`<script type="module">`) | Dynamically imports Firebase 12.11.0 (App/Auth/Firestore) from `gstatic` CDN in `try/catch`, builds backend and calls `Cal.sync.attachBackend`. Failure → `Cal.sync.setUnavailable`. |
+
+**Unidirectional dependency rules**:
+- Pure engines (`date`, `lunar`, `icons`, `toast`, `firebase-config`) have zero dependencies.
+- `store` depends only on `date`.
+- Every module accessing optional siblings (e.g., `Cal.audio`, `Cal.lunar`, `Cal.icons`, `Cal.views`, `Cal.tasks`) guards them (`if (Cal.audio && Cal.audio.playSfx) ...`) so isolated unit tests in Node `vm` remain resilient.
+- `app.js` wires modules together via callbacks/hooks (`Cal.cmdk.init(hooks)`, `Cal.aiUI.init(hooks)`, `Cal.habits.init(hooks)`, `Cal.tasks.init(hooks)`) instead of downward imports.
 
 ## Data flow
-action (user) → Cal.store mutation → save() → notify() → subscribers (app renderAll) → views render into DOM.
+`action (user / AI applyOps / drag-drop) → Cal.store mutation (readOnly & snapshot rollback guard) → save() → notify(source) → subscribers (app renderAll, sync-core dirty check) → pure views/widgets render into DOM`
 
-## Trợ lý AI xếp lịch (nhắn tiếng người → sự kiện)
-- Flow: nhập vào `#ai-input` → `Cal.ai.plan(text, history, now, settings)` → `chat()` gọi LLM → `normalizeResponse()` → `findConflicts()` → `ai-ui` hiện **xem trước** (kèm cảnh báo trùng + câu giả định của AI) → người dùng bấm "Thêm N sự kiện"/"Áp dụng N thay đổi" → `Cal.ai.applyOps(result)` → toast "Hoàn tác" (`store.restoreBackup(backupKey)`, backup lấy ngay trước khi áp dụng nên hoàn tác cả lượt). AI KHÔNG bao giờ ghi thẳng vào store.
-- Prompt (`buildContext(now)` → `{prompt, refs}`; `buildSystemPrompt` là wrapper trả `prompt`): giờ hiện tại, **bảng 15 ngày tới** (ngày ↔ thứ ↔ weekday JS) để AI không tự tính thứ, lịch hiện có từ 7 ngày trước đến 21 ngày tới (mỗi lần xuất hiện 1 dòng `#N | ngày giờ | tiêu đề [| ↻ recurring]`, gộp xuống 1 dòng, tối đa 120) để né trùng và tự chọn khung giờ trống khi người dùng không nói giờ, quy ước giờ Việt ("4 giờ" = 16:00), "mai/mốt/thứ N", lặp "mỗi thứ N" → `recurrence.weekly + byWeekdays`.
-- Đầu ra bắt buộc: `{"reply", "events": [mới], "updates": [{ref, scope, changes}], "deletes": [{ref, scope}]}`. Không có thay đổi nào + `reply` = câu hỏi làm rõ (giữ `history` tối đa 6 tin để trả lời tiếp).
-- Validate phía client (`normalizeEvent`): bỏ event hỏng, `end` thiếu/≤`start` → +60', category lạ → `personal`, weekly: `date` dời tới thứ khớp `byWeekdays`, `until` < `date` bị bỏ, tối đa 30 event/lần, rồi qua `store.validateEvent`. Tiêu đề chỉ render bằng `textContent`.
-- Cài đặt AI (provider/baseUrl/model/apiKey) lưu ở key riêng `calendar.v1.ai` qua `Cal.store.getAISettings/setAISettings` — KHÔNG nằm trong `state`, không bị export/import/replace đụng tới. Preset: Gemini (`.../v1beta/openai`, model `gemini-flash-latest`), OpenRouter (`openrouter/free`), tùy chỉnh. Key nằm trong localStorage của trình duyệt (app không có backend).
-- `Cal.store.expandEventInRange` được export để kiểm tra trùng với chuỗi lặp (56 ngày đầu).
-- **Sửa/dời/xóa sự kiện có sẵn**: AI tham chiếu sự kiện bằng `#N` (bảng `refs: {"#N": {id, date}}` do `buildContext` tạo, `date` = ngày của lần xuất hiện), KHÔNG chép UUID; ref lạ/bịa bị loại. `scope`: sự kiện không lặp luôn `series`; lịch lặp mặc định `occurrence`.
-  - `occurrence`: tạo sự kiện lẻ mới + `excludeOccurrence` (xóa: chỉ `excludeOccurrence`).
-  - `following` (từ buổi này trở đi): chuỗi cũ nhận `recurrence.until = hôm trước`, tạo chuỗi mới từ ngày đó (đổi thứ/tần suất dùng cái này, kèm `changes.recurrence`); nếu là buổi đầu tiên thì sửa/xóa thẳng chuỗi. `series`: chỉ đổi title/giờ/category/description, bỏ qua đổi ngày/lặp.
-  - `planWrites(op, master)` là kế hoạch ghi thuần (create / update / exclude / delete), dùng cho cả validate (`writesValid`) lẫn `applyOps`; tạo mới luôn chạy TRƯỚC phần phá hủy và được dọn nếu bước sau lỗi. Khi áp dụng, master được đọc lại từ store (sự kiện đã biến mất → tính `failed`, các thao tác khác vẫn chạy).
-  - Đổi giờ bắt đầu mà không nói giờ kết thúc → giữ thời lượng. Cảnh báo trùng lịch của bản sửa bỏ qua chính sự kiện đang sửa (`findConflicts(events, ignoreIds)`).
-  - Giới hạn: chỉ sửa/xóa được sự kiện nằm trong cửa sổ 7 ngày trước → 21 ngày sau; xóa không có tombstone riêng cho đồng bộ (xem phần đồng bộ).
-- Lỗi được phân loại qua `err.code`: `no_key`, `no_config`, `auth`, `rate`, `model`, `http`, `network`, `timeout`, `empty`, `bad_format`.
-- DOM: `#ai-dock` (giữa `#view-container` và `#status-bar`) chứa `#ai-panel` + `#ai-form`. Toast đặt `bottom: 110px` để không che ô chat.
+---
 
-## Đồng bộ đám mây (Firebase Auth + Firestore)
-- **Phạm vi**: chỉ Auth (Google) + Firestore. Không Analytics/Hosting/Storage, không npm/bundler. Firestore Security Rules ở `firestore.rules` (publish thủ công, xem README).
-- **Mô hình dữ liệu**: một tài liệu mỗi người dùng: `users/{uid}/calendar/state` = `{ events: [...], settings: { hiddenCategories }, schemaVersion, updatedAt: serverTimestamp }`. Rules chỉ cho chủ sở hữu đọc/ghi đúng tài liệu này, kiểm tra `events is list`, `schemaVersion is int`, `updatedAt == request.time`, và từ chối mọi đường dẫn khác. KHÔNG đẩy: cài đặt AI (`calendar.v1.ai`), `sidebarCollapsed`, `view`. Nguồn payload duy nhất: `Cal.store.getSyncPayload()` (whitelist + chỉ sự kiện qua `validateEvent`).
-- **API mới của store** (store vẫn không biết gì về Firebase): `applyRemoteState(state)` (validate như `importEvents`: cắt độ dài, bỏ bản ghi hỏng, khử trùng id; từ chối khi chỉ đọc / `schemaVersion` mới hơn / toàn bản ghi hỏng; lưu rồi `notify("remote")`), `getSyncPayload()`, `backupState()`/`restoreBackup(key)` (dùng cơ chế backup `calendar.v1.backup.*` có sẵn), `getSyncMeta()`/`setSyncMeta()`, `isPristineSeed()`. `notify(source)` truyền thêm nguồn cho subscriber: `undefined` = cục bộ, `"remote"` = từ đám mây, `"storage"` = tab khác; `sync-core` bỏ qua `"remote"` và `"storage"` → không có vòng lặp echo.
-- **Key localStorage riêng `calendar.v1.sync`** (chỉ store.js đọc/ghi): `{ uid, lastRemoteMs, dirty, pristineSeed }`. Không chứa dữ liệu lịch. `dirty` giữ qua lần tải lại để thay đổi làm offline vẫn được đẩy sau đó; `pristineSeed` = dữ liệu chỉ là sự kiện mẫu tự sinh.
-- **Luồng đẩy (local → cloud)**: store `notify()` → so `signature` (JSON chuẩn hóa events+hiddenCategories) với trạng thái đã đồng bộ; khác thì `dirty` → debounce 1s → `writeDoc` cả tài liệu. Chỉ 1 lần ghi cùng lúc; thay đổi thêm trong lúc ghi được đẩy sau khi được xác nhận. Lỗi mạng: thử lại 5s/15s/60s hoặc ngay khi sự kiện `online`; `permission-denied` không thử lại. Quá ~800 KB cảnh báo; quá ~950 KB từ chối ghi.
-- **Luồng nhận (cloud → local)**: `onSnapshot`; bỏ qua snapshot `hasPendingWrites` (echo của chính mình) và `fromCache`; bỏ qua nếu `updatedAt` cũ hơn mốc đã biết; bỏ qua nếu nội dung trùng bản vừa đẩy; bỏ qua nếu đang có thay đổi cục bộ chưa đẩy (last-write-wins); còn lại → `applyRemoteState`. Dữ liệu không hợp lệ → bỏ qua + toast cảnh báo + trạng thái lỗi; `schemaVersion` đám mây mới hơn → tạm dừng, không ghi.
-- **Đối chiếu sau khi đăng nhập** (snapshot máy chủ đầu tiên): (1) tài khoản khác với tài khoản đã gắn với máy → sao lưu, thay bằng dữ liệu tài khoản mới (không trộn); (2) đám mây chưa có tài liệu → đẩy dữ liệu máy (trừ khi chỉ có dữ liệu mẫu); (3) cùng tài khoản: không `dirty` → nhận bản đám mây; `dirty` và đám mây chưa đổi từ lần sync cuối → đẩy; cả hai cùng đổi → gộp; (4) lần đầu trên máy: máy trống/chỉ dữ liệu mẫu → nhận đám mây; đám mây rỗng → đẩy; hai bên khác nhau → **gộp theo `id`, `updatedAt` mới hơn thắng (bằng nhau → bản đám mây)**, sao lưu bản trên máy, đẩy bản gộp, toast "Hoàn tác" (khôi phục bản trên máy; vì đó là thay đổi cục bộ nên đám mây cũng được cập nhật theo).
-- **Chế độ chỉ đọc**: `isReadOnly()` → không đăng ký lắng nghe, không ghi, `applyRemoteState` từ chối.
-- **Trạng thái** (`Cal.sync.getStatus()`): `signed-out | syncing | synced | offline | error`; `getInfo()` thêm `message`, `available`, `configured`, `user`. `#status-sync` hiện ✓/⟳/⚠.
-- **Đăng nhập**: `signInWithPopup`; nếu `auth/popup-blocked` hoặc môi trường không hỗ trợ → `signInWithRedirect`. Lưu ý: redirect có thể không chạy trên trình duyệt chặn lưu trữ bên thứ ba vì `authDomain` (`*.firebaseapp.com`) khác tên miền GitHub Pages.
-- **Giới hạn đã biết**: last-write-wins theo cả tài liệu; xóa không có tombstone (sự kiện đã xóa có thể sống lại khi gộp/khi hai bên cùng đổi); `updatedAt` theo đồng hồ thiết bị; toàn bộ lịch trong 1 tài liệu (<1 MiB); thay đổi từ xa đến khi máy này có thay đổi chưa đẩy sẽ bị ghi đè bởi bản của máy này; đăng xuất không xóa lịch trên máy.
-- **Thêm trường vào sự kiện**: ngoài các bước ở "Guides", không cần sửa gì ở sync (payload là sự kiện đã validate); khi tăng `schemaVersion` hãy cập nhật `firestore.rules` nếu đổi cấu trúc cấp cao.
+## Data schema & Sync
 
-## Chuyển tháng (view Tháng & mini-calendar)
-- `app.js monthStepDate(from, delta)`: `addMonths` rồi đặt `currentDate` về **ngày 1** của tháng đích (hoặc về **hôm nay** nếu tháng đích là tháng hiện tại) → tránh trôi ngày 31/1 → 28/2 → 28/3. Dùng cho `stepView` (view Tháng) và nút ‹ › của mini-calendar.
+### `localStorage` Schema (`calendar.v1`, `schemaVersion: 1`)
+```js
+{
+  schemaVersion: 1,
+  events: Event[],
+  settings: {
+    // --- SYNCED FIELDS (included in Cal.store.getSyncPayload().settings) ---
+    hiddenCategories: string[],                        // default []
+    customCategories: CustomCategory[],                // default []
+    habits: Habit[],                                   // default []
+    habitLogs: { [isoDate: string]: string[] },        // default {}
+    tasks: Task[],                                     // default []
+    countdowns: Countdown[],                           // default []
+    focusMinutesByDate: { [isoDate: string]: number }, // default {}
 
-## Xử lý lỗi lưu (quota / chỉ đọc)
-- Mọi hàm mutate (`createEvent`, `updateEvent`, `deleteEvent`, `excludeOccurrence`, `unexcludeOccurrence`, `restoreEvent`, `importEvents`, `setSettings`, `setHiddenCategories`, `setSidebarCollapsed`) chụp snapshot trạng thái (`state.events` và `state.settings`) qua `JSON.parse(JSON.stringify(state))` trước khi sửa. Nếu `save()` trả `false` → khôi phục snapshot, KHÔNG `notify()`, trả giá trị thất bại (`null` / `false`).
-- `restoreEvent(ev)`: kiểm tra `validateEvent(ev)`, trả `false` nếu id đã tồn tại trong `state.events`, ngược lại push sự kiện vào `state.events`, `save()`, `notify()`, trả `true`. Tất cả hàm mutate trả thất bại và không đổi `state` khi `isReadOnly() === true`.
-- `unexcludeOccurrence(masterId, isoDate)`: gỡ `isoDate` khỏi `recurrence.exdates` của master event, `save()`, `notify()`; trả `false` nếu master không tồn tại, không lặp, hoặc ngày không có trong `exdates`.
-- `save()` phân biệt lỗi: `readOnly` → `lastReason = "readonly"`; ném `QuotaExceededError` → `"quota"`; khác → `"other"`; lưu thành công → `null`. Xem `Cal.store.lastSaveReason()`.
-- `importEvents` thành công thêm trường `saved: true`; thất bại trả `{added:0, updated:0, skipped:records.length, duplicatesInFile:0, saved:false}`.
-- `app.js` importData: nếu `res.saved === false` hiển thị toast lỗi "Không lưu được: bộ nhớ trình duyệt đã đầy. Dữ liệu cũ vẫn được giữ." thay vì toast thành công; nhánh "Thay thế" chỉ hiện nút "Hoàn tác" khi nhập thành công. Trước khi import ước lượng `JSON.stringify(records).length * 2` bytes và từ chối sớm nếu vượt ~4.5MB.
-- `js/modal.js`: khi `createEvent`/`updateEvent` trả null do `lastSaveReason() === "quota"` hiển thị thông điệp "bộ nhớ trình duyệt đã đầy" và KHÔNG đóng modal (dữ liệu nhập không bị mất).
+    // --- DEVICE-LOCAL FIELDS (NEVER in getSyncPayload()) ---
+    sidebarCollapsed: boolean,                         // default false
+    view: "month" | "week" | "day" | "agenda" | "analytics", // default "month"
+    theme: "dark" | "light",                           // default "dark"
+    hourHeight: number,                                // integer 36..84, default 48
+    showLunar: boolean,                                // default true
+    soundSfx: boolean,                                 // default true
+    seasonMode: "auto" | "spring" | "summer" | "autumn" | "winter" // default "auto"
+  }
+}
+```
+Separate `localStorage` keys (never synced, never included in JSON export):
+- `calendar.v1.ai`: `{ provider, baseUrl, model, apiKey }`
+- `calendar.v1.sync`: `{ uid, lastRemoteMs, dirty, pristineSeed }`
+- `calendar.v1.backup.<timestamp>-<counter>`: max 3 rolling backups.
 
-## Chế độ chỉ đọc (read-only, schemaVersion > hiện tại)
+### Entity Schemas & Validation Limits
+- **Event**: `{ id, title (1..120), date ("YYYY-MM-DD"), endDate? ("YYYY-MM-DD" >= date), allDay? (boolean), start ("HH:mm"), end ("HH:mm"), categoryId, description (0..2000), recurrence, taskId? (string <= 64), completed? (boolean), createdAt, updatedAt }`.
+  - `recurrence`: `null` or `{ freq: "daily"|"weekly"|"monthly"|"yearly", interval: 1..365, byWeekdays?: number[] (0..6, deduplicated), until?: string|null, count?: number (1..999), exdates?: string[] }`.
+- **CustomCategory**: `{ id, name (1..32), color (/^#[0-9a-fA-F]{6}$/), custom: true }`. Deleting a custom category reassigns referencing events and tasks to `"personal"`.
+- **Habit**: `{ id, title (1..60), icon (default "flame"), color (/^#[0-9a-fA-F]{6}$/), createdAt, updatedAt }`. `habitLogs` maps `"YYYY-MM-DD"` → deduplicated `string[]` of valid habit IDs (pruned on `deleteHabit` and normalization).
+- **Task**: `{ id, title (1..120), durationMin (integer 15..480, default 60), categoryId, completed (boolean), scheduledEventId (string|null), createdAt, updatedAt }`.
+- **Countdown**: `{ id, title (1..60), targetDate ("YYYY-MM-DD"), color (/^#[0-9a-fA-F]{6}$/), createdAt, updatedAt }`.
+- **focusMinutesByDate**: `{ [isoDate]: number }` (integer minutes `0..1440` per day).
 
-- `js/store.js`: `isReadOnly()` trả `true`; mọi hàm mutate (`createEvent`, `updateEvent`, `deleteEvent`, `excludeOccurrence`, `unexcludeOccurrence`, `restoreEvent`, `importEvents`, `setSettings`, `setHiddenCategories`, `setSidebarCollapsed`) trả thất bại, không đổi `state`, không `notify()` (qua `save()` trả `false`).
-- `js/app.js`: `#status-right` hiển thị nhãn cố định "🔒 chỉ đọc (dữ liệu từ phiên bản mới hơn)"; nút "+ Tạo sự kiện" (`#btn-new-event`) bị `disabled`; click/Enter trên ô ngày ở view Tháng không mở form tạo.
-- `js/interactions.js`: `onPointerDown` thoát sớm khi `isReadOnly()` → không tạo/kéo/resize sự kiện.
-- `js/modal.js`: modal xem chi tiết ở chế độ chỉ đọc ẩn nút "Sửa" và "Xóa" (chỉ còn "Đóng").
+### Bidirectional Task ↔ Event Sync (`js/store.js`)
+- `scheduleTask(taskId, opts)`: unlinks any prior event pointing to `taskId`, creates a validated event with `taskId` and `completed: !!task.completed`, and sets `task.scheduledEventId = ev.id` in one atomic `snapshotState()` + `save()` transaction.
+- `toggleTaskCompleted(taskId)` & `toggleEventCompleted(eventId)`: toggles completion and updates the linked event/task in the same atomic save.
+- `deleteTask(id)`: clears `ev.taskId` on linked events without deleting historical events.
+- `deleteEvent(id)`: clears `task.scheduledEventId = null` on any linked task in the same atomic save.
+- `restoreEvent(ev)`: if `ev.taskId` matches an existing task, restores `task.scheduledEventId = ev.id` atomically.
 
-Drag-create flow:
-pointerdown on empty day column → interactions tracks drag → ghost rendered live → pointerup → modal.openQuick({date,start,end,anchorRect}) → user submits → store.createEvent → notify → renderAll → overlap layout applies.
+### Cloud Sync & `firestore.rules` Compatibility (`js/store.js` & `js/sync-core.js`)
+- **Firestore contract**: single document per user `users/{uid}/calendar/state` strictly matching `firestore.rules` top-level keys `['events', 'settings', 'schemaVersion', 'updatedAt']` (`events is list`, `settings is map`, `schemaVersion is int && >= 1`, `updatedAt == request.time`).
+- **`Cal.store.getSyncPayload()`**: emits `{ schemaVersion, events, settings: { hiddenCategories, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate } }`. Never emits `calendar.v1.ai` or device-local fields (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`).
+- **`Cal.store.applyRemoteState(remote)`**:
+  1. Checks `readOnly`, schema validity, and `remote.schemaVersion <= SCHEMA_VERSION`.
+  2. Normalizes `remote.settings.customCategories` **before** running `sanitizeRecords(remote.events)` and `cleanHidden(...)` so events referencing remote custom categories pass `validateEvent()`.
+  3. Backward-compatible with older clients: if a Life OS field (`customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`) is `undefined` in `remote.settings`, the local value is preserved; if present (`!== undefined`, including `[]`/`{}`), it is normalized and applied.
+  4. Runs under `snapshotState()` / `save()` rollback protection and calls `notify("remote")` (ignored by `sync-core` to prevent echo loops).
+- **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`).
+- **`Cal.sync.signature(payload)`**: canonicalizes `{ events, hidden, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate }`. Changing device-local settings never alters `signature` and never triggers a cloud push.
+- **Reconciliation & `mergeSettings()`**:
+  - `hasLifeOSData(payload)` ensures users with `0` events but non-empty Life OS data are backed up, pushed, and merged properly.
+  - Switching to `otherAccount` with no remote document resets `events` and all 7 synced `settings` fields so previous account data never leaks.
+  - `mergeAndPush()` merges events via `mergeEvents` (`updatedAt` wins, tie → remote) and settings via `mergeSettings`: `customCategories` union by `id`, `habits`/`tasks`/`countdowns` merged by `id` (newer `updatedAt` wins), `habitLogs` union per date, `focusMinutesByDate` `Math.max` per date, `hiddenCategories` kept local.
+- **Debounced push & limits**: local mutations (`source === undefined`) trigger 1s debounce `writeDoc`; offline/network errors retry at `5s/15s/60s` and on `online` (`permission-denied` stops retrying); warns at ~800 KB, blocks write above ~950 KB (Firestore 1 MiB limit).
 
-## Data schema
-localStorage key `calendar.v1` = { schemaVersion:1, events:[], settings:{ hiddenCategories, sidebarCollapsed, view } }.
-`settings.view` là `"month"|"week"|"day"` (mặc định `"month"` khi thiếu/sai — xem `normalizeSettings`); KHÔNG lưu `currentDate` (app luôn mở ở hôm nay). `setSettings` nhận `view` hợp lệ; đổi view qua `app.js` gọi `saveSettings()`.
-Backup keys: `calendar.v1.backup.<timestamp>` (max 3). Metadata đồng bộ: `calendar.v1.sync` (xem mục Đồng bộ đám mây). Read-only mode when schemaVersion > current.
-Event: { id, title, date:"YYYY-MM-DD", start:"HH:mm", end:"HH:mm", categoryId, description, createdAt, updatedAt, recurrence }.
-recurrence: null, hoặc { freq:"daily"|"weekly"|"monthly", interval:number(1..365), byWeekdays?:number[] (0..6), until?:string|null, exdates?:string[] }.
-Categories defined in store.js.
-Event limits: title max 120 chars, description max 2000 chars (enforced in validateEvent, modal maxlength, and truncated on import).
+---
 
-Migration: when schemaVersion increases, add a migrate() branch in store.js that transforms old data to new shape and bumps version. Keep backward compat.
+## Subsystems (Stages 1–6)
 
-## Guides
-- Add a view: add renderX in calendar-views.js, add case in app.js renderAll and view switcher.
-- Add a category: add to CATEGORIES in store.js.
-- Add an event field: update Event shape, validateEvent, createEvent/updateEvent, modal form.
-- Add recurring events: store `recurrence` rule on event; `expandEventInRange(ev, startISO, endISO)` in store.js expands occurrences (daily/weekly/monthly, byWeekdays, until, exdates); nhảy gần đầu khoảng yêu cầu trước khi duyệt và giới hạn an toàn 2000 vòng trong khoảng (thay vì cứng 1000 bước từ ngày gốc); `eventsForDate`/`eventsInRange` expand all `state.events`; views unchanged. `Cal.store.excludeOccurrence(masterId, isoDate)` thêm ngày vào `recurrence.exdates` của master, rồi `save()` + `notify()`.
-- Add drag-move/resize: extend interactions.js with new pointerdown handlers on .tg-event; mutate event in store on pointerup; re-render.
-- Add a custom picker: implement in `js/pickers.js` under `Cal.pickers`, expose `createDatePicker`, `createTimePicker`, `createSelect`; each returns wrapper with `.value`, `.id`, `.name`, `setAttribute`, `focus()`, `addEventListener`, `dispatchEvent` compatible with validation code; uses dark-theme popovers with `--surface`, `--panel`, `--accent`, `JetBrains Mono`; only one popover open at a time; click outside or Escape closes active popover.
+### Cozy Pixel-Modern Hybrid (70/30) Design & Icons (`js/icons.js`, `css/styles.css`, `js/app.js`, `js/sync-ui.js`)
+- Typography: `Inter` (`--font-sans`) for 70% Vietnamese legibility, `JetBrains Mono` (`--font-mono`) for Vietnamese HUD/status text, and `Pixelify Sans` (`--font-pixel`) strictly for ASCII/numeric tokens (clock `MM:SS`, day numbers, `Ctrl+K`, zoom badge).
+- Crisp 16×16 SVG icons (`Cal.icons.svg` / `renderInto` / `has` / `list`) use `shape-rendering="crispEdges"` and integer `<rect>` geometry across header, sidebar, views, modals, AI dock, and sync status.
+- Themes & Seasons: `data-theme="dark|light"` and `data-season="spring|summer|autumn|winter"` on `<html>`.
 
-## Timegrid DOM (view Tuần/Ngày)
-- `.tg-body` là vùng cuộn duy nhất (`flex-direction: column`, `overflow: auto`, `scrollbar-gutter: stable`).
-- `.tg-header` nằm bên trong `.tg-body` (`position: sticky; top: 0`) → header ngày thẳng hàng tuyệt đối với cột khi cuộn dọc/ngang.
-- `.tg-grid` chứa `.tg-timecol` + các `.tg-daycol`; mỗi cột có chiều cao cố định `24 * HOUR_HEIGHT` (1152px) nên click/kéo nhận đúng mọi giờ 00:00–23:59; đường kẻ dọc chạy hết 24 giờ.
-- `app.js`: `updateHeaderAria` là biến cấp module, được gán trong `init()`; `renderAll` chỉ gọi khi đã gán (trước đây gọi hàm chỉ tồn tại trong `init` → ReferenceError mỗi lần render).
-- `app.js renderAll`: lưu `.tg-body.scrollTop` trước khi render và khôi phục sau (chỉ Tuần/Ngày); `scrollTo8()` chỉ chạy khi mở app lần đầu và khi đổi từ view khác sang Tuần/Ngày.
-- Mini-calendar: `renderMiniCal` nhận `events` và hiện chấm (`.mini-dot`) dưới ngày có sự kiện (theo `hiddenCategories`); `app.js` tự gọi `Cal.store.eventsInRange` cho đúng 42 ô của mini-calendar rồi truyền vào (render vẫn thuần).
-- `setInterval` 60s: chỉ cập nhật `top` của `.tg-nowline`; phát hiện qua nửa đêm (`toISODate` đổi) thì `renderAll()` 1 lần để cập nhật "hôm nay" ở mọi view.
-- Sự kiện ngắn (cao < 30px): thêm class `.tg-event-short` (giảm padding, tiêu đề 1 dòng ellipsis), ẩn dòng giờ và đặt `title="HH:mm – HH:mm · Tên"` để xem đầy đủ khi rê chuột.
+### Living Pixel Sanctuary (`js/pixel-world.js`)
+- Renders a `208×104` virtual canvas (`imageSmoothingEnabled = false`, `image-rendering: pixelated`) depicting sky, woodland horizon, oaks/pines, white-barked birches, reeds, winding path, central pond, cabin with chimney/window, and campfire ring.
+- Pure testable helpers: `getSeasonForMonth(month1to12, seasonMode)`, `getDayPhase(hourFloat)` (`dawn`/`day`/`dusk`/`night` + `nightFactor` + `windowsLit`), `computePixelActive(threshold, progress)`, `computeIceFrozen(shoreDist, noise, winterProgress)`.
+- Precomputes static pixel grid layers with per-pixel `stageThreshold` (canopy/edges transition first) and pond `shoreDistance` + deterministic hash noise. `seasonProgress` smoothly animates `0 → 1` on season/month transitions (snaps to `1` under `prefers-reduced-motion: reduce`).
+- Multi-instance safe (`mount(canvasEl, opts)` / `createScene(opts)` returning `{ setState, destroy, renderNow }`) so sidebar `#sanctuary-canvas` (`1×` `208×104`) and Focus Mode `#focus-canvas` (integer-scaled) run independently.
+- Reactive hooks: `habitDoneCount` blooms wildflowers along the pond bank and lights warm bank lanterns when all habits are complete; `focusActive: true` ignites flickering campfire flames and rising chimney smoke.
 
-## Interactions (create/move/resize) — `js/interactions.js`
-- **Click không kéo** (moved = false): mở `Cal.modal.openQuick` với khung 1 giờ, làm tròn 30 phút; ghost hiển thị đúng khung giờ khi popover mở, tự biến mất khi đóng/hủy/lưu/Esc (gọi `removeGhost` trong cleanup).
-- **Kéo chuột**: ghost cập nhật theo thời gian thực, `requestAnimationFrame` auto-scroll khi con trỏ trong vùng mép 40px (tính lại theo vị trí con trỏ mới nhất mỗi tick, cập nhật ghost mỗi tick), dừng khi thả/Esc/pointercancel.
-- **Cảm ứng (touch)**:
-  - Giữ 300ms (LONG_PRESS_MS) → kích hoạt long-press, rung nhẹ `navigator.vibrate?.(10)`.
-  - Nếu ngón tay di chuyển >10px (LONG_PRESS_MOVE_THRESHOLD) TRƯỚC khi hết 300ms → hủy long-press, để trình duyệt cuộn bình thường.
-  - Sau khi long-press kích hoạt: đăng ký `touchmove` với `{ passive: false }` và `preventDefault()` để chặn cuộn, gỡ listener khi kết thúc.
-  - KHÔNG đặt `touch-action:none` cố định lên cột (giữ cuộn mobile bình thường).
-- **Esc khi đang kéo**: hủy hẳn (không mở popover), ghost biến mất.
-- **Chuột phải / thanh cuộn**: không bắt đầu kéo (`e.button !== 0`).
-- **swallowClick**: chỉ đăng ký sau kéo thực sự (moved = true), tự gỡ bằng `{ once: true }` và `setTimeout(..., 0)`.
-- Không để listener dư sau mỗi lần kéo (cleanup gỡ tất cả pointermove/pointerup/pointercancel/keydown/touchmove).
+### Vietnamese Lunar Calendar (`js/lunar.js`)
+- Offline Ho Ngoc Duc astronomical calculation (`TIMEZONE = 7` GMT+7) supporting leap months.
+- Exports `solarToLunar(dd, mm, yy)`, `fromISODate(iso)`, `formatShort(lunar)`, `formatFull(lunar)`, and `getHoliday(lunar)` (Tết Nguyên Đán, Rằm tháng Giêng, Giỗ Tổ Hùng Vương, Phật Đản, Tết Đoan Ngọ, Vu Lan, Tết Trung Thu, Ông Táo chầu trời, Mùng 1, Rằm).
+- Displayed in Month view cells (`.month-lunar`, `.lunar-special`) and Day view header when `settings.showLunar !== false`.
 
-## Modal accessibility & behavior (js/modal.js)
-- Single `#modal-root` from index.html; `ensureRoot()` reuses it (no duplicate IDs).
-- One global Escape handler via `root.onkeydown` per modal instance; no duplicate document-level listeners.
-- Modal box: `role="dialog"`, `aria-modal="true"`, `aria-labelledby` pointing to the heading (`h3`).
-- On open: focus Title input (form modes) or Edit button (view mode); save `lastFocusedElement` and restore on close.
-- Focus trap: Tab/Shift+Tab cycles within modal focusable elements.
-- Labels linked via `for`/`id`; validation errors use `aria-invalid` + `aria-describedby` on the input, error elements have `aria-live="polite"`.
-- On submit failure: focus first invalid field.
-- Enter in Title input submits the form (native form submit).
-- Character limits: title 120, description 2000 — enforced via `maxlength`, `validateEvent` in store, truncation on import, live counters shown when < 20 chars remaining.
-- CSS: modal `max-height: 90vh`, `overflow-y: auto`, `overflow-x: hidden`; title/meta/description have `overflow-wrap: anywhere; word-break: break-word` — never horizontal scroll.
-- When Start time changes, End time auto-adjusts preserving duration (unless user manually edited End); clamped at 23:59.
-- View modal: date formatted via `Intl.DateTimeFormat("vi-VN", {weekday:"long", day:"numeric", month:"long", year:"numeric"})`; time range shows duration "HH:mm – HH:mm (X giờ Y phút)"; category dot colored.
-- Recurrence form: `renderForm()` có select **Lặp lại** (`none`/`daily`/`weekly`/`monthly`); khi khác `none` hiện `.recurrence-box` gồm input số **Lặp mỗi** (`interval` 1..365, nhãn đơn vị động), hàng `.weekday-pills` (chỉ `weekly`, checkbox T2..CN giá trị 1..6,0, mặc định tick thứ của ngày bắt đầu), select **Kết thúc** (`never`/`until`) + `<input type="date">` (mặc định +1 tháng, validate `until >= date`). Submit đóng gói `recurrence` (hoặc `null`) truyền vào `createEvent`/`updateEvent`.
-- View modal: nếu `ev.recurrence` hiển thị dòng `.modal-recurrence` mô tả quy tắc (vd "↻ Lặp mỗi 2 ngày, đến 31/12/2026"). Nút **Xóa** trên sự kiện lặp thay `confirm` bằng 3 nút trong `.modal-actions`: "Xóa chỉ ngày này" (`excludeOccurrence(masterId, occDate)`), "Xóa toàn bộ chuỗi" (`deleteEvent(masterId)`), "Hủy".
-- `openView(id, occDate)` nhận thêm ngày occurrence (từ `data-occ-date` trên `.month-event`/`.tg-event`); sửa occurrence (`mode==="edit"`) nạp dữ liệu master event để sửa toàn chuỗi.
+### Habits & Countdowns (`js/habits.js`)
+- Sidebar `#habits-section` (`#habits-list`, `#btn-add-habit`): 1-tap completion toggle (`toggleHabitLog`), streak badge via `computeStreak(habitId, habitLogs, todayISO)` (falls back to yesterday if today is unchecked so active streaks stay visible mid-day), add/edit/delete modals, micro-SFX (`playSfx("check")`), and Pixel Sanctuary update.
+- Sidebar `#countdowns-section` (`#countdowns-list`, `#btn-add-countdown`): `.countdown-card` with colored accent bar, `DD/MM/YYYY`, `formatDaysLeft(targetDate, todayISO)` (`"Còn N ngày"`, `"Hôm nay!"`, `"Đã qua N ngày"`), and edit/delete actions.
+
+### Task Inbox & Drag-to-Timeblock (`js/tasks.js` + `js/interactions.js`)
+- Sidebar `#tasks-section`: quick-add `#task-quick-form` with `30`/`60`/`90` min duration pills and category selector.
+- Each `.task-item` (`draggable="true"`) exposes `data-task-id`/`data-duration`, completion checkbox, duration badge, scheduled indicator, tap-friendly `.task-schedule-btn` (for mobile/non-drag scheduling), and delete button.
+- Dragging a task onto `.tg-daycol` shows a live 15-min snapped `.tg-ghost` sized by `durationMin`. Drop clamps `startMin <= 23:45` and `endMin <= 23:59`, calls `Cal.store.scheduleTask(taskId, { date, start, end })`, plays `Cal.audio.playSfx("drop")`, and shows an Undo toast.
+
+### Year Heatmap & Analytics (`js/analytics.js`)
+- Rendered in `#view-container` when `settings.view === "analytics"` (`Thống kê` tab; `prev`/`next` steps years).
+- `computeYearHeatmapData(year, events, habits, habitLogs, focusMinutesByDate, todayISO)`: builds 365/366 day entries (`score = eventCount * 2 + habitCount * 2 + Math.floor(focusMinutes / 25)`, bucketed to levels `0..4`) displayed as a 53×7 pixel grid with hover/focus detail.
+- `computeCategoryBreakdown(events, categories, hiddenCategories)`: aggregates scheduled minutes (treating `allDay` as 480m and splitting multi-day/overnight ranges accurately) and percentages per category.
+
+### Zen Focus Mode & Web Audio (`js/focus.js` + `js/audio.js`)
+- `Cal.focus` (`#focus-overlay`, opened via `F`, `#btn-focus`, or Command Palette): renders expanded `Cal.pixelWorld` (`focusActive: true`), offers `25p` Pomodoro / `50p` Deep Work / `Theo sự kiện` timer modes, soundscape mixer, `soundSfx` toggle, and `#focus-notes`. Completing or finishing with `>= 60s` elapsed logs minutes via `Cal.store.logFocusMinutes(todayISO, mins)` and plays `Cal.audio.playSfx("chime")`.
+- `Cal.audio`: procedural Web Audio API soundscapes (`rain`, `campfire`, `brown` noise) muted by default, plus short synthesized micro-SFX (`check`, `drop`, `chime`) gated by `settings.soundSfx`. Safely no-ops in headless/Node environments without `AudioContext`.
+
+### Command Palette (`js/cmdk.js`)
+- Global `Ctrl+K` / `Cmd+K` and `#btn-cmdk` trigger opening `#cmdk-overlay`.
+- `Cal.cmdk.init(hooks)` accepts decoupled callbacks (`onNavigate`, `onSwitchView`, `onToggleTheme`, `onNewEvent`, `onAddTask`, `onOpenFocus`, `onSetSeason`, `getState`).
+- Supports live event search (`-90..+365` days), `parseQuickDate` (`"25/12"`, `"2026-12-25"`, `"hôm nay"`, `"mai"`, `"tháng 9"`), view switching, theme toggle, Focus Mode, season selection, and keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Esc`).
+
+### Multi-Day Spanning, Timeline Zoom & Ghost Preview (`js/calendar-views.js` + `js/interactions.js`)
+- **Timeline Zoom**: `Cal.views.getHourHeight()` / `setHourHeight(px)` (clamped `36..84`, live `Cal.views.HOUR_HEIGHT` getter). `Ctrl/Cmd + Wheel` on `.tg-body` adjusts `hourHeight` by `±6px` anchored to cursor time and persists via `Cal.store.setSettings({ hourHeight })`; header zoom controls provide `+/-` step buttons.
+- **Multi-Day Spanning Bars**: events with `endDate > date` slice per week row (`0..5`) into `.month-event.month-event-span` on lanes `0..2` with `--span-days` width and `.month-event-spacer` placeholders in covered cells. `.month-cell` and `.month-events` use `overflow: visible`, while preserving all 42 direct `.month-cell` invariants and `+N khác` overflow counts.
+- **AI Ghost Preview**: `Cal.views.setAiPreview(result)` renders `.tg-ghost-ai` (`-new`, `-before`/`-after`, `-del`) directly on matching `.tg-daycol` columns in Week/Day views.
+
+### AI Time Architect Upgrades (`js/ai.js` & `js/ai-ui.js`)
+- **Prompt & Normalization (`js/ai.js`)**: `buildContext(now)` includes all `Cal.store.getCategories()` (including custom categories), `allDay`, `endDate`, `recurrence.freq: "yearly"`, `recurrence.count`, and optional `"tasks"` / `"countdowns"` ops.
+- `normalizeEvent` / `applyChanges` / `findConflicts` support custom categories, `allDay` defaults (`00:00`–`23:59`), overnight/multi-day `endDate > date`, `yearly` recurrence (`addYears`, leap-day handling), `count` (`1..999`), and `normalizeTask`/`normalizeCountdown`.
+- `buildUserMessageContent(text, imageDataUrl)` builds text or OpenAI-compatible multimodal content (`[{ type: "text" }, { type: "image_url" }]`); `applyOps(result)` creates events, updates, deletes, tasks (`S.addTask`), and countdowns (`S.addCountdown`) under a single `backupState()` Undo snapshot.
+- **UI (`js/ai-ui.js`)**: syncs Ghost Preview (`Cal.views.setAiPreview`), supports `Escape` (cancel & clear preview) / `Enter` (confirm when focus is not inside inputs/buttons/dialogs), clipboard image paste & `#ai-image-btn` upload (`<= 4MB`, storing text-only summary in `history` so base64 never enters history), and `#ai-mic-btn` (`SpeechRecognition` `lang = "vi-VN"`).
+- AI settings (`calendar.v1.ai`) remain device-local and are never synced or exported.
+
+---
+
+## Error handling, Read-only & Interactions
+- **Read-only (`schemaVersion > current`)**: `Cal.store.isReadOnly() === true`; all mutating store methods reject (`lastSaveReason() === "readonly"`), `#status-right` displays read-only lock status, `#btn-new-event` is disabled, interactions/drag-drop exit early, and sync stops listening/writing.
+- **Quota / Save Rollback**: all mutating store methods (`createEvent`, `updateEvent`, `deleteEvent`, `excludeOccurrence`, `unexcludeOccurrence`, `restoreEvent`, `importEvents`, `setSettings`, `addHabit`/`updateHabit`/`deleteHabit`/`toggleHabitLog`, `addTask`/`updateTask`/`deleteTask`/`toggleTaskCompleted`/`scheduleTask`, `toggleEventCompleted`, `addCountdown`/`updateCountdown`/`deleteCountdown`, `logFocusMinutes`) capture `snapshotState()`/`snapshotSettings()` before mutating and restore on `save() === false` without calling `notify()`.
+- **Modal & Interactions**: single `#modal-root` with focus trap & ARIA validation; `interactions.js` handles pointer drag create/move/resize, 300ms touch long-press (canceling if moved `>10px` to preserve mobile scroll), and task drag-to-timeblock.
+- **Month navigation**: `app.js monthStepDate(from, delta)` lands on day 1 of the target month (or today if current month) to avoid `31/1 → 28/2 → 28/3` drift.
+- **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height, sticky `.tg-timecol`, responsive Pixel Sanctuary `2:1` frame, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
 
 ## Testing
-- Run `node tests/run.js` (no npm, no browser). Mini runner in `tests/run.js`, helpers in `tests/helpers.js`.
-- Helpers use `vm` with a fake sandbox (window, localStorage, crypto) to load `js/date.js` and `js/store.js`.
-- Tests follow correct behavior; known-failing tests are marked in `KNOWN_FAILING`.
-- `tests/live-ai.js` là script độc lập (không nằm trong `tests/run.js`): nạp mã app trong vm sandbox, seed dữ liệu mẫu, rồi chạy các nhóm test A, C, D, E, F của kế hoạch AI chat đối với endpoint OpenRouter thật qua `Cal.ai.plan()`. Cần `OPENROUTER_API_KEY` và `AI_MODEL` trong env. Xem README.md chi tiết cách chạy.
+- Run `node tests/run.js` (no npm, no browser required): **295 passing tests** (`pass=295 fail=0 known-failing=0 known-passed=0`).
+- `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 19 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
+- `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 
 ## Rules
-- Only store.js touches localStorage.
+- Only `js/store.js` touches `localStorage`.
 - Render functions are pure: no storage access, no side effects.
-- User text rendered via textContent only.
-- Never parse "YYYY-MM-DD" with new Date(str); use Cal.date helpers.
-
-## Responsive (màn hình hẹp ≤768px)
-- Sidebar: `#sidebar` thành `position: fixed` trượt từ trái (`transform: translateX`), có `.sidebar-backdrop` nền mờ bấm để đóng; mặc định đóng khi mở app. Mở/đóng chỉ toggle class `.open` trong DOM, KHÔNG ghi `settings.sidebarCollapsed` (không ảnh hưởng bản desktop). Chọn ngày ở mini-calendar tự đóng drawer.
-- Header: `#app-header` cho phép xuống 2 hàng; `#btn-new-event` hiển thị “+” giữ `aria-label="Tạo sự kiện"`; tiêu đề kỳ xem cắt ellipsis; nút điều hướng có vùng chạm tối thiểu 44×44px; `body` không cuộn ngang.
-- View Tuần: `.tg-daycol`/`.tg-dayhead` min-width 88px; `.tg-header` và `.tg-grid` cùng min-width `calc(60px + 7 * 88px)` để thẳng hàng khi cuộn ngang; `.tg-timecol`/`.tg-corner` `position: sticky; left: 0`; `.tg-body` cuộn ngang bên trong.
-- Ô ngày mini-calendar ≥44×44px; các nút điều hướng, nút modal, nút nav mini-calendar/picker ≥44×44px.
-- Modal: bottom sheet đáy màn hình (`left/right: 8px`, `max-height: 90dvh`), rộng tối đa 100% − 16px; popover chọn ngày/giờ căn giữa ngang, tối đa 100% − 16px.
-- Đơn vị: `#app-body` dùng `100dvh` thay `100vh`; thêm `<meta name="theme-color" content="#0b0a18">`.
-- Desktop (>768px): giữ nguyên bố cục flex và hành vi thu gọn sidebar qua `settings.sidebarCollapsed`.
-
-
-## Tính năng nâng cao (Stage 1–3)
-- **Sự kiện Cả ngày & Vắt qua nửa đêm / Nhiều ngày**: Event hỗ trợ tùy chọn `allDay: boolean` (mặc định `false`) và `endDate: "YYYY-MM-DD"` (`>= date`). Khi `endDate > date`, `expandEventInRange` tách sự kiện thành từng phân đoạn theo ngày (hỗ trợ cả ca đêm `end <= start` và lịch nhiều ngày); view Tuần/Ngày hiển thị thanh `.tg-allday-row` dính dưới header cho sự kiện cả ngày.
-- **Lặp Hàng năm & Theo số lần**: `recurrence.freq` hỗ trợ thêm `"yearly"` (dùng `Cal.date.addYears`, xử lý năm nhuận 29/02 → 28/02); `recurrence.count` (`1..999`) giới hạn chính xác số buổi xuất hiện. Sửa sự kiện lặp trong modal hỗ trợ chọn phạm vi (`occurrence` / `following` / `series`) và luôn giữ `exdates`.
-- **Chế độ Lịch trình (Agenda) & Tìm kiếm**: `settings.view` hỗ trợ thêm `"agenda"` (`Cal.views.renderAgenda`, 60 ngày tới). Ô `#search-input` lọc sự kiện trực tiếp và hiển thị qua `Cal.views.renderSearchResults`.
-- **Giao diện Sáng / Tối & Danh mục tùy chỉnh**: `settings.theme` (`"dark"` | `"light"`, gắn `data-theme` trên `<html>`). `settings.customCategories` lưu các danh mục tự tạo qua `Cal.store.getCategories()`, `addCategory()`, `deleteCategory()` (xóa danh mục tự tạo tự chuyển sự kiện liên quan về `"personal"`).
-- **Phím tắt & Kéo-thả nâng cao**: Phím tắt toàn cục `T`, `M`, `W`, `D`, `A`, `←/K`, `→/J`, `C`, `/`, `?` (kèm bảng hướng dẫn `Cal.modal.openShortcuts`). Kéo-thả di chuyển/đổi thời lượng ở Tuần/Ngày và kéo đổi ngày ở Tháng đều hiện toast **Hoàn tác**.
+- User text rendered via `textContent` only (never `innerHTML`).
+- Never parse `"YYYY-MM-DD"` with `new Date(str)`; always use `Cal.date` helpers.
+- Never store API keys, tokens, or passwords in code, docs, URLs, or commits.

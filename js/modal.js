@@ -76,7 +76,8 @@
       start: prefill.start,
       end: prefill.end,
       categoryId: prefill.categoryId || "work",
-      description: prefill.description || ""
+      description: prefill.description || "",
+      taskId: prefill.taskId || null
     };
     lastFocusedElement = document.activeElement;
     renderForm();
@@ -192,6 +193,17 @@
     }
     box.appendChild(meta);
 
+    const showLunar = Cal.lunar && (!(Cal.store && typeof Cal.store.getSettings === "function") || Cal.store.getSettings().showLunar !== false);
+    if (showLunar) {
+      const lunar = Cal.lunar.fromISODate(shownDate);
+      if (lunar) {
+        const lunarEl = document.createElement("div");
+        lunarEl.className = "modal-lunar";
+        lunarEl.textContent = "Âm lịch: " + Cal.lunar.formatFull(lunar);
+        box.appendChild(lunarEl);
+      }
+    }
+
     if (ev.recurrence) {
       const rec = document.createElement("div");
       rec.className = "modal-recurrence";
@@ -243,6 +255,23 @@
       actions.innerHTML = "";
       const readOnly = typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
       if (!readOnly) {
+        if (ev.taskId && typeof Cal.store.toggleEventCompleted === "function") {
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn modal-task-toggle-btn" + (ev.completed ? " completed" : "");
+          toggleBtn.setAttribute("aria-pressed", ev.completed ? "true" : "false");
+          toggleBtn.textContent = ev.completed ? "Đã hoàn thành (Bỏ đánh dấu)" : "Đánh dấu hoàn thành";
+          toggleBtn.addEventListener("click", function () {
+            const updated = Cal.store.toggleEventCompleted(ev.id);
+            if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("check");
+            if (updated) {
+              ev = updated;
+              draft = Object.assign({}, updated);
+              renderView(updated);
+            }
+          });
+          actions.appendChild(toggleBtn);
+        }
         const editBtn = document.createElement("button");
         editBtn.textContent = "S\u1eeda";
         editBtn.className = "btn";
@@ -908,7 +937,21 @@
       }
 
       const data = { title: title, date: date, endDate: endDate, allDay: isAllDay, start: start, end: end, categoryId: categoryId, description: description, recurrence: recurrence };
-      if (mode === "new") {
+      if (mode === "new" && draft.taskId && typeof Cal.store.scheduleTask === "function") {
+        const scheduled = Cal.store.scheduleTask(draft.taskId, {
+          date: date,
+          endDate: endDate,
+          allDay: isAllDay,
+          start: start,
+          end: end,
+          description: description,
+          recurrence: recurrence,
+          title: title,
+          categoryId: categoryId
+        });
+        if (!scheduled) { showSaveFailure(); return; }
+        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+      } else if (mode === "new") {
         const created = Cal.store.createEvent(data);
         if (!created) { showSaveFailure(); return; }
       } else if (showEditScope && editScope === "occurrence") {
@@ -1231,6 +1274,10 @@
       ["W", "Chế độ Tuần"],
       ["D", "Chế độ Ngày"],
       ["A", "Chế độ Lịch trình (Agenda)"],
+      ["F", "Chế độ Tập trung (Zen Focus)"],
+      ["Ctrl + K", "Bảng lệnh nhanh (Command Palette)"],
+      ["Ctrl + Cuộn", "Phóng to / thu nhỏ khung giờ"],
+      ["Enter / Esc", "Xác nhận / Hủy gợi ý AI"],
       ["← / K", "Lùi kỳ xem"],
       ["→ / J", "Tiến kỳ xem"],
       ["C", "Tạo sự kiện mới"],

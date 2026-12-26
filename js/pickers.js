@@ -31,6 +31,10 @@
   });
 
   function createSVGIcon(name) {
+    if (Cal.icons && typeof Cal.icons.svg === "function" && Cal.icons.has && Cal.icons.has(name)) {
+      const icon = Cal.icons.svg(name, { size: 16 });
+      if (icon) return icon;
+    }
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("width", "16");
@@ -157,6 +161,7 @@
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "picker-trigger date-picker-trigger";
+    trigger.setAttribute("data-picker", "date");
     trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-expanded", "false");
@@ -181,6 +186,7 @@
     function updateDisplay() {
       if (currentDate) {
         display.textContent = formatDateVN(currentDate);
+        display.style.color = "";
       } else {
         display.textContent = "Chọn ngày";
         display.style.color = "var(--muted)";
@@ -211,9 +217,10 @@
         closeAllPopovers();
 
         this.element = document.createElement("div");
-        this.element.className = "picker-popover date-picker-popover";
+        this.element.className = "picker-popover pixel-popover date-picker-popover";
         this.element.setAttribute("role", "dialog");
         this.element.setAttribute("aria-modal", "true");
+        this.element.setAttribute("aria-label", "Chọn ngày");
 
         const header = document.createElement("div");
         header.className = "picker-popover-header";
@@ -375,12 +382,21 @@
         if (left + popoverRect.width > viewportWidth - 8) {
           left = viewportWidth - popoverRect.width - 8;
         }
+        if (left < 8) left = 8;
         if (top + popoverRect.height > viewportHeight - 8) {
           top = triggerRect.top - popoverRect.height - 4;
         }
+        if (top < 8) top = 8;
 
         this.element.style.left = left + "px";
         this.element.style.top = top + "px";
+        this.element.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            popover.close();
+            trigger.focus();
+          }
+        });
 
         this.isOpen = true;
         trigger.setAttribute("aria-expanded", "true");
@@ -454,6 +470,7 @@
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "picker-trigger time-picker-trigger";
+    trigger.setAttribute("data-picker", "time");
     trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-expanded", "false");
@@ -478,6 +495,7 @@
     function updateDisplay() {
       if (currentTime !== null) {
         display.textContent = toTime(currentTime);
+        display.style.color = "";
       } else {
         display.textContent = "Chọn giờ";
         display.style.color = "var(--muted)";
@@ -514,9 +532,10 @@
         closeAllPopovers();
 
         this.element = document.createElement("div");
-        this.element.className = "picker-popover time-picker-popover";
+        this.element.className = "picker-popover pixel-popover time-picker-popover";
         this.element.setAttribute("role", "dialog");
         this.element.setAttribute("aria-modal", "true");
+        this.element.setAttribute("aria-label", "Chọn giờ");
 
         const header = document.createElement("div");
         header.className = "picker-popover-header";
@@ -670,12 +689,21 @@
         if (left + popoverRect.width > viewportWidth - 8) {
           left = viewportWidth - popoverRect.width - 8;
         }
+        if (left < 8) left = 8;
         if (top + popoverRect.height > viewportHeight - 8) {
           top = triggerRect.top - popoverRect.height - 4;
         }
+        if (top < 8) top = 8;
 
         this.element.style.left = left + "px";
         this.element.style.top = top + "px";
+        this.element.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            popover.close();
+            trigger.focus();
+          }
+        });
 
         this.isOpen = true;
         trigger.setAttribute("aria-expanded", "true");
@@ -750,6 +778,7 @@
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "picker-trigger custom-select-trigger";
+    trigger.setAttribute("data-picker", "select");
     trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-expanded", "false");
@@ -778,7 +807,8 @@
     function updateDisplay() {
       currentOption = findOption(currentValue);
       if (currentOption) {
-        display.innerHTML = "";
+        display.textContent = "";
+        display.style.color = "";
         if (currentOption.color) {
           const dot = document.createElement("span");
           dot.className = "cat-dot";
@@ -817,9 +847,10 @@
         closeAllPopovers();
 
         this.element = document.createElement("div");
-        this.element.className = "picker-popover custom-select-popover";
-        this.element.setAttribute("role", "listbox");
+        this.element.className = "picker-popover pixel-popover custom-select-popover";
+        this.element.setAttribute("role", "dialog");
         this.element.setAttribute("aria-modal", "true");
+        this.element.setAttribute("aria-label", "Chọn tùy chọn");
 
         const list = document.createElement("div");
         list.className = "custom-select-menu";
@@ -868,24 +899,33 @@
         }
 
         const triggerRect = trigger.getBoundingClientRect();
+        const maxWidth = Math.max(triggerRect.width, 200);
+        this.element.style.minWidth = maxWidth + "px";
         const popoverRect = this.element.getBoundingClientRect();
         const viewportWidth = window.innerWidth;
         const viewportHeight = window.innerHeight;
 
         let left = triggerRect.left;
         let top = triggerRect.bottom + 4;
-        const maxWidth = Math.max(triggerRect.width, 200);
-        this.element.style.minWidth = maxWidth + "px";
 
         if (left + popoverRect.width > viewportWidth - 8) {
           left = viewportWidth - popoverRect.width - 8;
         }
+        if (left < 8) left = 8;
         if (top + popoverRect.height > viewportHeight - 8) {
           top = triggerRect.top - popoverRect.height - 4;
         }
+        if (top < 8) top = 8;
 
         this.element.style.left = left + "px";
         this.element.style.top = top + "px";
+        this.element.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            popover.close();
+            trigger.focus();
+          }
+        });
 
         this.isOpen = true;
         trigger.setAttribute("aria-expanded", "true");

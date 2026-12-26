@@ -18,19 +18,31 @@
   let lastPointerX = 0;
   let lastPointerY = 0;
   let touchMoveHandler = null;
+  let interactionHooks = {};
+  let initialized = false;
 
-  function getPxPerHour() {
-    return Cal.views.HOUR_HEIGHT;
+  function getHH() {
+    return (Cal.views && typeof Cal.views.getHourHeight === "function")
+      ? Cal.views.getHourHeight()
+      : Cal.views.HOUR_HEIGHT;
   }
 
-  function createGhost(colEl, startMin, endMin) {
-    const pxPerHour = getPxPerHour();
+  function getCategoryColor(categoryId) {
+    const cats = (Cal.store && typeof Cal.store.getCategories === "function")
+      ? Cal.store.getCategories()
+      : (Cal.store && Cal.store.CATEGORIES ? Cal.store.CATEGORIES : []);
+    const hit = categoryId && cats.find(function (c) { return c.id === categoryId; });
+    return hit ? hit.color : (cats[0] ? cats[0].color : "#6ea8ff");
+  }
+
+  function createGhost(colEl, startMin, endMin, categoryId) {
+    const pxPerHour = getHH();
     const top = startMin / 60 * pxPerHour;
     const height = Math.max(MIN_DURATION / 60 * pxPerHour, (endMin - startMin) / 60 * pxPerHour);
 
     ghostEl = document.createElement("div");
     ghostEl.className = "tg-ghost";
-    const defaultColor = Cal.store.CATEGORIES[0].color;
+    const defaultColor = getCategoryColor(categoryId);
     ghostEl.style.background = defaultColor + "99";
     ghostEl.style.borderLeftColor = defaultColor;
     ghostEl.style.top = top + "px";
@@ -48,7 +60,7 @@
 
   function updateGhost(startMin, endMin) {
     if (!ghostEl) return;
-    const pxPerHour = getPxPerHour();
+    const pxPerHour = getHH();
     const top = Math.max(0, Math.min(24 * 60 - MIN_DURATION, startMin)) / 60 * pxPerHour;
     const clampedEnd = Math.min(24 * 60, Math.max(startMin + MIN_DURATION, endMin));
     const height = (clampedEnd - startMin) / 60 * pxPerHour;
@@ -74,6 +86,21 @@
   function getDayColFromPoint(x, y) {
     const body = document.querySelector(".tg-body");
     if (!body) return null;
+    const bodyRect = body.getBoundingClientRect();
+    let minVisibleY = bodyRect.top;
+    const header = body.querySelector(".tg-header");
+    if (header) {
+      const hRect = header.getBoundingClientRect();
+      if (hRect.bottom > minVisibleY) minVisibleY = hRect.bottom;
+    }
+    const allday = body.querySelector(".tg-allday-row");
+    if (allday) {
+      const aRect = allday.getBoundingClientRect();
+      if (aRect.bottom > minVisibleY) minVisibleY = aRect.bottom;
+    }
+    if (x < bodyRect.left || x > bodyRect.right || y < minVisibleY || y > bodyRect.bottom) {
+      return null;
+    }
     const cols = body.querySelectorAll(".tg-daycol");
     for (const col of cols) {
       const rect = col.getBoundingClientRect();
@@ -87,7 +114,7 @@
   function getMinutesFromY(colEl, clientY) {
     const rect = colEl.getBoundingClientRect();
     const y = clientY - rect.top;
-    return Cal.date.yToMinutes(y, getPxPerHour());
+    return Cal.date.yToMinutes(y, getHH());
   }
 
   function isOverEvent(colEl, clientX, clientY) {
@@ -246,6 +273,10 @@
     if (e.button !== 0) return;
 
     const target = e.target;
+    if (!target || !target.closest) return;
+    if (target.closest(".ev-check-btn, .tg-header, .tg-zoom-bar, .tg-allday-row, .tg-dayhead, .tg-nowline, .tg-timecol, button, input, select, a")) {
+      return;
+    }
     const resizeHandle = target.closest(".tg-resize-handle");
     const eventEl = target.closest(".tg-event");
 
@@ -268,7 +299,7 @@
       return;
     }
 
-    if (target.closest(".tg-nowline") || target.closest(".tg-timecol")) return;
+    if (!target.closest(".tg-daycol")) return;
 
     const colEl = getDayColFromPoint(e.clientX, e.clientY);
     if (!colEl) return;
@@ -562,7 +593,7 @@ dragState = {
 
     dragState.currentMin = finalEndMin;
 
-    const pxPerHour = getPxPerHour();
+    const pxPerHour = getHH();
     const newTop = startMin / 60 * pxPerHour;
     const newHeight = Math.max(MIN_DURATION / 60 * pxPerHour, (finalEndMin - startMin) / 60 * pxPerHour);
 
@@ -601,7 +632,7 @@ currentMin = Math.max(0, Math.min(24 * 60 - dragState.duration, currentMin));
     dragState.currentMin = newStartMin;
     dragState.date = targetCol.dataset.iso;
 
-    const pxPerHour = getPxPerHour();
+    const pxPerHour = getHH();
     const newTop = newStartMin / 60 * pxPerHour;
 
     if (targetCol !== dragState.colEl) {
@@ -750,16 +781,19 @@ if (moved || dateChanged || timeChanged) {
       if (!excluded) {
         Cal.store.deleteEvent(created.id);
         Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-      } else if (Cal.toast) {
-        Cal.toast.show("Đã di chuyển sự kiện", {
-          type: "info",
-          timeout: 7000,
-          actionLabel: "Hoàn tác",
-          onAction: function () {
-            Cal.store.deleteEvent(created.id);
-            Cal.store.unexcludeOccurrence(eventId, occDate);
-          }
-        });
+      } else {
+        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+        if (Cal.toast) {
+          Cal.toast.show("Đã di chuyển sự kiện", {
+            type: "info",
+            timeout: 7000,
+            actionLabel: "Hoàn tác",
+            onAction: function () {
+              Cal.store.deleteEvent(created.id);
+              Cal.store.unexcludeOccurrence(eventId, occDate);
+            }
+          });
+        }
       }
     } else {
       Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
@@ -769,13 +803,16 @@ if (moved || dateChanged || timeChanged) {
     const res = Cal.store.updateEvent(eventId, { date: date, start: newStart, end: newEnd });
     if (!res) {
       Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-    } else if (prev && Cal.toast) {
-      Cal.toast.show("Đã di chuyển sự kiện", {
-        type: "info",
-        timeout: 7000,
-        actionLabel: "Hoàn tác",
-        onAction: function () { Cal.store.updateEvent(eventId, prev); }
-      });
+    } else {
+      if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+      if (prev && Cal.toast) {
+        Cal.toast.show("Đã di chuyển sự kiện", {
+          type: "info",
+          timeout: 7000,
+          actionLabel: "Hoàn tác",
+          onAction: function () { Cal.store.updateEvent(eventId, prev); }
+        });
+      }
     }
   }
 }
@@ -805,16 +842,19 @@ function commitResize(params) {
       if (!excluded) {
         Cal.store.deleteEvent(created.id);
         Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
-      } else if (Cal.toast) {
-        Cal.toast.show("Đã đổi thời lượng sự kiện", {
-          type: "info",
-          timeout: 7000,
-          actionLabel: "Hoàn tác",
-          onAction: function () {
-            Cal.store.deleteEvent(created.id);
-            Cal.store.unexcludeOccurrence(eventId, occDate);
-          }
-        });
+      } else {
+        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+        if (Cal.toast) {
+          Cal.toast.show("Đã đổi thời lượng sự kiện", {
+            type: "info",
+            timeout: 7000,
+            actionLabel: "Hoàn tác",
+            onAction: function () {
+              Cal.store.deleteEvent(created.id);
+              Cal.store.unexcludeOccurrence(eventId, occDate);
+            }
+          });
+        }
       }
     } else {
       Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
@@ -824,13 +864,16 @@ function commitResize(params) {
     const res = Cal.store.updateEvent(eventId, { end: newEnd });
     if (!res) {
       Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
-    } else if (prevEnd && Cal.toast) {
-      Cal.toast.show("Đã đổi thời lượng sự kiện", {
-        type: "info",
-        timeout: 7000,
-        actionLabel: "Hoàn tác",
-        onAction: function () { Cal.store.updateEvent(eventId, { end: prevEnd }); }
-      });
+    } else {
+      if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+      if (prevEnd && Cal.toast) {
+        Cal.toast.show("Đã đổi thời lượng sự kiện", {
+          type: "info",
+          timeout: 7000,
+          actionLabel: "Hoàn tác",
+          onAction: function () { Cal.store.updateEvent(eventId, { end: prevEnd }); }
+        });
+      }
     }
   }
 }
@@ -959,16 +1002,19 @@ function onPointerCancel(e) {
           if (!ex) {
             Cal.store.deleteEvent(created.id);
             Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-          } else if (Cal.toast) {
-            Cal.toast.show("Đã chuyển sang ngày " + targetDate, {
-              type: "info",
-              timeout: 7000,
-              actionLabel: "Hoàn tác",
-              onAction: function () {
-                Cal.store.deleteEvent(created.id);
-                Cal.store.unexcludeOccurrence(master.id, payload.occDate);
-              }
-            });
+          } else {
+            if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+            if (Cal.toast) {
+              Cal.toast.show("Đã chuyển sang ngày " + targetDate, {
+                type: "info",
+                timeout: 7000,
+                actionLabel: "Hoàn tác",
+                onAction: function () {
+                  Cal.store.deleteEvent(created.id);
+                  Cal.store.unexcludeOccurrence(master.id, payload.occDate);
+                }
+              });
+            }
           }
         }
       } else {
@@ -979,22 +1025,193 @@ function onPointerCancel(e) {
           nextEndDate = Cal.date.toISODate(Cal.date.addDays(Cal.date.parseISODate(targetDate), span));
         }
         const ok = Cal.store.updateEvent(master.id, { date: targetDate, endDate: nextEndDate });
-        if (ok && Cal.toast) {
-          Cal.toast.show("Đã chuyển sự kiện sang " + targetDate, {
-            type: "info",
-            timeout: 7000,
-            actionLabel: "Hoàn tác",
-            onAction: function () { Cal.store.updateEvent(master.id, prev); }
-          });
+        if (ok) {
+          if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+          if (Cal.toast) {
+            Cal.toast.show("Đã chuyển sự kiện sang " + targetDate, {
+              type: "info",
+              timeout: 7000,
+              actionLabel: "Hoàn tác",
+              onAction: function () { Cal.store.updateEvent(master.id, prev); }
+            });
+          }
         }
       }
     });
   }
 
-  function init() {
+  function hasTaskDragType(dt) {
+    if (!dt || !dt.types) return false;
+    if (typeof dt.types.includes === "function") return dt.types.includes("application/x-cal-task");
+    return Array.prototype.indexOf.call(dt.types, "application/x-cal-task") !== -1;
+  }
+
+  function getActiveTaskPayload(e) {
+    if (Cal.tasks && typeof Cal.tasks.getActiveDragPayload === "function") {
+      const p = Cal.tasks.getActiveDragPayload();
+      if (p) return p;
+    }
+    if (e && e.dataTransfer && typeof e.dataTransfer.getData === "function") {
+      try {
+        const raw = e.dataTransfer.getData("application/x-cal-task");
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function clearTaskGhost() {
+    if (ghostEl && ghostEl.dataset && ghostEl.dataset.taskGhost === "1") {
+      removeGhost();
+    }
+  }
+
+  function initTaskDrop(vc) {
+    vc.addEventListener("dragover", function (e) {
+      if (monthDragPayload) return;
+      if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) return;
+      const activePayload = (Cal.tasks && typeof Cal.tasks.getActiveDragPayload === "function")
+        ? Cal.tasks.getActiveDragPayload()
+        : null;
+      if (!activePayload && !hasTaskDragType(e.dataTransfer)) return;
+
+      const col = e.target && e.target.closest ? e.target.closest(".tg-daycol") : null;
+      if (!col) {
+        clearTaskGhost();
+        return;
+      }
+
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+
+      const durationMin = (activePayload && typeof activePayload.durationMin === "number" && isFinite(activePayload.durationMin))
+        ? Math.max(15, Math.min(480, Math.round(activePayload.durationMin)))
+        : 60;
+      const rawMin = getMinutesFromY(col, e.clientY);
+      let startMin = Cal.date.snapMinutes(rawMin, SNAP_STEP);
+      startMin = Math.max(0, Math.min(23 * 60 + 45, startMin));
+      const endMin = Math.min(24 * 60, startMin + durationMin);
+
+      if (!ghostEl || ghostEl.parentElement !== col || ghostEl.dataset.taskGhost !== "1") {
+        removeGhost();
+        createGhost(col, startMin, endMin, activePayload && activePayload.categoryId);
+        if (ghostEl) ghostEl.dataset.taskGhost = "1";
+      } else {
+        updateGhost(startMin, endMin);
+      }
+      if (labelEl && activePayload && activePayload.title) {
+        const dispEnd = endMin === 24 * 60 ? 24 * 60 - 1 : endMin;
+        labelEl.textContent = Cal.date.minutesToHHmm(startMin) + " \u2013 " + Cal.date.minutesToHHmm(dispEnd) + " \u00b7 " + activePayload.title;
+      }
+    });
+
+    vc.addEventListener("dragleave", function (e) {
+      if (!ghostEl || ghostEl.dataset.taskGhost !== "1") return;
+      if (!e.relatedTarget || !vc.contains(e.relatedTarget)) {
+        clearTaskGhost();
+      }
+    });
+
+    vc.addEventListener("drop", function (e) {
+      if (monthDragPayload) return;
+      const col = e.target && e.target.closest ? e.target.closest(".tg-daycol") : null;
+      const payload = getActiveTaskPayload(e);
+      clearTaskGhost();
+      if (!col || !payload || !payload.taskId) return;
+      if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) return;
+
+      e.preventDefault();
+      const durationMin = (typeof payload.durationMin === "number" && isFinite(payload.durationMin))
+        ? Math.max(15, Math.min(480, Math.round(payload.durationMin)))
+        : 60;
+      const rawMin = getMinutesFromY(col, e.clientY);
+      let startMin = Cal.date.snapMinutes(rawMin, SNAP_STEP);
+      startMin = Math.max(0, Math.min(23 * 60 + 45, startMin));
+      const endMin = Math.min(24 * 60, startMin + durationMin);
+      const displayEnd = endMin >= 24 * 60 ? 24 * 60 - 1 : endMin;
+      const startStr = Cal.date.minutesToHHmm(startMin);
+      const endStr = Cal.date.minutesToHHmm(displayEnd);
+
+      const res = Cal.store && typeof Cal.store.scheduleTask === "function"
+        ? Cal.store.scheduleTask(payload.taskId, { date: col.dataset.iso, start: startStr, end: endStr })
+        : null;
+      if (Cal.tasks && typeof Cal.tasks.clearActiveDragPayload === "function") {
+        Cal.tasks.clearActiveDragPayload();
+      }
+
+      if (res && res.event) {
+        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+        if (interactionHooks && typeof interactionHooks.onTaskScheduled === "function") {
+          interactionHooks.onTaskScheduled(res);
+        } else if (Cal.toast) {
+          Cal.toast.show("Đã lên lịch: " + res.event.title + " (" + startStr + " \u2013 " + endStr + ")", {
+            type: "success",
+            timeout: 7000,
+            actionLabel: "Hoàn tác",
+            onAction: function () {
+              Cal.store.deleteEvent(res.event.id);
+            }
+          });
+        }
+      } else if (Cal.toast) {
+        Cal.toast.show("Không thể lên lịch công việc", { type: "error" });
+      }
+    });
+
+    document.addEventListener("dragend", function () {
+      clearTaskGhost();
+      if (Cal.tasks && typeof Cal.tasks.clearActiveDragPayload === "function") {
+        Cal.tasks.clearActiveDragPayload();
+      }
+    });
+  }
+
+  function initTimelineZoom(vc) {
+    vc.addEventListener("wheel", function (e) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const body = e.target && e.target.closest ? e.target.closest(".tg-body") : null;
+      if (!body) return;
+
+      e.preventDefault();
+      const oldHH = getHH();
+      const delta = e.deltaY < 0 ? 6 : -6;
+      const nextHH = Math.max(36, Math.min(84, Math.round(oldHH + delta)));
+      if (nextHH === oldHH) return;
+
+      const grid = body.querySelector(".tg-grid");
+      const gridRect = grid ? grid.getBoundingClientRect() : body.getBoundingClientRect();
+      const cursorHour = Math.max(0, (e.clientY - gridRect.top) / oldHH);
+
+      if (Cal.views && typeof Cal.views.setHourHeight === "function") {
+        Cal.views.setHourHeight(nextHH);
+      }
+      if (Cal.store && typeof Cal.store.setSettings === "function" && !(Cal.store.isReadOnly && Cal.store.isReadOnly())) {
+        Cal.store.setSettings({ hourHeight: nextHH });
+      }
+      if (interactionHooks && typeof interactionHooks.onZoomChange === "function") {
+        interactionHooks.onZoomChange(nextHH);
+      }
+
+      const newBody = vc.querySelector(".tg-body");
+      const newGrid = newBody ? newBody.querySelector(".tg-grid") : null;
+      if (newBody && newGrid) {
+        const newGridRect = newGrid.getBoundingClientRect();
+        const shift = (newGridRect.top + cursorHour * nextHH) - e.clientY;
+        newBody.scrollTop = Math.max(0, newBody.scrollTop + shift);
+      }
+    }, { passive: false });
+  }
+
+  function init(hooks) {
+    interactionHooks = hooks && typeof hooks === "object" ? hooks : {};
+    if (initialized) return;
     const vc = document.getElementById("view-container");
+    if (!vc) return;
+    initialized = true;
     vc.addEventListener("pointerdown", onPointerDown);
     initMonthDrag(vc);
+    initTaskDrop(vc);
+    initTimelineZoom(vc);
   }
 
   Cal.interactions = { init: init, cancelGhost: cancelGhost, commitMove: commitMove, commitResize: commitResize };

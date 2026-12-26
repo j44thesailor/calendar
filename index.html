@@ -3,32 +3,49 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b0a18" />
+  <meta name="theme-color" content="#0b0e17" />
   <title>Lịch Cá Nhân</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' rx='3' fill='%230b0e17'/%3E%3Crect x='2' y='3' width='12' height='3' fill='%234ade80'/%3E%3Crect x='4' y='1' width='2' height='2' fill='%234ade80'/%3E%3Crect x='10' y='1' width='2' height='2' fill='%234ade80'/%3E%3Crect x='2' y='6' width='12' height='8' fill='%23171d2d'/%3E%3Crect x='4' y='8' width='2' height='2' fill='%23f0effa'/%3E%3Crect x='7' y='8' width='2' height='2' fill='%23f0effa'/%3E%3Crect x='10' y='8' width='2' height='2' fill='%234ade80'/%3E%3Crect x='4' y='11' width='2' height='2' fill='%23f0effa'/%3E%3Crect x='7' y='11' width='2' height='2' fill='%23f0effa'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <header id="app-header">
-    <button id="btn-sidebar" class="icon-btn" title="Thu gọn sidebar">☰</button>
-    <button id="btn-today" class="btn">Hôm nay</button>
-    <button id="btn-prev" class="icon-btn">‹</button>
-    <button id="btn-next" class="icon-btn">›</button>
+    <button id="btn-sidebar" class="icon-btn" type="button" title="Thu gọn thanh bên" aria-label="Thu gọn thanh bên" data-icon="menu" data-icon-size="16"></button>
+    <button id="btn-today" class="btn" type="button">Hôm nay</button>
+    <button id="btn-prev" class="icon-btn" type="button" aria-label="Trước" data-icon="chevron-left" data-icon-size="16"></button>
+    <button id="btn-next" class="icon-btn" type="button" aria-label="Sau" data-icon="chevron-right" data-icon-size="16"></button>
     <h1 id="period-title"></h1>
     <div class="view-switch">
-      <button data-view="month" class="active">Tháng</button>
-      <button data-view="week">Tuần</button>
-      <button data-view="day">Ngày</button>
-      <button data-view="agenda">Lịch trình</button>
+      <button type="button" data-view="month" class="active">Tháng</button>
+      <button type="button" data-view="week">Tuần</button>
+      <button type="button" data-view="day">Ngày</button>
+      <button type="button" data-view="agenda">Lịch trình</button>
+      <button type="button" data-view="analytics">Thống kê</button>
     </div>
     <div class="header-actions">
       <div class="search-wrap">
         <input id="search-input" class="search-input" type="search" placeholder="Tìm sự kiện (/)" aria-label="Tìm kiếm sự kiện" autocomplete="off" />
       </div>
-      <button id="btn-theme" class="icon-btn" type="button" title="Chuyển chế độ Sáng / Tối" aria-label="Chuyển chế độ Sáng / Tối">☀</button>
-      <button id="btn-shortcuts" class="icon-btn" type="button" title="Phím tắt (?)" aria-label="Xem danh sách phím tắt">?</button>
+      <button id="btn-cmdk" class="btn cmdk-trigger" type="button" title="Bảng lệnh nhanh (Ctrl+K)" aria-label="Mở bảng lệnh nhanh (Ctrl+K)">
+        <span class="btn-icon" data-icon="cmdk" data-icon-size="14" aria-hidden="true"></span>
+        <span class="kbd-chip">Ctrl+K</span>
+      </button>
+      <button id="btn-focus" class="btn focus-trigger" type="button" title="Chế độ Tập trung (F)" aria-label="Mở Chế độ Tập trung (F)">
+        <span class="btn-icon" data-icon="focus" data-icon-size="14" aria-hidden="true"></span>
+        <span class="focus-trigger-label">Focus</span>
+        <span class="kbd-chip">F</span>
+      </button>
+      <button id="btn-lunar-toggle" class="icon-btn lunar-toggle-btn" type="button" title="Bật / tắt Lịch Âm" aria-label="Bật / tắt Lịch Âm" aria-pressed="true">
+        <span class="btn-icon" data-icon="moon" data-icon-size="14" aria-hidden="true"></span>
+        <span class="lunar-toggle-label">ÂL</span>
+      </button>
+      <button id="btn-theme" class="icon-btn" type="button" title="Chuyển chế độ Sáng / Tối" aria-label="Chuyển chế độ Sáng / Tối" data-icon="sun" data-icon-size="16"></button>
+      <button id="btn-shortcuts" class="icon-btn" type="button" title="Phím tắt (?)" aria-label="Xem danh sách phím tắt" data-icon="keyboard" data-icon-size="16"></button>
       <div id="account-wrap" class="account-wrap">
         <button id="btn-account" class="btn account-btn" type="button" aria-haspopup="false" aria-expanded="false" aria-controls="account-menu" aria-label="Đăng nhập bằng Google để đồng bộ lịch giữa các thiết bị">Đăng nhập Google</button>
         <div id="account-menu" class="account-menu" role="menu" aria-label="Tài khoản" hidden>
@@ -36,21 +53,111 @@
           <button id="btn-signout" class="btn btn-full" type="button" role="menuitem">Đăng xuất</button>
         </div>
       </div>
-      <button id="btn-new-event" class="btn btn-primary btn-new-event" aria-label="Tạo sự kiện"><span class="btn-new-plus" aria-hidden="true">+</span><span class="btn-new-label"> Tạo sự kiện</span></button>
+      <button id="btn-new-event" class="btn btn-primary btn-new-event" type="button" aria-label="Tạo sự kiện">
+        <span class="btn-new-plus" data-icon="plus" data-icon-size="14" aria-hidden="true"></span>
+        <span class="btn-new-label">Tạo sự kiện</span>
+      </button>
     </div>
   </header>
   <div id="app-body">
     <aside id="sidebar">
-      <div class="brand"><span class="brand-dot" aria-hidden="true"></span>Lịch Cá Nhân<span class="brand-sub">Quản lý thời gian</span></div>
-      <div id="mini-cal"></div>
-      <div class="section-header">
-        <div class="section-label">DANH MỤC</div>
-        <button id="btn-add-category" class="icon-btn icon-btn-xs" type="button" title="Thêm danh mục mới" aria-label="Thêm danh mục mới">+</button>
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">Lịch Cá Nhân</span>
+        <span class="brand-sub">Sanctuary · Life OS</span>
       </div>
-      <div id="category-filters" class="cat-filters"></div>
+
+      <section id="sanctuary-card" class="sanctuary-card" aria-label="Pixel Sanctuary">
+        <div class="sanctuary-header">
+          <span id="sanctuary-season-label" class="sanctuary-season-label">Tự động</span>
+          <button id="btn-sanctuary-toggle" class="icon-btn icon-btn-xs sanctuary-toggle-btn" type="button" title="Thu gọn / mở rộng Pixel Sanctuary" aria-label="Thu gọn / mở rộng Pixel Sanctuary" aria-expanded="true" data-icon="chevron-down" data-icon-size="12"></button>
+        </div>
+        <div class="sanctuary-body">
+          <div class="sanctuary-canvas-wrap">
+            <canvas id="sanctuary-canvas" width="208" height="104" aria-label="Khung cảnh Pixel Sanctuary theo mùa và thói quen"></canvas>
+          </div>
+          <div id="sanctuary-season-bar" class="sanctuary-season-bar" role="group" aria-label="Chọn mùa Pixel Sanctuary">
+            <button type="button" class="sanctuary-season-btn" data-season-btn="auto" title="Mùa tự động theo tháng" aria-label="Mùa tự động" aria-pressed="true">
+              <span class="season-btn-icon" data-icon="spark" data-icon-size="12" aria-hidden="true"></span>
+              <span class="season-btn-txt">Auto</span>
+            </button>
+            <button type="button" class="sanctuary-season-btn" data-season-btn="spring" title="Mùa Xuân" aria-label="Mùa Xuân" aria-pressed="false">
+              <span class="season-btn-icon" data-icon="flower" data-icon-size="12" aria-hidden="true"></span>
+              <span class="season-btn-txt">Xuân</span>
+            </button>
+            <button type="button" class="sanctuary-season-btn" data-season-btn="summer" title="Mùa Hạ" aria-label="Mùa Hạ" aria-pressed="false">
+              <span class="season-btn-icon" data-icon="sun-season" data-icon-size="12" aria-hidden="true"></span>
+              <span class="season-btn-txt">Hạ</span>
+            </button>
+            <button type="button" class="sanctuary-season-btn" data-season-btn="autumn" title="Mùa Thu" aria-label="Mùa Thu" aria-pressed="false">
+              <span class="season-btn-icon" data-icon="leaf" data-icon-size="12" aria-hidden="true"></span>
+              <span class="season-btn-txt">Thu</span>
+            </button>
+            <button type="button" class="sanctuary-season-btn" data-season-btn="winter" title="Mùa Đông" aria-label="Mùa Đông" aria-pressed="false">
+              <span class="season-btn-icon" data-icon="snowflake" data-icon-size="12" aria-hidden="true"></span>
+              <span class="season-btn-txt">Đông</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div id="mini-cal"></div>
+
+      <section id="habits-section" class="sidebar-section" aria-label="Thói quen hằng ngày">
+        <div class="section-header">
+          <div class="section-label">THÓI QUEN</div>
+          <button id="btn-add-habit" class="icon-btn icon-btn-xs" type="button" title="Thêm thói quen mới" aria-label="Thêm thói quen mới" data-icon="plus" data-icon-size="12"></button>
+        </div>
+        <div id="habits-list" class="habits-list"></div>
+      </section>
+
+      <section id="countdowns-section" class="sidebar-section" aria-label="Mốc đếm ngược">
+        <div class="section-header">
+          <div class="section-label">ĐẾM NGƯỢC</div>
+          <button id="btn-add-countdown" class="icon-btn icon-btn-xs" type="button" title="Thêm mốc đếm ngược" aria-label="Thêm mốc đếm ngược" data-icon="plus" data-icon-size="12"></button>
+        </div>
+        <div id="countdowns-list" class="countdowns-list"></div>
+      </section>
+
+      <section id="tasks-section" class="sidebar-section" aria-label="Việc cần làm">
+        <div class="section-header">
+          <div class="section-label">VIỆC CẦN LÀM</div>
+        </div>
+        <form id="task-quick-form" class="task-quick-form">
+          <div class="task-quick-row">
+            <input id="task-quick-input" name="title" type="text" maxlength="120" autocomplete="off" placeholder="Thêm việc cần làm…" aria-label="Tên việc cần làm" />
+            <button class="btn btn-primary btn-xs task-add-btn" type="submit" title="Thêm việc" aria-label="Thêm việc" data-icon="plus" data-icon-size="12"></button>
+          </div>
+          <div class="task-quick-meta">
+            <div class="task-duration-pills" role="group" aria-label="Thời lượng">
+              <button type="button" class="task-dur-pill" data-duration="30">30p</button>
+              <button type="button" class="task-dur-pill" data-duration="60">60p</button>
+              <button type="button" class="task-dur-pill" data-duration="90">90p</button>
+            </div>
+            <select id="task-category-select" name="categoryId" aria-label="Danh mục công việc"></select>
+          </div>
+        </form>
+        <div id="tasks-list" class="tasks-list"></div>
+      </section>
+
+      <section class="sidebar-section" aria-label="Bộ lọc danh mục">
+        <div class="section-header">
+          <div class="section-label">DANH MỤC</div>
+          <button id="btn-add-category" class="icon-btn icon-btn-xs" type="button" title="Thêm danh mục mới" aria-label="Thêm danh mục mới" data-icon="plus" data-icon-size="12"></button>
+        </div>
+        <div id="category-filters" class="cat-filters"></div>
+      </section>
+
       <div class="sidebar-bottom">
-        <button id="btn-export" class="btn btn-full">↓ Xuất JSON</button>
-        <label class="btn btn-full">↑ Nhập JSON<input id="btn-import" type="file" accept="application/json" hidden /></label>
+        <button id="btn-export" class="btn btn-full btn-with-icon" type="button">
+          <span class="btn-icon" data-icon="export" data-icon-size="14" aria-hidden="true"></span>
+          <span>Xuất JSON</span>
+        </button>
+        <label class="btn btn-full btn-with-icon">
+          <span class="btn-icon" data-icon="import" data-icon-size="14" aria-hidden="true"></span>
+          <span>Nhập JSON</span>
+          <input id="btn-import" type="file" accept="application/json" hidden />
+        </label>
       </div>
     </aside>
     <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
@@ -58,11 +165,15 @@
       <div id="view-container"></div>
       <section id="ai-dock" aria-label="Trợ lý AI xếp lịch">
         <div id="ai-panel" class="ai-panel hidden" aria-live="polite"></div>
+        <div id="ai-image-preview" class="ai-image-preview hidden" aria-live="polite"></div>
         <form id="ai-form" class="ai-form">
-          <span class="ai-spark" aria-hidden="true">✦</span>
+          <span class="ai-spark" data-icon="spark" data-icon-size="16" aria-hidden="true"></span>
           <input id="ai-input" type="text" maxlength="500" autocomplete="off" placeholder="Nhắn để xếp lịch… vd: mai 4 giờ họp nhóm, mỗi thứ 4 4 giờ học Hóa vô cơ" aria-label="Nhắn tiếng người để AI xếp lịch" />
+          <button id="ai-image-btn" class="icon-btn" type="button" title="Đính kèm ảnh thời khóa biểu" aria-label="Đính kèm ảnh thời khóa biểu" data-icon="image" data-icon-size="16"></button>
+          <input id="ai-image-input" type="file" accept="image/*" hidden />
+          <button id="ai-mic-btn" class="icon-btn" type="button" title="Nhập giọng nói tiếng Việt" aria-label="Nhập giọng nói tiếng Việt" aria-pressed="false" data-icon="mic" data-icon-size="16"></button>
           <button id="ai-send" class="btn btn-primary" type="submit">Gửi</button>
-          <button id="ai-settings" class="icon-btn" type="button" aria-label="Cài đặt AI" title="Cài đặt AI">⚙</button>
+          <button id="ai-settings" class="icon-btn" type="button" aria-label="Cài đặt AI" title="Cài đặt AI" data-icon="settings" data-icon-size="16"></button>
         </form>
       </section>
       <footer id="status-bar"><span id="status-left"></span><span id="status-sync" class="status-sync" role="status" hidden></span><span id="status-right"></span></footer>
@@ -72,14 +183,23 @@
   <div id="modal-root" class="modal-root hidden"></div>
 
   <script defer src="js/date.js"></script>
+  <script defer src="js/lunar.js"></script>
+  <script defer src="js/icons.js"></script>
   <script defer src="js/store.js"></script>
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/pixel-world.js"></script>
   <script defer src="js/calendar-views.js"></script>
   <script defer src="js/pickers.js"></script>
   <script defer src="js/modal.js"></script>
   <script defer src="js/interactions.js"></script>
   <script defer src="js/toast.js"></script>
+  <script defer src="js/habits.js"></script>
+  <script defer src="js/tasks.js"></script>
+  <script defer src="js/analytics.js"></script>
+  <script defer src="js/focus.js"></script>
   <script defer src="js/ai.js"></script>
   <script defer src="js/ai-ui.js"></script>
+  <script defer src="js/cmdk.js"></script>
   <script defer src="js/firebase-config.js"></script>
   <script defer src="js/sync-core.js"></script>
   <script defer src="js/sync-ui.js"></script>

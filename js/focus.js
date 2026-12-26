@@ -1,0 +1,787 @@
+(function () {
+  "use strict";
+  const Cal = (window.Cal = window.Cal || {});
+
+  const DEFAULT_MODES = {
+    "25": 25 * 60,
+    "50": 50 * 60
+  };
+
+  let hooks = {};
+  let overlayEl = null;
+  let stageEl = null;
+  let canvasEl = null;
+  let eventLabelEl = null;
+  let timerDisplayEl = null;
+  let toggleBtnEl = null;
+  let resetBtnEl = null;
+  let finishBtnEl = null;
+  let closeBtnEl = null;
+  let audioToggleEl = null;
+  let audioToggleLabelEl = null;
+  let audioIconEl = null;
+  let volRainEl = null;
+  let volCampfireEl = null;
+  let volBrownEl = null;
+  let sfxToggleEl = null;
+  let notesEl = null;
+  let modeButtons = [];
+
+  let opened = false;
+  let lastFocusedElement = null;
+  let worldController = null;
+  let unsubscribeStore = null;
+  let resizeHandler = null;
+  let keydownHandler = null;
+
+  let mode = "25"; // "25" | "50" | "event"
+  let totalSeconds = DEFAULT_MODES["25"];
+  let remainingSeconds = DEFAULT_MODES["25"];
+  let elapsedSeconds = 0;
+  let running = false;
+  let tickTimer = null;
+  let lastTickMs = 0;
+  let activeEvent = null;
+  let notesDraft = "";
+
+  function pad2(n) {
+    return String(Math.max(0, Math.floor(n))).padStart(2, "0");
+  }
+
+  function formatMMSS(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return pad2(mins) + ":" + pad2(rem);
+  }
+
+  function getTodayISO() {
+    if (Cal.date && typeof Cal.date.toISODate === "function") {
+      return Cal.date.toISODate(new Date());
+    }
+    const d = new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function getTodayHabitStats() {
+    if (!Cal.store) return { habitDoneCount: 0, habitTotalCount: 0 };
+    const habits = typeof Cal.store.getHabits === "function" ? Cal.store.getHabits() : [];
+    const logs = typeof Cal.store.getHabitLogs === "function" ? Cal.store.getHabitLogs() : {};
+    const todayISO = getTodayISO();
+    const doneIds = Array.isArray(logs[todayISO]) ? logs[todayISO] : [];
+    let doneCount = 0;
+    for (let i = 0; i < habits.length; i++) {
+      if (doneIds.indexOf(habits[i].id) !== -1) doneCount++;
+    }
+    return { habitDoneCount: doneCount, habitTotalCount: habits.length };
+  }
+
+  function getWorldContext() {
+    const ctx = (hooks && typeof hooks.getContext === "function") ? (hooks.getContext() || {}) : {};
+    const settings = (Cal.store && typeof Cal.store.getSettings === "function") ? (Cal.store.getSettings() || {}) : {};
+    const month = (typeof ctx.month === "number" && ctx.month >= 1 && ctx.month <= 12)
+      ? ctx.month
+      : (new Date().getMonth() + 1);
+    const seasonMode = ctx.seasonMode || settings.seasonMode || "auto";
+    const habitStats = getTodayHabitStats();
+    return {
+      seasonMode: seasonMode,
+      month: month,
+      habitDoneCount: habitStats.habitDoneCount,
+      habitTotalCount: habitStats.habitTotalCount,
+      focusActive: true
+    };
+  }
+
+  function findTargetEventForToday() {
+    if (!Cal.store || typeof Cal.store.eventsForDate !== "function" || !Cal.date || typeof Cal.date.parseTime !== "function") {
+      return null;
+    }
+    const now = new Date();
+    const todayISO = getTodayISO();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const settings = typeof Cal.store.getSettings === "function" ? (Cal.store.getSettings() || {}) : {};
+    const hidden = Array.isArray(settings.hiddenCategories) ? settings.hiddenCategories : [];
+    const events = Cal.store.eventsForDate(todayISO) || [];
+
+    const timed = [];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev || ev.allDay) continue;
+      if (hidden.indexOf(ev.categoryId) !== -1) continue;
+      const startMin = Cal.date.parseTime(ev.start);
+      const endMin = Cal.date.parseTime(ev.end);
+      if (startMin === null || endMin === null || endMin <= startMin) continue;
+      timed.push({ ev: ev, startMin: startMin, endMin: endMin });
+    }
+    if (timed.length === 0) return null;
+
+    // Prefer currently active event, else next upcoming event today
+    for (let i = 0; i < timed.length; i++) {
+      const item = timed[i];
+      if (item.startMin <= nowMins && item.endMin > nowMins) {
+        const remMins = Math.max(1, item.endMin - nowMins);
+        return {
+          id: item.ev.masterId || item.ev.id,
+          title: item.ev.title,
+          start: item.ev.start,
+          end: item.ev.end,
+          durationSec: remMins * 60,
+          status: "active"
+        };
+      }
+    }
+    for (let i = 0; i < timed.length; i++) {
+      const item = timed[i];
+      if (item.startMin > nowMins) {
+        const durMins = Math.max(1, item.endMin - item.startMin);
+        return {
+          id: item.ev.masterId || item.ev.id,
+          title: item.ev.title,
+          start: item.ev.start,
+          end: item.ev.end,
+          durationSec: durMins * 60,
+          status: "upcoming"
+        };
+      }
+    }
+    return null;
+  }
+
+  function renderIcon(el, name, fallbackText) {
+    if (!el) return;
+    if (Cal.icons && typeof Cal.icons.renderInto === "function") {
+      Cal.icons.renderInto(el, name, { size: 16 });
+    } else {
+      el.textContent = fallbackText || "";
+    }
+  }
+
+  function setHiddenState(el, hidden) {
+    if (!el) return;
+    if (el.classList) {
+      if (hidden) el.classList.add("hidden");
+      else el.classList.remove("hidden");
+    }
+    if (typeof el.setAttribute === "function") {
+      el.setAttribute("aria-hidden", hidden ? "true" : "false");
+    }
+  }
+
+  function clearChildren(el) {
+    if (!el) return;
+    el.textContent = "";
+    if (el.firstChild !== undefined) {
+      while (el.firstChild) {
+        if (typeof el.removeChild === "function") el.removeChild(el.firstChild);
+        else break;
+      }
+    } else if (Array.isArray(el.children) && typeof el.removeChild === "function") {
+      while (el.children.length > 0) {
+        el.removeChild(el.children[0]);
+      }
+    }
+  }
+
+  function createEl(tag, className, id) {
+    const el = document.createElement(tag);
+    if (className) {
+      el.className = className;
+      if (el.classList && typeof el.classList.add === "function") {
+        className.split(/\s+/).forEach(function (c) {
+          if (c) el.classList.add(c);
+        });
+      }
+    }
+    if (id) el.id = id;
+    return el;
+  }
+
+  function makeSliderRow(id, labelText, channel) {
+    const row = createEl("div", "focus-slider-row");
+    const lab = createEl("label", "focus-slider-label");
+    lab.setAttribute("for", id);
+    lab.textContent = labelText;
+
+    const input = createEl("input", "focus-slider", id);
+    input.type = "range";
+    input.min = "0";
+    input.max = "1";
+    input.step = "0.05";
+    input.setAttribute("aria-label", labelText);
+
+    const valEl = createEl("span", "focus-slider-val");
+    valEl.textContent = "0%";
+
+    input.addEventListener("input", function () {
+      const v = parseFloat(input.value);
+      const clamped = isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+      valEl.textContent = Math.round(clamped * 100) + "%";
+      if (Cal.audio && typeof Cal.audio.setChannelVolume === "function") {
+        Cal.audio.setChannelVolume(channel, clamped);
+      }
+    });
+
+    row.appendChild(lab);
+    row.appendChild(input);
+    row.appendChild(valEl);
+    return { row: row, input: input, valEl: valEl };
+  }
+
+  function ensureOverlay() {
+    if (overlayEl) return overlayEl;
+
+    const existing = typeof document.getElementById === "function" ? document.getElementById("focus-overlay") : null;
+    const hasRealShell = Boolean(existing && existing.parentNode);
+
+    if (hasRealShell && typeof existing.querySelector === "function" && existing.querySelector("#focus-canvas")) {
+      overlayEl = existing;
+      stageEl = existing.querySelector(".focus-stage");
+      canvasEl = existing.querySelector("#focus-canvas");
+      eventLabelEl = existing.querySelector("#focus-event-label");
+      timerDisplayEl = existing.querySelector("#focus-timer-display");
+      toggleBtnEl = existing.querySelector("#focus-toggle-btn");
+      resetBtnEl = existing.querySelector("#focus-reset-btn");
+      finishBtnEl = existing.querySelector("#focus-finish-btn");
+      closeBtnEl = existing.querySelector("#focus-close-btn");
+      audioToggleEl = existing.querySelector("#focus-audio-toggle");
+      audioToggleLabelEl = existing.querySelector(".focus-audio-toggle-label");
+      audioIconEl = existing.querySelector(".focus-audio-icon");
+      volRainEl = existing.querySelector("#focus-vol-rain");
+      volCampfireEl = existing.querySelector("#focus-vol-campfire");
+      volBrownEl = existing.querySelector("#focus-vol-brown");
+      sfxToggleEl = existing.querySelector("#focus-sfx-toggle");
+      notesEl = existing.querySelector("#focus-notes");
+      modeButtons = Array.from(existing.querySelectorAll("[data-focus-mode]"));
+      return overlayEl;
+    }
+
+    overlayEl = hasRealShell ? existing : createEl("div", "focus-overlay hidden", "focus-overlay");
+    if (hasRealShell) {
+      clearChildren(overlayEl);
+      if (overlayEl.classList) {
+        overlayEl.classList.add("focus-overlay");
+        overlayEl.classList.add("hidden");
+      }
+    }
+    overlayEl.setAttribute("role", "dialog");
+    overlayEl.setAttribute("aria-modal", "true");
+    overlayEl.setAttribute("aria-labelledby", "focus-title");
+    overlayEl.setAttribute("aria-hidden", "true");
+
+    const backdrop = createEl("div", "focus-backdrop");
+    backdrop.addEventListener("click", function () { close(); });
+
+    const shell = createEl("div", "focus-shell");
+
+    // Header
+    const header = createEl("div", "focus-header");
+    const titleWrap = createEl("div", "focus-title-wrap");
+    const titleIcon = createEl("span", "focus-title-icon");
+    renderIcon(titleIcon, "focus", "◎");
+    const titleEl = createEl("h2", "focus-title", "focus-title");
+    titleEl.textContent = "Chế độ Tập trung";
+    eventLabelEl = createEl("div", "focus-event-label", "focus-event-label");
+    titleWrap.appendChild(titleIcon);
+    titleWrap.appendChild(titleEl);
+    titleWrap.appendChild(eventLabelEl);
+
+    closeBtnEl = createEl("button", "icon-btn focus-close-btn", "focus-close-btn");
+    closeBtnEl.type = "button";
+    closeBtnEl.setAttribute("aria-label", "Đóng chế độ Tập trung");
+    closeBtnEl.title = "Đóng (Esc)";
+    renderIcon(closeBtnEl, "close", "×");
+    closeBtnEl.addEventListener("click", function () { close(); });
+
+    header.appendChild(titleWrap);
+    header.appendChild(closeBtnEl);
+
+    // Main body grid: Canvas stage + Side control panel
+    const body = createEl("div", "focus-body");
+
+    stageEl = createEl("div", "focus-stage");
+    canvasEl = createEl("canvas", "focus-canvas", "focus-canvas");
+    canvasEl.width = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_W) || 208;
+    canvasEl.height = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_H) || 104;
+    canvasEl.style.imageRendering = "pixelated";
+    stageEl.appendChild(canvasEl);
+
+    const panel = createEl("div", "focus-panel");
+
+    // Timer Card
+    const timerCard = createEl("div", "focus-card focus-timer-card");
+    const modesRow = createEl("div", "focus-modes");
+    modesRow.setAttribute("role", "group");
+    modesRow.setAttribute("aria-label", "Chế độ hẹn giờ");
+
+    const modeSpecs = [
+      { id: "25", label: "25p Pomodoro" },
+      { id: "50", label: "50p Deep Work" },
+      { id: "event", label: "Theo sự kiện" }
+    ];
+    modeButtons = modeSpecs.map(function (spec) {
+      const btn = createEl("button", "btn focus-mode-btn");
+      btn.type = "button";
+      btn.dataset.focusMode = spec.id;
+      btn.textContent = spec.label;
+      btn.addEventListener("click", function () { selectMode(spec.id); });
+      modesRow.appendChild(btn);
+      return btn;
+    });
+
+    timerDisplayEl = createEl("div", "focus-timer-display", "focus-timer-display");
+    timerDisplayEl.textContent = formatMMSS(remainingSeconds);
+
+    const controlsRow = createEl("div", "focus-controls");
+    toggleBtnEl = createEl("button", "btn btn-primary focus-toggle-btn", "focus-toggle-btn");
+    toggleBtnEl.type = "button";
+    toggleBtnEl.textContent = "Bắt đầu";
+    toggleBtnEl.addEventListener("click", function () {
+      if (running) pauseTimer();
+      else startTimer();
+    });
+
+    resetBtnEl = createEl("button", "btn focus-reset-btn", "focus-reset-btn");
+    resetBtnEl.type = "button";
+    resetBtnEl.textContent = "Đặt lại";
+    resetBtnEl.addEventListener("click", function () { resetTimer(); });
+
+    finishBtnEl = createEl("button", "btn focus-finish-btn", "focus-finish-btn");
+    finishBtnEl.type = "button";
+    finishBtnEl.textContent = "Hoàn thành & Lưu";
+    finishBtnEl.addEventListener("click", function () { finishSession(false); });
+
+    controlsRow.appendChild(toggleBtnEl);
+    controlsRow.appendChild(resetBtnEl);
+    controlsRow.appendChild(finishBtnEl);
+
+    timerCard.appendChild(modesRow);
+    timerCard.appendChild(timerDisplayEl);
+    timerCard.appendChild(controlsRow);
+
+    // Soundscape Mixer Card
+    const soundCard = createEl("div", "focus-card focus-sound-panel");
+    const soundHead = createEl("div", "focus-sound-head");
+    audioToggleEl = createEl("button", "btn focus-audio-toggle", "focus-audio-toggle");
+    audioToggleEl.type = "button";
+    audioToggleEl.setAttribute("aria-pressed", "false");
+    audioIconEl = createEl("span", "focus-audio-icon");
+    audioToggleLabelEl = createEl("span", "focus-audio-toggle-label");
+    audioToggleLabelEl.textContent = "Âm thanh nền: Tắt";
+    renderIcon(audioIconEl, "volume-mute", "🔇");
+    audioToggleEl.appendChild(audioIconEl);
+    audioToggleEl.appendChild(audioToggleLabelEl);
+    audioToggleEl.addEventListener("click", function () {
+      if (Cal.audio && typeof Cal.audio.toggleMaster === "function") {
+        Cal.audio.toggleMaster();
+      }
+      syncAudioUI();
+    });
+    soundHead.appendChild(audioToggleEl);
+
+    const rainRow = makeSliderRow("focus-vol-rain", "Mưa rơi", "rain");
+    const fireRow = makeSliderRow("focus-vol-campfire", "Lửa trại", "campfire");
+    const brownRow = makeSliderRow("focus-vol-brown", "Brown Noise", "brown");
+    volRainEl = rainRow.input;
+    volCampfireEl = fireRow.input;
+    volBrownEl = brownRow.input;
+
+    const sfxRow = createEl("label", "focus-sfx-row");
+    sfxToggleEl = createEl("input", "focus-sfx-toggle", "focus-sfx-toggle");
+    sfxToggleEl.type = "checkbox";
+    sfxToggleEl.addEventListener("change", function () {
+      if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) {
+        syncAudioUI();
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          Cal.toast.show("Chế độ chỉ đọc — không thể thay đổi cài đặt.", { type: "info" });
+        }
+        return;
+      }
+      if (Cal.store && typeof Cal.store.setSettings === "function") {
+        Cal.store.setSettings({ soundSfx: Boolean(sfxToggleEl.checked) });
+      }
+    });
+    const sfxTxt = createEl("span");
+    sfxTxt.textContent = "Âm thanh phản hồi (SFX)";
+    sfxRow.appendChild(sfxToggleEl);
+    sfxRow.appendChild(sfxTxt);
+
+    soundCard.appendChild(soundHead);
+    soundCard.appendChild(rainRow.row);
+    soundCard.appendChild(fireRow.row);
+    soundCard.appendChild(brownRow.row);
+    soundCard.appendChild(sfxRow);
+
+    // Quick Notes Card
+    const notesCard = createEl("div", "focus-card focus-notes-card");
+    const notesLabel = createEl("label", "focus-notes-label");
+    notesLabel.setAttribute("for", "focus-notes");
+    notesLabel.textContent = "Ghi chú nhanh";
+    notesEl = createEl("textarea", "focus-notes", "focus-notes");
+    notesEl.rows = 3;
+    notesEl.placeholder = "Ghi lại ý tưởng hoặc mục tiêu cho phiên tập trung...";
+    notesEl.value = notesDraft;
+    notesEl.addEventListener("input", function () {
+      notesDraft = notesEl.value;
+    });
+    notesCard.appendChild(notesLabel);
+    notesCard.appendChild(notesEl);
+
+    panel.appendChild(timerCard);
+    panel.appendChild(soundCard);
+    panel.appendChild(notesCard);
+
+    body.appendChild(stageEl);
+    body.appendChild(panel);
+
+    shell.appendChild(header);
+    shell.appendChild(body);
+
+    overlayEl.appendChild(backdrop);
+    overlayEl.appendChild(shell);
+
+    if (!hasRealShell && document.body && typeof document.body.appendChild === "function") {
+      document.body.appendChild(overlayEl);
+    }
+
+    return overlayEl;
+  }
+
+  function updateCanvasScale() {
+    if (!canvasEl) return;
+    const vw = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_W) || 208;
+    const vh = (Cal.pixelWorld && Cal.pixelWorld.VIRTUAL_H) || 104;
+    const winW = (typeof window !== "undefined" && Number.isFinite(window.innerWidth)) ? window.innerWidth : 1024;
+    const winH = (typeof window !== "undefined" && Number.isFinite(window.innerHeight)) ? window.innerHeight : 768;
+
+    let maxW = Math.max(vw, winW - 48);
+    let maxH = Math.max(vh, Math.floor(winH * 0.56));
+    if (stageEl && typeof stageEl.clientWidth === "number" && stageEl.clientWidth > 0) {
+      maxW = Math.max(vw, stageEl.clientWidth - 16);
+    }
+    if (stageEl && typeof stageEl.clientHeight === "number" && stageEl.clientHeight > 0) {
+      maxH = Math.max(vh, stageEl.clientHeight - 16);
+    }
+
+    const scale = Math.max(1, Math.floor(Math.min(maxW / vw, maxH / vh)));
+    canvasEl.style.width = (vw * scale) + "px";
+    canvasEl.style.height = (vh * scale) + "px";
+    canvasEl.style.imageRendering = "pixelated";
+  }
+
+  function stopTick() {
+    if (tickTimer !== null) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+    running = false;
+    lastTickMs = 0;
+  }
+
+  function syncTimerUI() {
+    if (timerDisplayEl) {
+      timerDisplayEl.textContent = formatMMSS(remainingSeconds);
+    }
+    if (toggleBtnEl) {
+      toggleBtnEl.textContent = running ? "Tạm dừng" : "Bắt đầu";
+      toggleBtnEl.setAttribute("aria-pressed", running ? "true" : "false");
+    }
+    for (let i = 0; i < modeButtons.length; i++) {
+      const btn = modeButtons[i];
+      const active = btn.dataset.focusMode === mode;
+      if (btn.classList) btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (eventLabelEl) {
+      if (mode === "event") {
+        if (activeEvent) {
+          eventLabelEl.textContent = activeEvent.title + " (" + activeEvent.start + "–" + activeEvent.end + ")";
+        } else {
+          eventLabelEl.textContent = "Không có sự kiện sắp tới hôm nay (mặc định 25p)";
+        }
+      } else {
+        const previewEv = activeEvent || findTargetEventForToday();
+        eventLabelEl.textContent = previewEv
+          ? ("Sự kiện tiếp theo: " + previewEv.title + " (" + previewEv.start + ")")
+          : "Không gian tập trung yên tĩnh";
+      }
+    }
+  }
+
+  function syncAudioUI() {
+    const audioState = (Cal.audio && typeof Cal.audio.getState === "function")
+      ? Cal.audio.getState()
+      : { masterEnabled: false, supported: false, channels: { rain: 0.45, campfire: 0.4, brown: 0.25 } };
+    const ch = audioState.channels || {};
+
+    if (audioToggleEl) {
+      audioToggleEl.setAttribute("aria-pressed", audioState.masterEnabled ? "true" : "false");
+      if (audioToggleEl.classList) audioToggleEl.classList.toggle("active", Boolean(audioState.masterEnabled));
+    }
+    if (audioToggleLabelEl) {
+      audioToggleLabelEl.textContent = audioState.masterEnabled ? "Âm thanh nền: Bật" : "Âm thanh nền: Tắt";
+    }
+    if (audioIconEl) {
+      renderIcon(audioIconEl, audioState.masterEnabled ? "volume" : "volume-mute", audioState.masterEnabled ? "🔊" : "🔇");
+    }
+
+    function setSlider(input, val) {
+      if (!input) return;
+      const num = typeof val === "number" && isFinite(val) ? val : 0;
+      input.value = String(num);
+      if (input.parentNode && input.parentNode.querySelector) {
+        const valSpan = input.parentNode.querySelector(".focus-slider-val");
+        if (valSpan) valSpan.textContent = Math.round(num * 100) + "%";
+      }
+    }
+
+    setSlider(volRainEl, ch.rain);
+    setSlider(volCampfireEl, ch.campfire);
+    setSlider(volBrownEl, ch.brown);
+
+    if (sfxToggleEl) {
+      const settings = (Cal.store && typeof Cal.store.getSettings === "function") ? (Cal.store.getSettings() || {}) : {};
+      sfxToggleEl.checked = settings.soundSfx !== false;
+    }
+  }
+
+  function selectMode(nextMode) {
+    stopTick();
+    mode = (nextMode === "50" || nextMode === "event") ? nextMode : "25";
+    elapsedSeconds = 0;
+
+    if (mode === "event") {
+      activeEvent = findTargetEventForToday();
+      totalSeconds = activeEvent ? activeEvent.durationSec : DEFAULT_MODES["25"];
+    } else {
+      activeEvent = findTargetEventForToday();
+      totalSeconds = DEFAULT_MODES[mode];
+    }
+    remainingSeconds = totalSeconds;
+    syncTimerUI();
+  }
+
+  function startTimer() {
+    if (running) return;
+    if (remainingSeconds <= 0) {
+      remainingSeconds = totalSeconds;
+      elapsedSeconds = 0;
+    }
+    running = true;
+    lastTickMs = Date.now();
+    tickTimer = setInterval(function () {
+      const now = Date.now();
+      const deltaSec = Math.max(1, Math.floor((now - lastTickMs) / 1000));
+      lastTickMs += deltaSec * 1000;
+
+      const step = Math.min(remainingSeconds, deltaSec);
+      remainingSeconds = Math.max(0, remainingSeconds - step);
+      elapsedSeconds += step;
+
+      syncTimerUI();
+      if (remainingSeconds <= 0) {
+        finishSession(true);
+      }
+    }, 1000);
+    syncTimerUI();
+  }
+
+  function pauseTimer() {
+    stopTick();
+    syncTimerUI();
+  }
+
+  function resetTimer() {
+    stopTick();
+    elapsedSeconds = 0;
+    if (mode === "event") {
+      activeEvent = findTargetEventForToday();
+      totalSeconds = activeEvent ? activeEvent.durationSec : DEFAULT_MODES["25"];
+    } else {
+      totalSeconds = DEFAULT_MODES[mode] || DEFAULT_MODES["25"];
+    }
+    remainingSeconds = totalSeconds;
+    syncTimerUI();
+  }
+
+  function finishSession(isAutoComplete) {
+    stopTick();
+    const isReadOnly = Boolean(Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly());
+
+    if (elapsedSeconds >= 60) {
+      const mins = Math.max(1, Math.round(elapsedSeconds / 60));
+      if (isReadOnly) {
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          Cal.toast.show("Chế độ chỉ đọc — không thể lưu " + mins + " phút tập trung.", { type: "info" });
+        }
+      } else {
+        const todayISO = getTodayISO();
+        let saved = null;
+        if (Cal.store && typeof Cal.store.logFocusMinutes === "function") {
+          saved = Cal.store.logFocusMinutes(todayISO, mins);
+        }
+        elapsedSeconds = 0;
+        if (Cal.audio && typeof Cal.audio.playSfx === "function") {
+          Cal.audio.playSfx("chime");
+        }
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          if (saved !== null) {
+            Cal.toast.show(
+              (isAutoComplete ? "Hoàn thành phiên! " : "Đã lưu ") + mins + " phút tập trung.",
+              { type: "success" }
+            );
+          } else {
+            Cal.toast.show("Không lưu được phút tập trung.", { type: "error" });
+          }
+        }
+      }
+    } else if (!isAutoComplete) {
+      if (Cal.toast && typeof Cal.toast.show === "function") {
+        Cal.toast.show("Phiên tập trung cần ít nhất 1 phút để lưu.", { type: "info" });
+      }
+    }
+
+    if (isAutoComplete) {
+      remainingSeconds = totalSeconds;
+      elapsedSeconds = 0;
+    }
+    syncTimerUI();
+  }
+
+  function mountWorld() {
+    destroyWorld();
+    if (Cal.pixelWorld && typeof Cal.pixelWorld.mount === "function" && canvasEl) {
+      worldController = Cal.pixelWorld.mount(canvasEl, getWorldContext());
+    }
+  }
+
+  function destroyWorld() {
+    if (worldController && typeof worldController.destroy === "function") {
+      worldController.destroy();
+    }
+    worldController = null;
+  }
+
+  function init(nextHooks) {
+    hooks = Object.assign({}, hooks, nextHooks || {});
+  }
+
+  function open(opts) {
+    ensureOverlay();
+    if (!opened) {
+      lastFocusedElement = (typeof document !== "undefined" && document.activeElement) ? document.activeElement : null;
+    }
+    opened = true;
+    setHiddenState(overlayEl, false);
+
+    if (opts && opts.mode) {
+      selectMode(opts.mode);
+    } else if (!running) {
+      activeEvent = findTargetEventForToday();
+      if (mode === "event") {
+        totalSeconds = activeEvent ? activeEvent.durationSec : DEFAULT_MODES["25"];
+        remainingSeconds = totalSeconds;
+      }
+    }
+
+    if (notesEl) {
+      notesEl.value = notesDraft;
+    }
+
+    syncTimerUI();
+    syncAudioUI();
+    updateCanvasScale();
+    mountWorld();
+
+    if (!resizeHandler && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      resizeHandler = function () {
+        if (opened) updateCanvasScale();
+      };
+      window.addEventListener("resize", resizeHandler);
+    }
+
+    if (!keydownHandler && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      keydownHandler = function (e) {
+        if (!opened) return;
+        if (e.key === "Escape") {
+          if (Cal.cmdk && typeof Cal.cmdk.isOpen === "function" && Cal.cmdk.isOpen()) return;
+          if (typeof document.querySelector === "function") {
+            if (document.querySelector("#cmdk-overlay:not(.hidden)") || document.querySelector("#modal-root:not(.hidden)")) {
+              return;
+            }
+          } else if (typeof document.getElementById === "function") {
+            const cmdkEl = document.getElementById("cmdk-overlay");
+            const modalEl = document.getElementById("modal-root");
+            if ((cmdkEl && cmdkEl.parentNode && cmdkEl.classList && !cmdkEl.classList.contains("hidden")) ||
+                (modalEl && modalEl.parentNode && modalEl.classList && !modalEl.classList.contains("hidden"))) {
+              return;
+            }
+          }
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          close();
+        }
+      };
+      document.addEventListener("keydown", keydownHandler, true);
+    }
+
+    if (!unsubscribeStore && Cal.store && typeof Cal.store.subscribe === "function") {
+      unsubscribeStore = Cal.store.subscribe(function () {
+        if (!opened) return;
+        if (worldController && typeof worldController.setState === "function") {
+          worldController.setState(getWorldContext());
+        }
+        syncAudioUI();
+      });
+    }
+
+    if (toggleBtnEl && typeof toggleBtnEl.focus === "function") {
+      toggleBtnEl.focus();
+    }
+  }
+
+  function close() {
+    if (!opened && (!overlayEl || (overlayEl.classList && overlayEl.classList.contains("hidden")))) {
+      destroyWorld();
+      return;
+    }
+    opened = false;
+    stopTick();
+    destroyWorld();
+
+    if (overlayEl) {
+      setHiddenState(overlayEl, true);
+    }
+
+    if (unsubscribeStore) {
+      unsubscribeStore();
+      unsubscribeStore = null;
+    }
+    if (resizeHandler && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("resize", resizeHandler);
+    }
+    resizeHandler = null;
+
+    if (keydownHandler && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("keydown", keydownHandler, true);
+    }
+    keydownHandler = null;
+
+    const toFocus = lastFocusedElement;
+    lastFocusedElement = null;
+    if (toFocus && typeof toFocus.focus === "function") {
+      toFocus.focus();
+    }
+  }
+
+  function isOpen() {
+    return opened;
+  }
+
+  Cal.focus = {
+    init: init,
+    open: open,
+    close: close,
+    isOpen: isOpen
+  };
+})();

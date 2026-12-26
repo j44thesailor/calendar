@@ -1,89 +1,112 @@
-# Lịch (web app thuần HTML/CSS/JS)
+# Sanctuary — Living Pixel Life OS (Lịch Cá Nhân)
 
-Ứng dụng lịch chạy hoàn toàn trên trình duyệt, không cần npm, không cần build.
-Dữ liệu lưu trong `localStorage` của trình duyệt. Giao diện tiếng Việt.
+Ứng dụng quản lý lịch và nhịp sống hằng ngày chạy hoàn toàn trên trình duyệt bằng HTML/CSS/JS thuần — **không cần npm, không cần build**. Dữ liệu mặc định lưu trong `localStorage` của trình duyệt (local-first) và hỗ trợ đồng bộ đa thiết bị qua Google/Firestore. Giao diện tiếng Việt theo phong cách **Cozy Pixel-Modern (70/30)**: kết hợp chữ `Inter` / `JetBrains Mono` dễ đọc, bo góc pixel 2px sắc nét, bộ icon SVG `16×16` pixel thủ công và khung cảnh **Living Pixel Sanctuary** phản ứng theo mùa, ngày/đêm, thói quen và phiên tập trung.
 
 ## Tính năng
-- Xem theo Tháng / Tuần / Ngày; mini-calendar điều hướng nhanh.
-- Tạo, sửa, xóa sự kiện; kéo để tạo, kéo để di chuyển, kéo mép để đổi thời lượng (view Tuần/Ngày).
-- Sự kiện lặp lại: hằng ngày / hằng tuần (chọn thứ) / hằng tháng, có thể đặt ngày kết thúc hoặc loại trừ từng ngày.
-- Lọc theo danh mục (Công việc, Cá nhân, Học tập); xuất/nhập JSON.
-- Nhớ view đang xem; mở app luôn ở hôm nay.
-- **Đồng bộ nhiều thiết bị** (tùy chọn): đăng nhập Google để dùng cùng một lịch trên điện thoại và máy tính; chạy offline, tự đồng bộ khi có mạng (xem "Đồng bộ đa thiết bị").
-- **Trợ lý AI**: nhắn tiếng người vào ô chat dưới lịch, ví dụ `mai 4 giờ làm báo cáo, mỗi thứ 4 4 giờ học Hóa vô cơ`. AI hiểu ngày/giờ/lặp, tự chọn giờ trống nếu bạn không nói giờ, hiện bản xem trước (cảnh báo trùng lịch) rồi bạn bấm **Thêm** (có Hoàn tác). AI còn **sửa / dời / xóa** sự kiện có sẵn (kể cả lịch lặp: chỉ buổi này, từ buổi này trở đi, hoặc cả chuỗi), ví dụ `dời họp nhóm mai sang 5 giờ chiều`, `xóa buổi học hóa thứ 4 này`, `từ tuần sau học hóa dời sang thứ 5`. Xem trước hiện rõ Trước → Sau trước khi áp dụng; chỉ tìm được sự kiện trong khoảng 7 ngày trước đến 21 ngày sau.
+- **5 chế độ xem lịch & Life OS**: **Tháng** (kèm thanh sự kiện nhiều ngày vắt ngang tuần), **Tuần**, **Ngày**, **Lịch trình (Agenda 60 ngày)** và **Thống kê (Analytics)**; mini-calendar điều hướng nhanh có chấm sự kiện.
+- **Sự kiện toàn diện**: tạo, sửa, xóa; kéo tạo/di chuyển/đổi thời lượng trên lưới Tuần/Ngày hoặc kéo đổi ngày ở Tháng (đều có **Hoàn tác**); hỗ trợ sự kiện **Cả ngày**, **vắt qua nửa đêm / nhiều ngày**, lặp lại hằng ngày / tuần (chọn thứ) / tháng / **năm** (có ngày kết thúc hoặc **theo số lần**, loại trừ từng buổi hoặc sửa từ buổi này trở đi); **phóng to/thu nhỏ trục giờ** (`Ctrl/Cmd + cuộn` hoặc nút `+/-`, lưu mức zoom theo máy).
+- **Living Pixel Sanctuary (`208×104`)**: khung cảnh pixel art 4 mùa (**Tự động / Xuân / Hạ / Thu / Đông**), chuyển sắc trời Bình minh / Ngày / Hoàng hôn / Đêm (nhà gỗ lên đèn, đom đóm mùa hè, tuyết rơi & hồ đóng băng mùa đông). Hoàn thành thói quen nở hoa dại ven hồ và thắp đèn lồng; bật Focus Mode thắp sáng lửa trại và khói bếp.
+- **Lịch Âm Việt Nam (offline)**: tính theo thuật toán Hồ Ngọc Đức (GMT+7), hiển thị ngày âm, Mùng 1, Rằm và các ngày lễ (Tết Nguyên Đán, Giỗ Tổ Hùng Vương, Tết Trung Thu...) ngay trên view Tháng và Ngày (bật/tắt nhanh trên thanh công cụ).
+- **Thói quen & Mốc đếm ngược**: check 1 chạm hằng ngày, đếm chuỗi liên tiếp (streak), tạo/sửa/xóa mốc đếm ngược tới sự kiện quan trọng.
+- **Việc cần làm (Task Inbox)**: thêm nhanh việc (30p / 60p / 90p + danh mục), kéo trực tiếp vào lưới Tuần/Ngày để đặt khung giờ (hoặc bấm nút xếp lịch nhanh trên di động), đồng bộ trạng thái hoàn thành 2 chiều giữa Task và Event.
+- **Thống kê & Heatmap 365 ngày**: biểu đồ nhiệt pixel cả năm tổng hợp từ sự kiện, thói quen và phút tập trung; biểu đồ phân bổ thời gian theo danh mục.
+- **Zen Focus Mode (`F`) & Web Audio**: màn hình tập trung toàn cảnh Pixel Sanctuary lửa trại, đồng hồ `25p` / `50p` / **Theo sự kiện**, trộn âm thanh nền tổng hợp (**Mưa / Lửa trại / Brown Noise**, tắt mặc định, không dùng file audio ngoài), ghi chú nhanh và tự động lưu phút tập trung.
+- **Bảng lệnh nhanh (`Ctrl+K` / `Cmd+K`)**: tìm sự kiện trực tiếp, nhảy nhanh tới ngày (`25/12`, `hôm nay`, `mai`, `tháng 9`), chuyển view, đổi Sáng/Tối, đổi mùa Sanctuary, mở Focus Mode hoặc tạo mới.
+- **Danh mục & Giao diện**: 3 danh mục mặc định + tạo/xóa danh mục tùy chỉnh; chế độ **Sáng / Tối** và 4 bảng màu nhấn theo mùa; phím tắt đầy đủ (`?` để xem).
+- **Trợ lý AI xếp lịch**: nhắn tiếng Việt tự nhiên để tạo, sửa, dời, xóa sự kiện (kể cả cả ngày, nhiều ngày, lặp hằng năm, theo số lần, danh mục tự tạo) hoặc thêm Task / Đếm ngược; hiển thị **Ghost Preview** trực tiếp trên lưới Tuần/Ngày (`Trước → Sau`) kèm cảnh báo trùng lịch; hỗ trợ **dán/tải ảnh** thời khóa biểu (`<= 4MB`) và **nhập giọng nói tiếng Việt (`vi-VN`)**.
+- **Đồng bộ nhiều thiết bị** (tùy chọn): đăng nhập Google để dùng chung lịch & Life OS trên điện thoại và máy tính; chạy offline, tự đồng bộ khi có mạng.
 
 ## Cách chạy
 - Cách 1: mở trực tiếp `index.html` bằng trình duyệt.
-- Cách 2 (khuyến nghị nếu trình duyệt chặn localStorage khi mở file): dùng static server, ví dụ:
+- Cách 2 (khuyến nghị để tránh hạn chế `localStorage` hoặc ES module trên `file://`): dùng static server, ví dụ:
   - `python -m http.server 8000` rồi mở `http://localhost:8000`.
   - Hoặc `npx serve .` (cần Node).
 
 ## Dùng trợ lý AI
-1. Bấm ⚙ cạnh ô chat, chọn nhà cung cấp (Google Gemini / OpenRouter / tùy chỉnh OpenAI-compatible), dán API key, Lưu. Tên model sửa được nếu nhà cung cấp đổi.
-2. Gõ yêu cầu, Enter. Nếu AI hỏi lại (thiếu ngày...), cứ trả lời tiếp trong cùng ô.
-3. Key chỉ lưu trong trình duyệt này, không có trong file Xuất JSON. App không có backend nên key nằm phía client: dùng key cá nhân/free.
-4. Cần mạng; khi trình duyệt chặn (CORS) hoặc hết quota, app báo lỗi rõ ràng và dữ liệu lịch không bị đụng tới.
+1. Bấm biểu tượng cài đặt cạnh ô chat, chọn nhà cung cấp (Google Gemini / OpenRouter / tùy chỉnh OpenAI-compatible), dán API key cá nhân, Lưu. Tên model có thể chỉnh trực tiếp.
+2. Nhập yêu cầu (hoặc bấm mic để nói tiếng Việt, hoặc dán/chọn ảnh thời khóa biểu `<= 4MB`) rồi Enter. Nếu AI hỏi làm rõ, trả lời tiếp trong cùng ô chat.
+3. Xem trước thao tác (và Ghost Preview trên lưới Tuần/Ngày), bấm xác nhận để áp dụng (hoặc `Enter` / `Esc`), luôn có nút **Hoàn tác**.
+4. API key chỉ lưu cục bộ trong trình duyệt (`calendar.v1.ai`), không xuất ra file JSON và không đồng bộ lên đám mây.
 
 ## Cấu trúc thư mục
-```
-index.html            # trang chính
-css/styles.css        # giao diện
-js/date.js            # hàm ngày thuần (Cal.date)
-js/store.js           # truy cập localStorage duy nhất (Cal.store)
-js/calendar-views.js  # hàm render thuần (Cal.views)
-js/toast.js           # thông báo
-js/modal.js           # hộp thoại tạo/sửa/xem
-js/pickers.js         # ô chọn ngày/giờ/danh mục
-js/interactions.js    # kéo tạo/di chuyển/resize
-js/ai.js              # trợ lý AI: prompt, gọi LLM, parse/validate, phát hiện trùng (Cal.ai)
-js/ai-ui.js           # ô chat AI, xem trước/xác nhận, cài đặt key (Cal.aiUI)
-js/firebase-config.js # cấu hình Firebase web (công khai theo thiết kế) → Cal.firebaseConfig
-js/sync-core.js       # logic đồng bộ thuần, không import Firebase (Cal.sync)
-js/sync.js            # ES module: nạp Firebase từ CDN gstatic, gắn backend Auth+Firestore vào Cal.sync
-js/sync-ui.js         # nút tài khoản ở header + chỉ báo trạng thái đồng bộ (Cal.syncUI)
-js/app.js             # trạng thái UI, sự kiện, ghép nối
-firestore.rules       # quy tắc bảo mật Firestore (bạn tự publish thủ công)
-tests/                # bộ kiểm thử (chạy bằng Node)
+```text
+index.html              # Trang chính, bố cục Shell + Sanctuary + Focus/CmdK + thứ tự nạp script
+css/styles.css          # Cozy Pixel-Modern 70/30 design system, dark/light theme, 4-season accents, responsive
+js/date.js              # Hàm ngày/giờ thuần (Cal.date)
+js/lunar.js             # Lịch Âm Việt Nam offline GMT+7 (Cal.lunar)
+js/icons.js             # Bộ icon SVG 16x16 crispEdges (Cal.icons)
+js/store.js             # Truy cập localStorage duy nhất, validate, Life OS & sync payload (Cal.store)
+js/audio.js             # Âm thanh nền Web Audio (Rain/Campfire/Brown) & micro-SFX (Cal.audio)
+js/pixel-world.js       # Engine Living Pixel Sanctuary 208x104 4 mùa & ngày/đêm (Cal.pixelWorld)
+js/calendar-views.js    # Render thuần Tháng/Tuần/Ngày/Agenda/Mini-cal, zoom & AI Ghost Preview (Cal.views)
+js/pickers.js           # Ô chọn ngày/giờ/danh mục tùy biến (Cal.pickers)
+js/modal.js             # Hộp thoại tạo/sửa/xem sự kiện, nhập JSON, phím tắt, danh mục (Cal.modal)
+js/interactions.js      # Kéo-thả tạo/di chuyển/resize, wheel zoom, kéo Task vào timegrid (Cal.interactions)
+js/toast.js             # Thông báo toast kèm nút Hoàn tác (Cal.toast)
+js/habits.js            # Thói quen hằng ngày, streak & mốc đếm ngược (Cal.habits)
+js/tasks.js             # Task Inbox & payload kéo-thả (Cal.tasks)
+js/analytics.js         # View Thống kê: Heatmap 365 ngày & phân bổ danh mục (Cal.analytics)
+js/focus.js             # Zen Focus Mode overlay & bộ đếm tập trung (Cal.focus)
+js/ai.js                # Logic AI Time Architect, prompt, multimodal, validate & applyOps (Cal.ai)
+js/ai-ui.js             # Giao diện chat AI, preview, đính kèm ảnh & voice vi-VN (Cal.aiUI)
+js/cmdk.js              # Bảng lệnh nhanh Ctrl+K / Cmd+K (Cal.cmdk)
+js/firebase-config.js   # Cấu hình Firebase web (công khai theo thiết kế) -> Cal.firebaseConfig
+js/sync-core.js         # Logic đồng bộ thuần, backend-agnostic (Cal.sync)
+js/sync-ui.js           # Nút tài khoản ở header + chỉ báo trạng thái đồng bộ (Cal.syncUI)
+js/app.js               # Trạng thái UI, phím tắt toàn cục & điều phối các module
+js/sync.js              # ES module: nạp Firebase SDK từ CDN gstatic và gắn backend vào Cal.sync
+firestore.rules         # Quy tắc bảo mật Firestore (publish thủ công)
+tests/
+  helpers.js            # Sandbox Node vm giả lập DOM/Canvas/localStorage
+  run.js                # Bộ test tự động (295 test)
+  live-ai.js            # Script test độc lập với OpenRouter thật
+AGENTS.md               # Quy trình làm việc git/kiểm thử trong repo
+ARCHITECTURE.md         # Kiến trúc chi tiết, schema & ranh giới module
+README.md               # Tài liệu hướng dẫn sử dụng
 ```
 
 ## Đồng bộ đa thiết bị (Firebase Auth + Firestore)
-Mặc định lịch nằm trong `localStorage` của từng trình duyệt. Khi đăng nhập Google, lịch được đồng bộ qua Firestore (gói Spark miễn phí). App vẫn **local-first**: dùng được offline, chưa đăng nhập vẫn chạy bình thường, nếu tải Firebase lỗi (offline lần đầu, CDN bị chặn) thì chỉ không đồng bộ.
+Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt. Khi đăng nhập Google, dữ liệu được đồng bộ qua Firestore tài liệu `users/{uid}/calendar/state` (tương thích hoàn toàn với `firestore.rules`: chỉ cho phép 4 khóa cấp cao `events`, `settings`, `schemaVersion`, `updatedAt`). App vẫn **local-first**: dùng được offline, chưa đăng nhập vẫn chạy đầy đủ tính năng.
 
-Cài đặt AI (API key) **không bao giờ** được đồng bộ; `sidebarCollapsed` và `view` cũng chỉ ở máy. Chỉ `events` và danh mục đang ẩn được đồng bộ.
+- **Dữ liệu ĐƯỢC đồng bộ**:
+  - `events` (gồm cả `allDay`, `endDate`, `taskId`, `completed`, `recurrence`...)
+  - `settings` đồng bộ: `hiddenCategories`, `customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`.
+- **Dữ liệu CHỈ LƯU CỤC BỘ trên từng máy (không bao giờ đồng bộ)**:
+  - Cài đặt AI (`calendar.v1.ai`, gồm API key)
+  - Tùy chọn hiển thị/thiết bị trong `settings`: `sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`.
 
 ### Thiết lập (làm một lần)
-1. Vào [Firebase console](https://console.firebase.google.com) → tạo project (dự án hiện tại: `calendar`, id `calendar-6f658`, gói Spark). Không cần Analytics, Hosting hay Storage.
+1. Vào [Firebase console](https://console.firebase.google.com) → tạo project (gói Spark miễn phí). Không cần Analytics, Hosting hay Storage.
 2. **Build → Authentication → Sign-in method** → bật **Google**.
-3. **Authentication → Settings → Authorized domains** → thêm `j44thesailor.github.io` và `localhost` (nếu thiếu, đăng nhập báo `auth/unauthorized-domain`).
+3. **Authentication → Settings → Authorized domains** → thêm tên miền triển khai (ví dụ `j44thesailor.github.io`) và `localhost`.
 4. **Build → Firestore Database → Create database** (production mode).
-5. **Publish firestore.rules**: Firestore Database → tab **Rules** → dán toàn bộ nội dung file `firestore.rules` → **Publish**. (Hoặc dùng Firebase CLI: `firebase deploy --only firestore:rules`.) Chưa publish thì ghi sẽ bị `permission-denied` và chỉ báo trạng thái hiện ⚠ lỗi đồng bộ.
-6. Điền `js/firebase-config.js` bằng cấu hình của app web (Project settings → Your apps → Web app). Giá trị này công khai theo thiết kế; bảo mật nằm ở `firestore.rules`. Bỏ qua đoạn hướng dẫn npm của console: app không dùng npm/bundler, SDK được nạp từ `https://www.gstatic.com/firebasejs/<phiên bản>/` (đã ghim trong `js/sync.js`).
+5. **Publish `firestore.rules`**: Firestore Database → tab **Rules** → dán toàn bộ nội dung file `firestore.rules` → **Publish** (hoặc `firebase deploy --only firestore:rules`).
+6. Điền `js/firebase-config.js` bằng cấu hình web app từ Firebase console (giá trị công khai theo thiết kế; bảo mật nằm ở `firestore.rules`). Không cần npm vì SDK được nạp từ CDN `gstatic` trong `js/sync.js`.
 7. **Bật GitHub Pages**: repo → Settings → Pages → Source: nhánh `main` (thư mục `/ (root)`). App chạy tại `https://j44thesailor.github.io/haha/`.
 
 ### Dùng trên điện thoại
 - Mở địa chỉ GitHub Pages bằng Safari/Chrome → bấm **Đăng nhập Google**.
 - Thêm vào màn hình chính: iPhone (Safari): nút Chia sẻ → *Thêm vào MH chính*; Android (Chrome): menu ⋮ → *Thêm vào màn hình chính / Cài đặt ứng dụng*.
-- Nếu trình duyệt chặn cửa sổ đăng nhập, app tự chuyển sang đăng nhập bằng chuyển hướng. Cách này có thể không hoạt động trên một số trình duyệt di động (Safari/Chrome chặn lưu trữ bên thứ ba khi `authDomain` khác tên miền trang); khi đó hãy cho phép popup cho trang rồi bấm đăng nhập lại.
+- Nếu trình duyệt chặn popup đăng nhập, app tự chuyển sang đăng nhập chuyển hướng (redirect). Trên trình duyệt chặn lưu trữ bên thứ ba khi `authDomain` khác tên miền trang, hãy cho phép popup rồi thử lại.
 
 ### Cách hoạt động ngắn gọn
-- Mỗi thay đổi → chờ ~1 giây → ghi cả tài liệu `users/{uid}/calendar/state`. Thay đổi từ máy khác tự về qua `onSnapshot`.
-- Lần đăng nhập đầu trên máy đã có lịch và đám mây cũng có lịch: **gộp theo `id`** (`updatedAt` mới hơn thắng), đẩy lên, hiện toast **Hoàn tác** (khôi phục lịch trên máy như trước khi gộp).
-- Máy mới chỉ có sự kiện mẫu: dùng thẳng dữ liệu đám mây. Đổi sang tài khoản Google khác trên cùng máy: lịch trên máy được sao lưu rồi thay bằng lịch của tài khoản mới (không trộn giữa hai tài khoản).
-- Chỉ báo ở thanh trạng thái: ✓ đã đồng bộ / ⟳ đang đồng bộ / ⚠ offline hoặc lỗi (rê chuột để xem chi tiết).
-- Giới hạn: xem "Giới hạn đã biết".
+- Mỗi thay đổi dữ liệu người dùng → chờ ~1 giây → ghi tài liệu `users/{uid}/calendar/state`. Thay đổi từ thiết bị khác tự cập nhật qua `onSnapshot`.
+- Lần đăng nhập đầu tiên trên máy đã có dữ liệu và đám mây cũng có dữ liệu: **gộp tự động** (`events`, `habits`, `tasks`, `countdowns` theo `id` lấy `updatedAt` mới hơn; `customCategories` hợp nhất theo `id`; `habitLogs` gộp theo ngày; `focusMinutesByDate` lấy giá trị lớn hơn mỗi ngày), sao lưu bản máy và hiện toast **Hoàn tác**.
+- Đổi sang tài khoản Google khác trên cùng máy: dữ liệu trên máy được sao lưu rồi thay bằng dữ liệu của tài khoản mới (không trộn giữa hai tài khoản).
+- Chỉ báo ở thanh trạng thái: icon đã đồng bộ / đang đồng bộ / offline hoặc lỗi (rê chuột để xem chi tiết).
 
 ## Chạy test
-```
+```text
 node tests/run.js
 ```
-Không cần npm. Bộ chạy test tự dựng môi trường giả (localStorage, DOM tối giản) để nạp `js/date.js`, `js/store.js`, `js/sync-core.js`...; phần đồng bộ được test bằng Firestore/Auth giả (không cần mạng).
+Không cần npm hay trình duyệt. Bộ chạy test gồm **295 test** (0 fail) sử dụng `tests/helpers.js` để dựng môi trường Node `vm` giả lập `localStorage`, DOM tối giản, Canvas 2D và Backend Auth/Firestore giả.
 
 ## Chạy test AI với OpenRouter thật (tests/live-ai.js)
-`tests/live-ai.js` là script độc lập (không nằm trong `tests/run.js`), chạy các nhóm **A, C, D, E, F** của kế hoạch test AI chat đối với endpoint **OpenRouter thật** qua `Cal.ai.plan()` trong sandbox vm (không sửa dữ liệu lịch thật, chỉ in kết quả).
+`tests/live-ai.js` là script độc lập (không nằm trong `tests/run.js`), chạy các nhóm **A, C, D, E, F** đối với endpoint **OpenRouter thật** qua `Cal.ai.plan()` trong sandbox `vm` (không sửa dữ liệu lịch thật).
 
-Yêu cầu: thiết lập biến môi trường `OPENROUTER_API_KEY` và `AI_MODEL` (không được ghi vào file/log/commit). Base URL mặc định `https://openrouter.ai/api/v1`, ghi đè qua `AI_BASE_URL`.
+Yêu cầu: thiết lập biến môi trường `OPENROUTER_API_KEY` và `AI_MODEL` (không ghi key vào file/log/commit). Base URL mặc định `https://openrouter.ai/api/v1`, ghi đè qua `AI_BASE_URL`.
 
-```
+```text
 # Windows (PowerShell)
 $env:OPENROUTER_API_KEY="<key_cua_ban>"; $env:AI_MODEL="<ten_model>"; node tests/live-ai.js
 
@@ -94,43 +117,16 @@ export OPENROUTER_API_KEY="<key_cua_ban>"; export AI_MODEL="<ten_model>"; node t
 node tests/live-ai.js A D
 ```
 
-
-Nếu thiếu key, script in thông báo rõ ràng và thoát. Mỗi lệnh gọi cách nhau ít nhất 4 giây; tự thử lại 1 lần khi gặp HTTP 429. In PASS/FAIL theo từng case và bảng tóm tắt cuối.
-
 ## Định dạng JSON xuất/nhập
-- Nút **Xuất JSON** tải file `calendar-backup-YYYY-MM-DD.json`, nội dung:
-```json
-{
-  "schemaVersion": 1,
-  "events": [
-    {
-      "id": "b1e2...",
-      "title": "Họp nhóm",
-      "date": "2026-01-05",
-      "start": "09:00",
-      "end": "10:00",
-      "categoryId": "work",
-      "description": "",
-      "createdAt": 1767225600000,
-      "updatedAt": 1767225600000,
-      "recurrence": null
-    }
-  ],
-  "settings": { "hiddenCategories": [], "sidebarCollapsed": false, "view": "month" },
-  "exportedAt": "2026-01-05T09:00:00.000Z",
-  "app": "haha-calendar"
-}
-```
-- **Nhập JSON** chấp nhận hoặc một mảng sự kiện, hoặc object có trường `events`.
-- Chọn **Trộn** (thêm/cập nhật theo `id`) hoặc **Thay thế** (có nút Hoàn tác).
-- `recurrence`: `null` hoặc `{ "freq": "daily|weekly|monthly", "interval": 1..365, "byWeekdays": [0..6], "until": "YYYY-MM-DD"|null, "exdates": ["YYYY-MM-DD"] }`.
-- Giới hạn: tiêu đề tối đa 120 ký tự, mô tả tối đa 2000 ký tự (tự cắt khi nhập); file tối đa 5MB.
+- Nút **Xuất JSON** tải file `calendar-backup-YYYY-MM-DD.json` chứa `schemaVersion`, `events`, `settings`, `exportedAt`, `app: "haha-calendar"` (không bao gồm API key trong `calendar.v1.ai`).
+- **Nhập JSON** chấp nhận mảng sự kiện hoặc object có trường `events`; hỗ trợ **Trộn** (theo `id`) hoặc **Thay thế** (kèm **Hoàn tác**).
+- `recurrence`: `null` hoặc `{ "freq": "daily|weekly|monthly|yearly", "interval": 1..365, "byWeekdays": [0..6], "until": "YYYY-MM-DD"|null, "count": 1..999, "exdates": ["YYYY-MM-DD"] }`.
+- Giới hạn sự kiện: tiêu đề tối đa 120 ký tự, mô tả tối đa 2000 ký tự (tự cắt khi nhập); file nhập tối đa 5MB.
 
 ## Giới hạn đã biết
-- Dữ liệu chỉ nằm trong `localStorage` của một trình duyệt; xóa dữ liệu trình duyệt sẽ mất lịch.
-- Bộ nhớ localStorage hữu hạn (~5MB); khi đầy, thao tác ghi sẽ báo lỗi và giữ dữ liệu cũ.
-- Khi mở dữ liệu có `schemaVersion` mới hơn, app ở chế độ chỉ đọc (và không đồng bộ).
-- Đồng bộ là **last-write-wins theo cả tài liệu**: hai thiết bị cùng sửa khi chưa kịp nhận nhau thì bản ghi sau thắng. Xóa sự kiện không có "dấu xóa", nên khi gộp lần đầu hoặc khi hai bên cùng đổi, sự kiện đã xóa ở một phía có thể xuất hiện lại.
-- Đồng bộ dùng `updatedAt` theo đồng hồ từng thiết bị khi gộp; đồng hồ lệch nhiều có thể chọn nhầm bản.
-- Toàn bộ lịch nằm trong 1 tài liệu Firestore (giới hạn 1 MiB): cảnh báo ở ~800 KB, ngừng đẩy ở ~950 KB.
-- Không có đồng bộ nhiều thiết bị, không có tài khoản.
+- Dữ liệu cục bộ nằm trong `localStorage` của trình duyệt; nếu chưa đăng nhập đồng bộ đám mây và xóa dữ liệu trình duyệt, lịch sẽ mất.
+- Bộ nhớ `localStorage` hữu hạn (~5MB); khi đầy, thao tác ghi sẽ báo lỗi và giữ nguyên dữ liệu cũ.
+- Khi mở dữ liệu có `schemaVersion` mới hơn, app chuyển sang chế độ chỉ đọc (và tạm dừng đồng bộ).
+- Đồng bộ là **last-write-wins theo cả tài liệu**: hai thiết bị cùng sửa khi chưa kịp nhận nhau thì bản ghi sau thắng; thao tác xóa sự kiện không có dấu xóa (tombstone) nên khi gộp lần đầu hoặc khi hai bên cùng sửa, mục đã xóa ở một phía có thể xuất hiện lại.
+- Đồng bộ dùng `updatedAt` theo đồng hồ thiết bị khi gộp; đồng hồ lệch nhiều có thể chọn nhầm bản mới hơn.
+- Toàn bộ lịch và dữ liệu Life OS đồng bộ nằm trong 1 tài liệu Firestore (giới hạn 1 MiB): cảnh báo ở ~800 KB, ngừng đẩy ở ~950 KB.
