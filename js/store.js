@@ -22,8 +22,43 @@ let banner = null;
 let backupCounter = 0;
 let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do app tự tạo và chưa bị chỉnh sửa
   function backupKey(){return BACKUP_PREFIX + Date.now() + "-" + (++backupCounter);}
-  function pruneBackups(){const keys=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf(BACKUP_PREFIX)===0)keys.push(k);}keys.sort();while(keys.length>3){localStorage.removeItem(keys.shift());}}
-  function backupRaw(raw){try{const k=backupKey();localStorage.setItem(k,raw);pruneBackups();return k;}catch(e){return null;}}
+  // Khóa các bản sao lưu, cũ nhất trước (so theo số: "…-10" phải đứng sau "…-9").
+  function listBackups() {
+    const order = function (k) { return k.slice(BACKUP_PREFIX.length).split("-").map(Number); };
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf(BACKUP_PREFIX) === 0) keys.push(k);
+    }
+    return keys.sort(function (a, b) { const x = order(a), y = order(b); return (x[0] - y[0]) || (x[1] - y[1]) || (a < b ? -1 : 1); });
+  }
+  function putBack(evicted) {
+    evicted.forEach(function (row) { try { localStorage.setItem(row[0], row[1]); } catch (e) {} });
+  }
+  // Ghi bản sao lưu mới, giữ tối đa 3 bản. Hết chỗ thì bỏ dần bản cũ nhất cho tới khi vừa; vẫn không vừa thì trả lại hết và trả null.
+  // evicted: các bản cũ đã nhường chỗ, để discardBackup() trả lại nếu thao tác sau đó hỏng.
+  function takeBackup(raw) {
+    const evicted = [];
+    const evict = function (k) { evicted.push([k, localStorage.getItem(k)]); localStorage.removeItem(k); };
+    try {
+      const key = backupKey();
+      const old = listBackups();
+      const write = function () { try { localStorage.setItem(key, raw); return true; } catch (e) { if (e && e.name === "QuotaExceededError") return false; throw e; } };
+      let done = write();
+      // Ghi đè bản cũ bằng chính nó mà cũng hỏng thì bộ nhớ không nhận gì nữa: xóa đi sẽ không trả lại được.
+      if (!done && old.length > 0) localStorage.setItem(old[0], localStorage.getItem(old[0]));
+      while (!done && old.length > 0) { evict(old.shift()); done = write(); }
+      if (!done) { putBack(evicted); return null; }
+      while (old.length > 2) evict(old.shift());
+      return { key: key, evicted: evicted };
+    } catch (e) { putBack(evicted); return null; }
+  }
+  function discardBackup(b) {
+    if (!b) return;
+    try { localStorage.removeItem(b.key); } catch (e) {}
+    putBack(b.evicted);
+  }
+  function backupRaw(raw) { const b = takeBackup(raw); return b ? b.key : null; }
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
   const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "custom"];
@@ -36,6 +71,16 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
   }
   function isValidISODate(d) {
     return typeof d === "string" && Cal.date.parseISODate(d) !== null;
+  }
+  // Thời điểm quá hiện tại 24 giờ (đồng hồ máy khác sai, file sửa tay) bị kẹp về hiện tại, nếu không bản đó thắng mọi lần gộp.
+  // Nhớ kết quả theo giá trị gốc: nhận lại cùng một bản đám mây phải ra cùng một số, không thì lần nào cũng thành "có thay đổi".
+  const FUTURE_LIMIT_MS = 24 * 60 * 60 * 1000;
+  const clampedStamps = new Map();
+  function clampStamp(v) {
+    const now = Date.now();
+    if (v <= now + FUTURE_LIMIT_MS) return v;
+    if (!clampedStamps.has(v)) clampedStamps.set(v, now);
+    return clampedStamps.get(v);
   }
   function normalizeCustomCategories(arr) {
     if (!Array.isArray(arr)) return [];
@@ -65,8 +110,8 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
       if (!id || !title) return;
       const icon = (typeof h.icon === "string" && h.icon.trim()) ? h.icon.trim().slice(0, 32) : "flame";
       const color = isValidHexColor(h.color) ? h.color : "#5fe3a1";
-      const createdAt = (typeof h.createdAt === "number" && isFinite(h.createdAt)) ? h.createdAt : now;
-      const updatedAt = (typeof h.updatedAt === "number" && isFinite(h.updatedAt)) ? h.updatedAt : now;
+      const createdAt = (typeof h.createdAt === "number" && isFinite(h.createdAt)) ? clampStamp(h.createdAt) : now;
+      const updatedAt = (typeof h.updatedAt === "number" && isFinite(h.updatedAt)) ? clampStamp(h.updatedAt) : now;
       const item = { id: id, title: title, icon: icon, color: color, createdAt: createdAt, updatedAt: updatedAt };
       if (!byId[id]) order.push(id);
       if (!byId[id] || updatedAt >= byId[id].updatedAt) byId[id] = item;
@@ -113,8 +158,8 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
       const categoryId = (typeof t.categoryId === "string" && catIds[t.categoryId]) ? t.categoryId : "personal";
       const completed = t.completed === true;
       const scheduledEventId = (typeof t.scheduledEventId === "string" && t.scheduledEventId.trim()) ? t.scheduledEventId.trim() : null;
-      const createdAt = (typeof t.createdAt === "number" && isFinite(t.createdAt)) ? t.createdAt : now;
-      const updatedAt = (typeof t.updatedAt === "number" && isFinite(t.updatedAt)) ? t.updatedAt : now;
+      const createdAt = (typeof t.createdAt === "number" && isFinite(t.createdAt)) ? clampStamp(t.createdAt) : now;
+      const updatedAt = (typeof t.updatedAt === "number" && isFinite(t.updatedAt)) ? clampStamp(t.updatedAt) : now;
       const item = {
         id: id,
         title: title,
@@ -141,8 +186,8 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
       const title = typeof c.title === "string" ? c.title.trim().slice(0, 60) : "";
       if (!id || !title || !isValidISODate(c.targetDate)) return;
       const color = isValidHexColor(c.color) ? c.color : "#8b7bff";
-      const createdAt = (typeof c.createdAt === "number" && isFinite(c.createdAt)) ? c.createdAt : now;
-      const updatedAt = (typeof c.updatedAt === "number" && isFinite(c.updatedAt)) ? c.updatedAt : now;
+      const createdAt = (typeof c.createdAt === "number" && isFinite(c.createdAt)) ? clampStamp(c.createdAt) : now;
+      const updatedAt = (typeof c.updatedAt === "number" && isFinite(c.updatedAt)) ? clampStamp(c.updatedAt) : now;
       const item = { id: id, title: title, targetDate: c.targetDate, color: color, createdAt: createdAt, updatedAt: updatedAt };
       if (!byId[id]) order.push(id);
       if (!byId[id] || updatedAt >= byId[id].updatedAt) byId[id] = item;
@@ -206,9 +251,12 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
     if (cachedCustomCatRef === custom && cachedCatList && cachedCatIdMap) return;
     cachedCustomCatRef = custom;
     cachedCatList = CATEGORIES.concat(custom);
+    cachedCatIdMap = catIdMap(custom);
+  }
+  function catIdMap(custom) {
     const map = Object.create(null);
-    for (let i = 0; i < cachedCatList.length; i++) map[cachedCatList[i].id] = true;
-    cachedCatIdMap = map;
+    CATEGORIES.concat(custom || []).forEach(function (c) { map[c.id] = true; });
+    return map;
   }
   function getCategories() {
     rebuildCatCache();
@@ -218,9 +266,116 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
     rebuildCatCache();
     return Boolean(typeof id === "string" && cachedCatIdMap[id]);
   }
-  function filterEvents(parsed){const events=Array.isArray(parsed.events)?parsed.events:[];const valid=[];let dropped=0;events.forEach(function(e){const copy=(e&&typeof e==="object")?Object.assign({},e):e;if(copy&&typeof copy==="object"){if(typeof copy.description!=="string")copy.description="";if(typeof copy.createdAt!=="number")copy.createdAt=Date.now();if(typeof copy.updatedAt!=="number")copy.updatedAt=Date.now();if(copy.taskId===null||copy.taskId==="")delete copy.taskId;}if(validateEvent(copy))valid.push(copy);else dropped++;});return {events:valid,dropped:dropped};}
 
-let state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
+  // ===== Phân loại bản ghi sự kiện từ nguồn ngoài =====
+  // Hợp lệ → state.events. App này chưa hiểu (vd recurrence.freq của bản mới hơn, danh mục chưa biết) → state.unknownEvents:
+  // cất NGUYÊN BẢN, không hiển thị, nhưng vẫn đồng bộ, sao lưu và xuất file. Còn lại là rác, bỏ.
+  const EXTRA_MAX_BYTES = 1024;
+  const EVENT_KEYS = nameSet(["id", "title", "date", "endDate", "start", "end", "allDay", "categoryId", "description", "recurrence", "taskId", "completed", "createdAt", "updatedAt"]);
+  const RECURRENCE_KEYS = nameSet(["freq", "interval", "count", "until", "byWeekdays", "exdates"]);
+  const FORBIDDEN_KEY = /^$|^__[^]*__$/; // Firestore từ chối tên khóa rỗng và dạng __x__
+  function nameSet(names) {
+    const map = Object.create(null);
+    names.forEach(function (n) { map[n] = true; });
+    return map;
+  }
+  // Khóa lạ trên sự kiện hợp lệ chỉ nhận giá trị đơn, tổng cộng tối đa 1 KB; khóa nào vượt thì bỏ khóa đó.
+  // allowNested (chỉ importEvents): nhận cả object Firestore lưu được, vẫn trong 1 KB.
+  function cleanExtras(ev, allowNested) {
+    let room = EXTRA_MAX_BYTES;
+    const sweep = function (obj, known) {
+      Object.keys(obj).forEach(function (k) {
+        if (known[k]) return;
+        const v = obj[k];
+        const allowed = (v === null || typeof v !== "object" || (allowNested && firestoreSafe(v, false, 1))) && !FORBIDDEN_KEY.test(k);
+        const size = allowed ? utf8ByteLength(JSON.stringify(k) + JSON.stringify(v)) : Infinity;
+        if (size > room) delete obj[k];
+        else room -= size;
+      });
+    };
+    sweep(ev, EVENT_KEYS);
+    if (ev.allDay !== undefined && typeof ev.allDay !== "boolean") delete ev.allDay;
+    if (ev.recurrence && typeof ev.recurrence === "object" && !Array.isArray(ev.recurrence)) sweep(ev.recurrence, RECURRENCE_KEYS);
+  }
+  // Bản sao đã cắt độ dài, bù trường thiếu, kẹp thời điểm, bỏ khóa lạ quá cỡ. Chưa kiểm tra hợp lệ.
+  function normalizeRecord(r, allowNested) {
+    const copy = JSON.parse(JSON.stringify(r));
+    if (typeof copy.title === "string" && copy.title.length > 120) copy.title = copy.title.slice(0, 120);
+    if (typeof copy.description !== "string") copy.description = "";
+    if (copy.description.length > 2000) copy.description = copy.description.slice(0, 2000);
+    ["createdAt", "updatedAt"].forEach(function (k) { copy[k] = typeof copy[k] === "number" ? clampStamp(copy[k]) : Date.now(); });
+    if (copy.taskId === null || copy.taskId === "") delete copy.taskId;
+    cleanExtras(copy, allowNested);
+    return copy;
+  }
+  function firestoreSafe(v, inArray, depth) {
+    if (!v || typeof v !== "object") return true;
+    if (depth > 16) return false; // Firestore giới hạn 20 tầng, tính cả tài liệu và danh sách events
+    if (Array.isArray(v)) return !inArray && v.every(function (x) { return firestoreSafe(x, true, depth + 1); });
+    return Object.keys(v).every(function (k) { return !FORBIDDEN_KEY.test(k) && firestoreSafe(v[k], false, depth + 1); });
+  }
+  // → { event } | { unknown } | null (rác)
+  function classifyRecord(r, catIds, allowNested) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    try {
+      const copy = normalizeRecord(r, allowNested);
+      if (validateWith(copy, catIds)) return { event: copy };
+      const raw = JSON.parse(JSON.stringify(r));
+      const shaped = typeof raw.id === "string" && raw.id !== "" && typeof raw.title === "string" && raw.title.trim() !== "";
+      return shaped && firestoreSafe(raw, false, 0) ? { unknown: raw } : null;
+    } catch (e) { return null; }
+  }
+  function recordStamp(r) { return (typeof r.updatedAt === "number" && isFinite(r.updatedAt)) ? clampStamp(r.updatedAt) : 0; }
+  // Mỗi id chỉ được có một bản trong cả hai nhóm: updatedAt mới hơn thắng, bằng nhau thì giữ bản hiển thị được.
+  function settleGroups(events, unknown) {
+    if (unknown.length === 0) return { events: events, unknown: unknown };
+    const best = Object.create(null);
+    const order = [];
+    unknown.forEach(function (r) {
+      if (!best[r.id]) order.push(r.id);
+      if (!best[r.id] || recordStamp(r) >= recordStamp(best[r.id])) best[r.id] = r;
+    });
+    const kept = events.filter(function (e) {
+      const u = best[e.id];
+      if (!u) return true;
+      if (recordStamp(u) > recordStamp(e)) return false;
+      delete best[e.id];
+      return true;
+    });
+    return { events: kept, unknown: order.filter(function (id) { return best[id]; }).map(function (id) { return best[id]; }) };
+  }
+  // Đọc sự kiện từ localStorage. custom = danh mục tùy chỉnh TRONG CHÍNH dữ liệu đó: state lúc này còn rỗng hoặc đã cũ.
+  function filterEvents(parsed, custom) {
+    const catIds = catIdMap(custom);
+    const valid = [], unknown = [];
+    let dropped = 0, stashed = 0;
+    const sort = function (r) {
+      const c = classifyRecord(r, catIds);
+      if (!c) dropped++;
+      else if (c.event) valid.push(c.event);
+      else unknown.push(c.unknown);
+      return !!(c && c.unknown);
+    };
+    (Array.isArray(parsed.events) ? parsed.events : []).forEach(function (e) {
+      if (e && typeof e === "object") {
+        const copy = Object.assign({}, e);
+        if (typeof copy.description !== "string") copy.description = "";
+        if (typeof copy.createdAt !== "number") copy.createdAt = Date.now();
+        if (typeof copy.updatedAt !== "number") copy.updatedAt = Date.now();
+        if (copy.taskId === null || copy.taskId === "") delete copy.taskId;
+        if (validateWith(copy, catIds)) { valid.push(copy); return; }
+      }
+      if (sort(e)) stashed++;
+    });
+    (Array.isArray(parsed.unknownEvents) ? parsed.unknownEvents : []).forEach(sort);
+    const groups = settleGroups(valid, unknown);
+    return { events: groups.events, unknown: groups.unknown, dropped: dropped, stashed: stashed };
+  }
+
+function makeState(events, settings, unknown, version) {
+  return { schemaVersion: version || SCHEMA_VERSION, events: events, settings: normalizeSettings(settings || {}), unknownEvents: unknown || [] };
+}
+let state = makeState([]);
 const subscribers = [];
 let syncRevision = 1;
 let cachedSyncSizeRev = -1;
@@ -243,8 +398,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (!parsed || typeof parsed !== "object") { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return { __empty:true }; }
     if (typeof parsed.schemaVersion === "number" && parsed.schemaVersion > SCHEMA_VERSION) {
       banner = "Dữ liệu từ phiên bản mới hơn, đang ở chế độ chỉ đọc"; readOnly = true;
-      const filtered = filterEvents(parsed);
-      return { schemaVersion: parsed.schemaVersion, events: filtered.events, settings: normalizeSettings(parsed.settings), __readonly: true };
+      const settings = normalizeSettings(parsed.settings);
+      const filtered = filterEvents(parsed, settings.customCategories);
+      return { schemaVersion: parsed.schemaVersion, events: filtered.events, unknownEvents: filtered.unknown, settings: settings, __readonly: true };
     }
     if (typeof parsed.schemaVersion === "number" && parsed.schemaVersion < SCHEMA_VERSION) {
       backupRaw(raw);
@@ -254,9 +410,11 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (parsed.schemaVersion === undefined) parsed.schemaVersion = SCHEMA_VERSION;
     if (parsed.schemaVersion !== SCHEMA_VERSION) { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return {__empty:true}; }
     if (!Array.isArray(parsed.events)) { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return {__empty:true}; }
-    const filtered = filterEvents(parsed);
+    const settings = normalizeSettings(parsed.settings);
+    const filtered = filterEvents(parsed, settings.customCategories);
     if (filtered.dropped > 0) { backupRaw(raw); banner = "Đã bỏ " + filtered.dropped + " bản ghi không hợp lệ"; }
-    return { schemaVersion: SCHEMA_VERSION, events: filtered.events, settings: normalizeSettings(parsed.settings) };
+    else if (filtered.stashed > 0) banner = filtered.stashed + " sự kiện phiên bản này chưa đọc được: tạm không hiển thị, dữ liệu vẫn được giữ nguyên";
+    return { schemaVersion: SCHEMA_VERSION, events: filtered.events, unknownEvents: filtered.unknown, settings: settings };
   }
 
   function save() {
@@ -280,17 +438,17 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function init() {
     const loaded = load();
     if (loaded && loaded.__seed) {
-      state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
+      state = makeState([]);
       seedSampleEvents(); save();
       pristineSeed = true; setSyncMeta({ pristineSeed: true });
     } else if (loaded && loaded.__empty) {
-      state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
+      state = makeState([]);
     } else if (loaded) {
-      state = { schemaVersion: loaded.schemaVersion || SCHEMA_VERSION, events: loaded.events || [], settings: normalizeSettings(loaded.settings) };
+      state = makeState(loaded.events || [], loaded.settings, loaded.unknownEvents, loaded.schemaVersion);
       if (loaded.__readonly) readOnly = true;
       pristineSeed = readSyncMeta().pristineSeed;
     } else {
-      state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
+      state = makeState([]);
       seedSampleEvents(); save();
       pristineSeed = true; setSyncMeta({ pristineSeed: true });
     }
@@ -353,6 +511,10 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   }
 
   function validateEvent(e) {
+    rebuildCatCache();
+    return validateWith(e, cachedCatIdMap);
+  }
+  function validateWith(e, catIds) {
     if (!e || typeof e !== "object") return false;
     if (typeof e.id !== "string" || !e.id) return false;
     if (typeof e.title !== "string") return false;
@@ -371,7 +533,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (Cal.date.parseTime(e.start) === null) return false;
     if (Cal.date.parseTime(e.end) === null) return false;
     if (!isAllDay && !isMultiDay && Cal.date.parseTime(e.end) <= Cal.date.parseTime(e.start)) return false;
-    if (!hasCategoryId(e.categoryId)) return false;
+    if (typeof e.categoryId !== "string" || !catIds[e.categoryId]) return false;
     if (typeof e.description !== "string") return false;
     if (e.description.length > 2000) return false;
     if (typeof e.createdAt !== "number") return false;
@@ -562,7 +724,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function restoreEvent(ev) {
     if (readOnly) { saveError = true; lastReason = "readonly"; return false; }
     if (!validateEvent(ev)) return false;
-    if (state.events.some(function (e) { return e.id === ev.id; })) return false;
+    if (state.events.concat(state.unknownEvents).some(function (e) { return e.id === ev.id; })) return false;
     const snap = snapshotState();
     state.events.push(ev);
     if (ev.taskId && Array.isArray(state.settings.tasks)) {
@@ -1335,11 +1497,11 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function reload() {
     const loaded = load();
     if (loaded && !loaded.__seed && !loaded.__empty) {
-      state = { schemaVersion: loaded.schemaVersion || SCHEMA_VERSION, events: loaded.events || [], settings: loaded.settings || state.settings };
+      state = makeState(loaded.events || [], loaded.settings, loaded.unknownEvents, loaded.schemaVersion);
       if (loaded.__readonly) readOnly = true;
       else readOnly = false;
     } else if (loaded && loaded.__empty) {
-      state = { schemaVersion: SCHEMA_VERSION, events: [], settings: normalizeSettings({}) };
+      state = makeState([]);
       readOnly = false;
     }
     cachedCustomCatRef = null;
@@ -1350,22 +1512,51 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
 
   // Cài đặt AI (API key...) lưu RIÊNG khỏi state: không bị xuất JSON, không bị import ghi đè.
   function defaultAISettings() { return { provider: "gemini", baseUrl: "", model: "", apiKey: "" }; }
-  function getAISettings() {
-    const out = defaultAISettings();
+  // Mỗi nhà cung cấp giữ key riêng; "custom" tách tiếp theo máy chủ, để key không bao giờ bị gửi sang nơi khác.
+  // Không tách được máy chủ thì dùng nguyên chuỗi làm khóa. "\\" coi như "/" và bỏ phần trước "@", giống trình duyệt.
+  function originOf(url) {
+    const m = /^(https?):\/\/([^\/\\?#]+)/i.exec(url);
+    if (!m) return url;
+    const scheme = m[1].toLowerCase();
+    const host = m[2].slice(m[2].lastIndexOf("@") + 1).toLowerCase().replace(scheme === "https" ? /:443$/ : /:80$/, "");
+    return host ? scheme + "://" + host : url;
+  }
+  function aiKeySlot(provider, baseUrl) {
+    const p = String(provider == null ? "" : provider).trim();
+    return p === "custom" ? "custom|" + originOf(String(baseUrl == null ? "" : baseUrl).trim()) : p;
+  }
+  // { provider, baseUrl, model, keys }. Dữ liệu cũ chỉ có một apiKey: key đó thuộc về nhà cung cấp đang lưu.
+  function readAIStore() {
+    const out = { provider: "gemini", baseUrl: "", model: "", keys: Object.create(null) };
     try {
-      const raw = localStorage.getItem(AI_STORAGE_KEY);
-      if (!raw) return out;
-      const p = JSON.parse(raw);
-      if (p && typeof p === "object") {
-        ["provider", "baseUrl", "model", "apiKey"].forEach(function (k) { if (typeof p[k] === "string") out[k] = p[k]; });
+      const p = JSON.parse(localStorage.getItem(AI_STORAGE_KEY));
+      if (!p || typeof p !== "object") return out;
+      ["provider", "baseUrl", "model"].forEach(function (k) { if (typeof p[k] === "string") out[k] = p[k]; });
+      if (p.keys && typeof p.keys === "object") {
+        Object.keys(p.keys).forEach(function (slot) { if (typeof p.keys[slot] === "string") out.keys[slot] = p.keys[slot]; });
+      } else if (typeof p.apiKey === "string" && p.apiKey) {
+        out.keys[aiKeySlot(out.provider, out.baseUrl)] = p.apiKey;
       }
     } catch (e) {}
     return out;
   }
+  function getAIKey(provider, baseUrl) { return readAIStore().keys[aiKeySlot(provider, baseUrl)] || ""; }
+  function getAISettings() {
+    const p = readAIStore();
+    return Object.assign(defaultAISettings(), { provider: p.provider, baseUrl: p.baseUrl, model: p.model, apiKey: p.keys[aiKeySlot(p.provider, p.baseUrl)] || "" });
+  }
   function setAISettings(partial) {
-    const next = Object.assign(getAISettings(), partial || {});
+    const next = Object.assign(readAIStore(), partial || {});
     const clean = {};
-    ["provider", "baseUrl", "model", "apiKey"].forEach(function (k) { clean[k] = String(next[k] == null ? "" : next[k]).trim(); });
+    ["provider", "baseUrl", "model"].forEach(function (k) { clean[k] = String(next[k] == null ? "" : next[k]).trim(); });
+    clean.keys = readAIStore().keys;
+    const slot = aiKeySlot(clean.provider, clean.baseUrl);
+    if (partial && partial.apiKey !== undefined) {
+      const key = String(partial.apiKey == null ? "" : partial.apiKey).trim();
+      if (key) clean.keys[slot] = key;
+      else delete clean.keys[slot];
+    }
+    clean.apiKey = clean.keys[slot] || ""; // cho tab còn chạy bản app cũ
     try { localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(clean)); return true; } catch (e) { return false; }
   }
 
@@ -1382,36 +1573,31 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     return JSON.stringify(out, null, 2);
   }
 
+  // Nhập một danh sách sự kiện đơn thuần: bản ghi không hợp lệ thì bỏ (tính vào skipped). File sao lưu đầy đủ thì dùng importBackup().
   function importEvents(records, mode) {
     if (readOnly) { saveError = true; lastReason = "readonly"; return { added: 0, updated: 0, skipped: records ? records.length : 0, duplicatesInFile: 0, saved: false }; }
     if (!Array.isArray(records)) return { added: 0, updated: 0, skipped: 0, duplicatesInFile: 0, saved: false };
     let skipped = 0;
-    const seen = {};
+    const at = Object.create(null);
     const deduped = [];
+    const catIds = catIdMap(state.settings.customCategories);
     let duplicatesInFile = 0;
     records.forEach(function (r) {
-      const copy = Object.assign({}, r);
-      if (typeof copy.title === "string" && copy.title.length > 120) {
-        copy.title = copy.title.slice(0, 120);
-      }
-      if (typeof copy.description === "string" && copy.description.length > 2000) {
-        copy.description = copy.description.slice(0, 2000);
-      }
-      if (typeof copy.description !== "string") copy.description = "";
-      if (typeof copy.createdAt !== "number") copy.createdAt = Date.now();
-      if (typeof copy.updatedAt !== "number") copy.updatedAt = Date.now();
-      if (!validateEvent(copy)) { skipped++; return; }
-      if (seen[copy.id]) { duplicatesInFile++; }
-      seen[copy.id] = copy;
-      // replace in deduped array
-      let idx = -1;
-      for (let i = 0; i < deduped.length; i++) { if (deduped[i].id === copy.id) { idx = i; break; } }
-      if (idx !== -1) deduped[idx] = copy; else deduped.push(copy);
+      const c = classifyRecord(r, catIds, true);
+      if (!c || !c.event) { skipped++; return; }
+      const id = c.event.id;
+      if (at[id] === undefined) { at[id] = deduped.length; deduped.push(c.event); }
+      else { duplicatesInFile++; deduped[at[id]] = c.event; }
     });
     const snap = snapshotState();
     function failImport() { restoreState(snap); return { added: 0, updated: 0, skipped: records.length, duplicatesInFile: 0, saved: false }; }
+    const settle = function (list) {
+      const groups = settleGroups(list, state.unknownEvents);
+      state.events = groups.events;
+      state.unknownEvents = groups.unknown;
+    };
     if (mode === "replace") {
-      state.events = deduped.slice();
+      settle(deduped.slice());
       if (!save()) return failImport();
       bumpSyncRevision();
       markUserModified();
@@ -1425,7 +1611,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       if (map[e.id]) updated++; else added++;
       map[e.id] = e;
     });
-    state.events = Object.keys(map).map(function (k) { return map[k]; });
+    settle(Object.keys(map).map(function (k) { return map[k]; }));
     if (!save()) return failImport();
     bumpSyncRevision();
     markUserModified();
@@ -1439,9 +1625,10 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     backupRaw(JSON.stringify(data));
     out.schemaVersion = SCHEMA_VERSION;
     if (!Array.isArray(out.events)) out.events = [];
-    const filtered = filterEvents(out);
+    out.settings = normalizeSettings(out.settings); // danh mục phải có trước khi xét sự kiện
+    const filtered = filterEvents(out, out.settings.customCategories);
     out.events = filtered.events;
-    out.settings = normalizeSettings(out.settings);
+    out.unknownEvents = filtered.unknown;
     return out;
   }
 
@@ -1496,6 +1683,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       const e = state.events[i];
       if (validateEvent(e)) events.push(e);
     }
+    for (let i = 0; i < state.unknownEvents.length; i++) events.push(state.unknownEvents[i]);
     return {
       schemaVersion: SCHEMA_VERSION,
       events: events,
@@ -1649,7 +1837,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     const beforePayload = getSyncPayload();
     const afterPayload = {
       schemaVersion: SCHEMA_VERSION,
-      events: nextEvents,
+      events: nextEvents.concat(state.unknownEvents),
       settings: {
         hiddenCategories: (state.settings.hiddenCategories || []).slice(),
         customCategories: JSON.parse(JSON.stringify(state.settings.customCategories || [])),
@@ -1722,14 +1910,15 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
         backupKey: null
       };
     }
-    const backupKey = backupState();
+    const backup = takeBackup(JSON.stringify(state));
+    if (!backup) { saveError = true; lastReason = "backup"; return null; } // không có đường hoàn tác thì không xóa
     const snap = snapshotState();
     state.events = plan.nextEvents;
     state.settings.habitLogs = plan.nextHabitLogs;
     state.settings.focusMinutesByDate = plan.nextFocus;
     state.settings.countdowns = plan.nextCountdowns;
     state.settings.tasks = plan.nextTasks;
-    if (!save()) { restoreState(snap); return null; }
+    if (!save()) { restoreState(snap); discardBackup(backup); return null; }
     bumpSyncRevision();
     markUserModified();
     notify();
@@ -1745,7 +1934,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       bytesBefore: plan.bytesBefore,
       bytesAfter: plan.bytesAfter,
       bytesSaved: plan.bytesSaved,
-      backupKey: backupKey
+      backupKey: backup.key
     };
   }
 
@@ -1828,32 +2017,33 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     return clearing;
   }
 
-  // Kiểm tra + chuẩn hóa danh sách sự kiện từ nguồn ngoài (cùng quy tắc importEvents: cắt title/description, bù trường thiếu, validateEvent, khử trùng id).
-  function sanitizeRecords(records) {
-    const byId = {};
+  // Kiểm tra + chuẩn hóa danh sách sự kiện từ nguồn ngoài, khử trùng id. skipped chỉ đếm rác.
+  // catIds: mặc định là danh mục đang có trong state.
+  function sanitizeRecords(records, catIds) {
+    const ids = catIds || catIdMap(state.settings.customCategories);
+    const byId = Object.create(null);
     const order = [];
+    const unknown = [];
     let skipped = 0, duplicates = 0;
     records.forEach(function (r) {
-      if (!r || typeof r !== "object") { skipped++; return; }
-      let copy;
-      try { copy = JSON.parse(JSON.stringify(r)); } catch (e) { skipped++; return; }
-      if (typeof copy.title === "string" && copy.title.length > 120) copy.title = copy.title.slice(0, 120);
-      if (typeof copy.description === "string" && copy.description.length > 2000) copy.description = copy.description.slice(0, 2000);
-      if (typeof copy.description !== "string") copy.description = "";
-      if (typeof copy.createdAt !== "number") copy.createdAt = Date.now();
-      if (typeof copy.updatedAt !== "number") copy.updatedAt = Date.now();
-      if (copy.taskId === null || copy.taskId === "") delete copy.taskId;
-      if (!validateEvent(copy)) { skipped++; return; }
+      const c = classifyRecord(r, ids);
+      if (!c) { skipped++; return; }
+      if (c.unknown) { unknown.push(c.unknown); return; }
+      const copy = c.event;
       if (byId[copy.id]) { duplicates++; if (copy.updatedAt >= byId[copy.id].updatedAt) byId[copy.id] = copy; }
       else { byId[copy.id] = copy; order.push(copy.id); }
     });
-    return { events: order.map(function (id) { return byId[id]; }), skipped: skipped, duplicates: duplicates };
+    const groups = settleGroups(order.map(function (id) { return byId[id]; }), unknown);
+    duplicates += order.length - groups.events.length + unknown.length - groups.unknown.length;
+    return { events: groups.events, unknown: groups.unknown, skipped: skipped, duplicates: duplicates };
   }
+  // Mọi bản ghi sự kiện trong một file xuất hoặc bản sao lưu, kể cả nhóm cất riêng.
+  function recordsOf(file) { return Array.isArray(file.unknownEvents) ? file.events.concat(file.unknownEvents) : file.events; }
   function cleanHidden(arr) {
     return arr.filter(function (id) { return typeof id === "string" && getCategories().some(function (c) { return c.id === id; }); });
   }
 
-  // Dữ liệu được phép đẩy lên đám mây: CHỈ events hợp lệ + 7 khóa settings đồng bộ.
+  // Dữ liệu được phép đẩy lên đám mây: events hợp lệ + bản ghi cất riêng (nguyên vẹn) + 7 khóa settings đồng bộ.
   // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, view, theme, hourHeight, showLunar, soundSfx, seasonMode, pixelScene, pixelCustomBgId.
   function getSyncPayload() {
     return cloneDeep(buildSyncPayloadShallow());
@@ -1874,11 +2064,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       cachedCustomCatRef = null;
     }
     const clean = sanitizeRecords(remote.events);
-    if (remote.events.length > 0 && clean.events.length === 0) {
+    if (remote.events.length > 0 && clean.events.length + clean.unknown.length === 0) {
       restoreState(snap);
       return { applied: false, reason: "invalid", skipped: clean.skipped };
     }
     state.events = clean.events;
+    state.unknownEvents = clean.unknown;
     if (Array.isArray(rs.hiddenCategories)) state.settings.hiddenCategories = cleanHidden(rs.hiddenCategories);
     if (rs.habits !== undefined) state.settings.habits = normalizeHabits(rs.habits);
     if (rs.habitLogs !== undefined) state.settings.habitLogs = normalizeHabitLogs(rs.habitLogs, state.settings.habits);
@@ -1904,8 +2095,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     const ps = (p.settings && typeof p.settings === "object") ? p.settings : {};
     state.settings.customCategories = normalizeCustomCategories(ps.customCategories);
     cachedCustomCatRef = null;
-    const clean = sanitizeRecords(p.events);
+    const clean = sanitizeRecords(recordsOf(p));
     state.events = clean.events;
+    state.unknownEvents = clean.unknown;
     state.settings.hiddenCategories = Array.isArray(ps.hiddenCategories) ? cleanHidden(ps.hiddenCategories) : [];
     state.settings.habits = normalizeHabits(ps.habits);
     state.settings.habitLogs = normalizeHabitLogs(ps.habitLogs, state.settings.habits);
@@ -1937,28 +2129,61 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     return { list: list, accepted: accepted };
   }
 
+  function readBackupFile(obj) {
+    const file = Array.isArray(obj) ? { events: obj } : obj;
+    if (!file || typeof file !== "object" || !Array.isArray(file.events)) return { reason: "invalid" };
+    if (typeof file.schemaVersion === "number" && file.schemaVersion > SCHEMA_VERSION) return { reason: "too_new" };
+    return { reason: null, file: file, settings: (file.settings && typeof file.settings === "object") ? file.settings : {} };
+  }
+  // Đếm trước khi nhập, không đổi gì. reason: null | "readonly" | "invalid" | "too_new".
+  // valid tính cả bản trùng id; unknown = bản ghi sẽ được cất riêng, không hiển thị.
+  function previewBackup(obj) {
+    const out = { reason: null, total: 0, valid: 0, invalid: 0, duplicates: 0, unknown: 0, categories: 0, habits: 0, tasks: 0, countdowns: 0 };
+    const read = readBackupFile(obj);
+    out.reason = readOnly ? "readonly" : read.reason;
+    if (out.reason) return out;
+    const custom = normalizeCustomCategories(read.settings.customCategories);
+    const catIds = catIdMap(custom.concat(state.settings.customCategories || []));
+    const seen = Object.create(null);
+    const records = recordsOf(read.file);
+    out.total = records.length;
+    records.forEach(function (r) {
+      const c = classifyRecord(r, catIds);
+      if (!c) { out.invalid++; return; }
+      const rec = c.event || c.unknown;
+      if (c.event) out.valid++; else out.unknown++;
+      if (seen[rec.id]) out.duplicates++;
+      seen[rec.id] = true;
+    });
+    out.categories = custom.length;
+    out.habits = normalizeHabits(read.settings.habits).length;
+    out.tasks = normalizeTasks(read.settings.tasks).length;
+    out.countdowns = normalizeCountdowns(read.settings.countdowns).length;
+    return out;
+  }
+
   // obj: nội dung exportJSON(), file cũ { events }, hoặc mảng sự kiện. Trường nào file không có thì giữ bản trên máy.
+  // unknown = số bản ghi lấy từ file mà app chưa hiểu, được cất riêng.
   // reason (khi saved = false): "readonly" | "invalid" | "too_new" | "backup" | "quota" | "other".
   function importBackup(obj, opts) {
-    const result = { events: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: null };
+    const result = { events: 0, unknown: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: null };
     const fail = function (reason) {
-      return { events: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: reason };
+      return { events: 0, unknown: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: reason };
     };
     if (readOnly) { saveError = true; lastReason = "readonly"; return fail("readonly"); }
-    const file = Array.isArray(obj) ? { events: obj } : obj;
-    if (!file || typeof file !== "object" || !Array.isArray(file.events)) return fail("invalid");
-    if (typeof file.schemaVersion === "number" && file.schemaVersion > SCHEMA_VERSION) return fail("too_new");
+    const read = readBackupFile(obj);
+    if (read.reason) return fail(read.reason);
+    const file = read.file, fs = read.settings;
     const replace = !!opts && opts.mode === "replace";
-    const fs = (file.settings && typeof file.settings === "object") ? file.settings : {};
     const isMap = function (v) { return !!v && typeof v === "object" && !Array.isArray(v); };
 
-    result.backupKey = backupState();
-    if (replace && !result.backupKey) { saveError = true; lastReason = "quota"; return fail("backup"); }
+    const backup = takeBackup(JSON.stringify(state));
+    if (backup) result.backupKey = backup.key;
+    if (replace && !backup) { saveError = true; lastReason = "quota"; return fail("backup"); }
     const snap = snapshotState();
     const abort = function (reason) {
       restoreState(snap);
-      // Dữ liệu không đổi nên bản sao lưu vừa tạo là thừa, bỏ đi cho đỡ chật bộ nhớ.
-      if (result.backupKey) { try { localStorage.removeItem(result.backupKey); } catch (e) {} }
+      discardBackup(backup); // dữ liệu không đổi nên bản vừa tạo là thừa; trả lại các bản cũ đã nhường chỗ cho nó
       return fail(reason);
     };
     const s = state.settings;
@@ -1977,11 +2202,24 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       result.categories = cats.accepted;
       cachedCustomCatRef = null;
     }
-    const clean = sanitizeRecords(file.events).events;
-    if (replace && file.events.length > 0 && clean.length === 0) return abort("invalid");
-    const events = take(state.events, file.events, clean, always);
-    state.events = events.list;
-    result.events = events.accepted;
+    const records = recordsOf(file);
+    const clean = sanitizeRecords(records);
+    if (replace && records.length > 0 && clean.events.length + clean.unknown.length === 0) return abort("invalid");
+    let groups = { events: clean.events, unknown: clean.unknown };
+    if (!replace) {
+      const mine = sanitizeRecords(state.unknownEvents); // danh mục vừa nhập có thể làm bản cất riêng trên máy thành hợp lệ
+      groups = settleGroups(
+        mergeFromFile(state.events.concat(mine.events), clean.events, always).list,
+        mergeFromFile(mine.unknown, clean.unknown, function (cur, rec) { return recordStamp(rec) >= recordStamp(cur); }).list
+      );
+    }
+    state.events = groups.events;
+    state.unknownEvents = groups.unknown;
+    const fromFile = new Set(clean.events.concat(clean.unknown));
+    const isFromFile = function (r) { return fromFile.has(r); };
+    result.events = groups.events.filter(isFromFile).length;
+    result.unknown = groups.unknown.filter(isFromFile).length;
+    result.skipped += records.length - result.events - result.unknown;
     if (replace && Array.isArray(fs.hiddenCategories)) {
       s.hiddenCategories = fs.hiddenCategories.filter(function (x) { return typeof x === "string"; });
     }
@@ -2030,11 +2268,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   }
 
   // ===== Hoàn tác theo phần chênh =====
-  const UNDO_LISTS = ["customCategories", "events", "habits", "tasks", "countdowns"];
+  const UNDO_LISTS = ["customCategories", "events", "unknownEvents", "habits", "tasks", "countdowns"];
   function captureUndoState() {
     const s = state.settings;
     return cloneDeep({
       events: state.events,
+      unknownEvents: state.unknownEvents,
       customCategories: s.customCategories || [],
       habits: s.habits || [],
       tasks: s.tasks || [],
@@ -2091,7 +2330,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     const s = state.settings;
     s.customCategories = revertRecords(s.customCategories || [], d.records.customCategories, false);
     cachedCustomCatRef = null;
-    state.events = revertRecords(state.events, d.records.events, true);
+    const groups = settleGroups(
+      revertRecords(state.events, d.records.events, true),
+      revertRecords(state.unknownEvents, d.records.unknownEvents, false) // cất nguyên bản nên không đóng dấu mới
+    );
+    state.events = groups.events;
+    state.unknownEvents = groups.unknown;
     ["habits", "tasks", "countdowns"].forEach(function (key) { s[key] = revertRecords(s[key] || [], d.records[key], true); });
     // Danh mục có thể đã mất (hoàn tác việc thêm danh mục, hoặc máy khác xóa): đưa về "personal" như deleteCategory.
     state.events.concat(s.tasks).forEach(function (x) {
@@ -2145,6 +2389,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     eventsForDate: eventsForDate,
     eventsInRange: eventsInRange,
     expandEventInRange: expandEventInRange,
+    getAIKey: getAIKey,
     getAISettings: getAISettings,
     setAISettings: setAISettings,
     createEvent: createEvent,
@@ -2182,6 +2427,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     exportJSON: exportJSON,
     importEvents: importEvents,
     importBackup: importBackup,
+    previewBackup: previewBackup,
     undoPoint: undoPoint,
     validateEvent: validateEvent,
     migrate: migrate,
