@@ -8,6 +8,7 @@
   const CLICK_THRESHOLD = 5;
   const LONG_PRESS_MS = 300;
   const LONG_PRESS_MOVE_THRESHOLD = 10;
+  const DAY = 24 * 60;
 
   let dragState = null;
   let ghostEl = null;
@@ -20,6 +21,9 @@
   let touchMoveHandler = null;
   let interactionHooks = {};
   let initialized = false;
+  let viewEl = null;          // #view-container, để biết khối đang kéo còn nằm trên màn hình không
+  let cancelPress = null;     // hủy lượt nhấn giữ (cảm ứng) đang chờ
+  let taskDragDead = false;   // lượt kéo việc từ inbox đã bị hủy vì lịch vẽ lại
 
   function getHH() {
     return (Cal.views && typeof Cal.views.getHourHeight === "function")
@@ -128,26 +132,48 @@
     return false;
   }
 
-  function getEventTimes(eventEl) {
-    if (!eventEl) return null;
-    let startStr = eventEl.dataset.start;
-    let endStr = eventEl.dataset.end;
-    if (!startStr || !endStr) {
-      const timeEl = eventEl.querySelector(".tg-event-time");
-      if (timeEl && timeEl.textContent) {
-        const parts = timeEl.textContent.split(" \u2013 ");
-        if (parts.length === 2) { startStr = parts[0]; endStr = parts[1]; }
-      }
-    }
-    if ((!startStr || !endStr) && eventEl.dataset.eventId && Cal.store) {
-      const found = Cal.store.allEvents().find(function (ev) { return ev.id === eventEl.dataset.eventId; });
-      if (found) { startStr = found.start; endStr = found.end; }
-    }
-    const startMin = Cal.date.parseTime(startStr);
-    const endMin = Cal.date.parseTime(endStr);
-    if (startMin === null || endMin === null) return null;
-    return { startMin: startMin, endMin: endMin };
+  // ===== Khoảng thời gian của sự kiện, tính bằng phút =====
+  function dayDiff(fromISO, toISO) {
+    const a = Cal.date.parseISODate(fromISO), b = Cal.date.parseISODate(toISO);
+    return a && b ? Cal.date.daysBetween(a, b) : 0;
   }
+
+  function shiftISO(iso, days) {
+    const d = Cal.date.parseISODate(iso);
+    return d ? Cal.date.toISODate(Cal.date.addDays(d, days)) : iso;
+  }
+
+  function findEvent(eventId) {
+    return Cal.store.allEvents().find(function (e) { return e.id === eventId; }) || null;
+  }
+
+  // Cả sự kiện (hoặc buổi occDate của chuỗi): ngày đầu, số ngày vắt qua, phút bắt đầu/kết thúc trong ngày.
+  function spanOf(ev, occDate) {
+    const startMin = Cal.date.parseTime(ev.start), endMin = Cal.date.parseTime(ev.end);
+    if (startMin === null || endMin === null) return null;
+    const days = ev.endDate ? Math.max(0, dayDiff(ev.date, ev.endDate)) : 0;
+    return { date: (ev.recurrence && occDate) || ev.date, days: days, startMin: startMin, endMin: endMin, total: days * DAY + endMin - startMin };
+  }
+
+  // Đoạn của sự kiện nằm trong ngày segDate; thiếu segDate thì lấy ngày thứ fallbackDay.
+  function segmentOf(span, segDate, fallbackDay) {
+    const day = segDate ? dayDiff(span.date, segDate) : fallbackDay;
+    return {
+      day: day,
+      startMin: day <= 0 ? span.startMin : 0,
+      endMin: day >= span.days ? span.endMin : DAY,
+      isLast: day >= span.days
+    };
+  }
+
+  // Đoạn ứng với một khối đang vẽ. null nếu sự kiện không còn trong store.
+  function segmentFromEl(eventEl, colEl) {
+    const ev = findEvent(eventEl.dataset.eventId);
+    const span = ev ? spanOf(ev, eventEl.dataset.occDate) : null;
+    return span ? { span: span, seg: segmentOf(span, colEl.dataset.iso, 0) } : null;
+  }
+
+  function wrapHHmm(min) { return Cal.date.minutesToHHmm(((min % DAY) + DAY) % DAY); }
 
   function armSwallowClick() {
     const swallow = function (ev) {
@@ -179,6 +205,7 @@
       scrollTimer = null;
       return;
     }
+    if (isStale()) { cancelGhost(); return; }
     const body = document.querySelector(".tg-body");
     if (!body) {
       scrollTimer = null;
@@ -238,15 +265,12 @@
     const startX = e.clientX;
     const startY = e.clientY;
     let timer = null;
-    let cancelled = false;
     const onMove = function (ev) {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const distance = Math.sqrt(dx * dx + dy * dy);
       if (distance > LONG_PRESS_MOVE_THRESHOLD) {
-        if (timer) { clearTimeout(timer); timer = null; }
-        remove();
-        cancelled = true;
+        onUp();
       }
     };
     const onUp = function () {
@@ -254,6 +278,7 @@
       remove();
     };
     function remove() {
+      if (cancelPress === onUp) cancelPress = null;
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
@@ -262,15 +287,30 @@
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onUp);
 
+    if (cancelPress) cancelPress();
+    cancelPress = onUp;
     timer = setTimeout(function () {
-      if (cancelled) return;
       remove();
       navigator.vibrate?.(10);
       triggerFn();
     }, LONG_PRESS_MS);
   }
 
+  function canResize(eventEl) {
+    const colEl = eventEl.closest(".tg-daycol");
+    const info = colEl ? segmentFromEl(eventEl, colEl) : null;
+    return !!info && info.seg.isLast;
+  }
+
+  // Tay nắm chỉ có nghĩa ở đoạn cuối: ẩn ở các đoạn khác khi con trỏ vào khối.
+  function hideInnerHandle(e) {
+    const eventEl = e.target && e.target.closest ? e.target.closest(".tg-event") : null;
+    const handle = eventEl ? eventEl.querySelector(".tg-resize-handle") : null;
+    if (handle && !canResize(eventEl)) handle.style.display = "none";
+  }
+
   function onPointerDown(e) {
+    taskDragDead = false; // đang nhấn chuột thì không còn lượt kéo-thả nào dở dang
     if (Cal.store.isReadOnly()) return;
     if (e.button !== 0) return;
 
@@ -282,21 +322,21 @@
     const resizeHandle = target.closest(".tg-resize-handle");
     const eventEl = target.closest(".tg-event");
 
-    if (resizeHandle) {
+    if (resizeHandle && canResize(eventEl)) {
       e.stopPropagation();
       if (e.pointerType === "touch") {
-        setupLongPressTouch(e, function () { beginResizeDrag(e, resizeHandle.parentElement); });
+        setupLongPressTouch(e, function () { beginEventDrag(e, eventEl, "resize"); });
       } else {
-        beginResizeDrag(e, resizeHandle.parentElement);
+        beginEventDrag(e, eventEl, "resize");
       }
       return;
     }
 
     if (eventEl) {
       if (e.pointerType === "touch") {
-        setupLongPressTouch(e, function () { beginMoveDrag(e, eventEl); });
+        setupLongPressTouch(e, function () { beginEventDrag(e, eventEl, "move"); });
       } else {
-        beginMoveDrag(e, eventEl);
+        beginEventDrag(e, eventEl, "move");
       }
       return;
     }
@@ -336,11 +376,13 @@
       };
       const onTempCancel = onTempUp;
       function removeTemp() {
+        if (cancelPress === onTempUp) cancelPress = null;
         document.removeEventListener("pointermove", onTempMove);
         document.removeEventListener("pointerup", onTempUp);
         document.removeEventListener("pointercancel", onTempCancel);
       }
       potentialDrag._removeTemp = removeTemp;
+      cancelPress = onTempUp;
       document.addEventListener("pointermove", onTempMove);
       document.addEventListener("pointerup", onTempUp);
       document.addEventListener("pointercancel", onTempCancel);
@@ -380,7 +422,14 @@
     };
 
     createGhost(colEl, snappedStart, snappedStart + MIN_DURATION);
+    trackPointer(e, potentialDrag.isTouch && potentialDrag.longPressTriggered);
+    potentialDrag = null;
+  }
 
+  // Gắn mọi thứ một lượt kéo cần; cleanup() gỡ đủ.
+  function trackPointer(e, isTouch) {
+    dragState.captureEl = e.target;
+    dragState.pointerId = e.pointerId;
     try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
@@ -389,131 +438,58 @@
 
     document.body.style.userSelect = "none";
 
-    if (potentialDrag.isTouch && potentialDrag.longPressTriggered) {
+    if (isTouch) {
       touchMoveHandler = function (te) {
         te.preventDefault();
       };
       document.addEventListener("touchmove", touchMoveHandler, { passive: false });
     }
 
-    potentialDrag = null;
     if (longPressTimer) {
       clearTimeout(longPressTimer);
       longPressTimer = null;
     }
   }
 
-  function beginResizeDrag(e, eventEl) {
+  // type: "move" dời cả sự kiện, "resize" đổi giờ kết thúc.
+  function beginEventDrag(e, eventEl, type) {
     const colEl = eventEl.closest(".tg-daycol");
     if (!colEl) return;
-
-    const times = getEventTimes(eventEl);
-    if (!times) return;
-    const startMin = times.startMin;
-    const endMin = times.endMin;
-    const eventId = eventEl.dataset.eventId;
-    const occDate = eventEl.dataset.occDate;
+    const info = segmentFromEl(eventEl, colEl);
+    if (!info) return;
+    const span = info.span, seg = info.seg;
+    const timeEl = eventEl.querySelector(".tg-event-time");
+    // Phút bắt đầu của CẢ sự kiện theo trục của cột này: đoạn sau nửa đêm có giá trị âm.
+    const origin = span.startMin - seg.day * DAY;
 
     dragState = {
-      type: "resize",
+      type: type,
       colEl: colEl,
       originalColEl: colEl,
       eventEl: eventEl,
-      eventId: eventId,
-      occDate: occDate,
+      eventId: eventEl.dataset.eventId,
+      occDate: eventEl.dataset.occDate,
       date: colEl.dataset.iso,
-      originalStartMin: startMin,
-      originalEndMin: endMin,
-      anchorMin: endMin,
-      currentMin: endMin,
+      originalDate: colEl.dataset.iso,
+      seg: seg,
+      multiDay: span.days > 0,
+      duration: span.total,
+      origin: origin,
+      grabOffsetMin: getMinutesFromY(colEl, e.clientY) - origin,
+      currentMin: type === "move" ? origin : seg.endMin,
       startClientX: e.clientX,
       startClientY: e.clientY,
       moved: false,
-      eventTop: parseFloat(eventEl.style.top) || 0,
-      eventHeight: parseFloat(eventEl.style.height) || 0
+      originalTop: eventEl.style.top,
+      originalHeight: eventEl.style.height,
+      originalTimeText: timeEl ? timeEl.textContent : ""
     };
-
-    try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
-    document.addEventListener("pointermove", onPointerMove);
-    document.addEventListener("pointerup", onPointerUp);
-    document.addEventListener("pointercancel", onPointerCancel);
-    document.addEventListener("keydown", onKeyDown);
-
-    document.body.style.userSelect = "none";
-
-    if (e.pointerType === "touch") {
-      touchMoveHandler = function (te) {
-        te.preventDefault();
-      };
-      document.addEventListener("touchmove", touchMoveHandler, { passive: false });
-    }
-
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
-  }
-
-  function beginMoveDrag(e, eventEl) {
-    const colEl = eventEl.closest(".tg-daycol");
-    if (!colEl) return;
-
-    const times = getEventTimes(eventEl);
-    if (!times) return;
-    const startMin = times.startMin;
-    const endMin = times.endMin;
-const duration = endMin - startMin;
-const eventId = eventEl.dataset.eventId;
-const occDate = eventEl.dataset.occDate;
-const grabOffsetMin = getMinutesFromY(colEl, e.clientY) - startMin;
-
-dragState = {
-  type: "move",
-  colEl: colEl,
-  originalColEl: colEl,
-  eventEl: eventEl,
-  eventId: eventId,
-  occDate: occDate,
-  date: colEl.dataset.iso,
-  originalDate: colEl.dataset.iso,
-  originalStartMin: startMin,
-  originalEndMin: endMin,
-  duration: duration,
-  grabOffsetMin: grabOffsetMin,
-  anchorMin: startMin,
-  currentMin: startMin,
-  startClientX: e.clientX,
-  startClientY: e.clientY,
-  moved: false,
-  eventTop: parseFloat(eventEl.style.top) || 0,
-  eventHeight: parseFloat(eventEl.style.height) || 0,
-  eventLeft: parseFloat(eventEl.style.left) || 0,
-  eventWidth: parseFloat(eventEl.style.width) || 0
-};
-
-    try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
-    document.addEventListener("pointermove", onPointerMove);
-    document.addEventListener("pointerup", onPointerUp);
-    document.addEventListener("pointercancel", onPointerCancel);
-    document.addEventListener("keydown", onKeyDown);
-
-    document.body.style.userSelect = "none";
-
-    if (e.pointerType === "touch") {
-      touchMoveHandler = function (te) {
-        te.preventDefault();
-      };
-      document.addEventListener("touchmove", touchMoveHandler, { passive: false });
-    }
-
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
+    trackPointer(e, e.pointerType === "touch");
   }
 
   function onPointerMove(e) {
     if (!dragState) return;
+    if (isStale()) { cancelGhost(); return; }
 
     if (potentialDrag && !potentialDrag.longPressTriggered) {
       const dx = e.clientX - potentialDrag.startX;
@@ -585,7 +561,7 @@ dragState = {
     currentMin = Math.max(0, Math.min(24 * 60, currentMin));
 
     const newEndMin = currentMin;
-    const startMin = dragState.originalStartMin;
+    const startMin = dragState.seg.startMin;
 
     let finalEndMin = newEndMin;
     if (finalEndMin - startMin < MIN_DURATION) {
@@ -624,29 +600,33 @@ dragState = {
 
     if (!targetCol) targetCol = dragState.colEl;
 
-let currentMin = getMinutesFromY(targetCol, e.clientY) - (dragState.grabOffsetMin || 0);
-currentMin = Cal.date.snapMinutes(currentMin, SNAP_STEP);
-currentMin = Math.max(0, Math.min(24 * 60 - dragState.duration, currentMin));
+    let currentMin = Cal.date.snapMinutes(getMinutesFromY(targetCol, e.clientY) - dragState.grabOffsetMin, SNAP_STEP);
+    // Sự kiện một ngày bị chặn trong ngày; sự kiện qua đêm được trượt qua nửa đêm.
+    if (!dragState.multiDay) currentMin = Math.max(0, Math.min(DAY - dragState.duration, currentMin));
 
-    const newStartMin = currentMin;
-    const newEndMin = newStartMin + dragState.duration;
-
-    dragState.currentMin = newStartMin;
+    dragState.currentMin = currentMin;
     dragState.date = targetCol.dataset.iso;
-
-    const pxPerHour = getHH();
-    const newTop = newStartMin / 60 * pxPerHour;
 
     if (targetCol !== dragState.colEl) {
       targetCol.appendChild(dragState.eventEl);
       dragState.colEl = targetCol;
     }
 
-    dragState.eventEl.style.top = newTop + "px";
+    const endMin = currentMin + dragState.duration;
+    const style = dragState.eventEl.style;
+    const pxPerHour = getHH();
+    if (dragState.multiDay) {
+      // Chỉ vẽ phần nằm trong cột đang trỏ tới.
+      const top = Math.max(0, Math.min(DAY - MIN_DURATION, currentMin));
+      const bottom = Math.max(top + MIN_DURATION, Math.min(DAY, endMin));
+      style.top = top / 60 * pxPerHour + "px";
+      style.height = (bottom - top) / 60 * pxPerHour + "px";
+    } else {
+      style.top = currentMin / 60 * pxPerHour + "px";
+    }
     const timeEl = dragState.eventEl.querySelector(".tg-event-time");
     if (timeEl) {
-      const dispEnd = newEndMin === 24 * 60 ? 24 * 60 - 1 : newEndMin;
-      timeEl.textContent = Cal.date.minutesToHHmm(newStartMin) + " \u2013 " + Cal.date.minutesToHHmm(dispEnd);
+      timeEl.textContent = wrapHHmm(currentMin) + " \u2013 " + (dragState.multiDay ? wrapHHmm(endMin) : toEndHHmm(endMin));
     }
   }
 
@@ -656,7 +636,8 @@ currentMin = Math.max(0, Math.min(24 * 60 - dragState.duration, currentMin));
       return;
     }
 
-    try { e.target.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (isStale()) { cancelGhost(); return; }
+
     stopAutoScroll();
 
     if (dragState.type === "create") {
@@ -700,217 +681,154 @@ currentMin = Math.max(0, Math.min(24 * 60 - dragState.duration, currentMin));
     armSwallowClick();
   }
 
-  function handleResizeUp(e) {
-    const eventId = dragState.eventId;
-    const occDate = dragState.occDate;
-    const newEndMin = dragState.currentMin;
-    const startMin = dragState.originalStartMin;
-
-    let finalEndMin = newEndMin;
-    if (finalEndMin - startMin < MIN_DURATION) {
-      finalEndMin = startMin + MIN_DURATION;
-    }
-    if (finalEndMin > 24 * 60) finalEndMin = 24 * 60;
-
-    const newStart = Cal.date.minutesToHHmm(startMin);
-    const newEnd = Cal.date.minutesToHHmm(finalEndMin === 24 * 60 ? 24 * 60 - 1 : finalEndMin);
-
-const moved = dragState.moved;
-cleanup();
-
-if (moved) {
-  Cal.interactions.commitResize({
-    eventId: eventId,
-    occDate: occDate,
-    startMin: startMin,
-    endMin: finalEndMin
-  });
-  armSwallowClick();
-}
-}
-
-  function handleMoveUp(e) {
-    const eventId = dragState.eventId;
-    const occDate = dragState.occDate;
-    const newDate = dragState.date;
-    const newStartMin = dragState.currentMin;
-    const newEndMin = newStartMin + dragState.duration;
-
-    const newStart = Cal.date.minutesToHHmm(newStartMin);
-    const newEnd = Cal.date.minutesToHHmm(newEndMin === 24 * 60 ? 24 * 60 - 1 : newEndMin);
-
-    const moved = dragState.moved;
-    const dateChanged = newDate !== dragState.originalDate;
-    const timeChanged = newStartMin !== dragState.originalStartMin;
-
-cleanup();
-
-if (moved || dateChanged || timeChanged) {
-  Cal.interactions.commitMove({
-    eventId: eventId,
-    occDate: occDate,
-    date: newDate,
-    startMin: newStartMin,
-    endMin: newEndMin
-  });
-  armSwallowClick();
-}
-}
-
-  function commitMove(params) {
-  const eventId = params.eventId;
-  const occDate = params.occDate;
-  const date = params.date;
-  const startMin = params.startMin;
-  const endMin = params.endMin;
-  const displayEnd = endMin === 24 * 60 ? 24 * 60 - 1 : endMin;
-  const newStart = Cal.date.minutesToHHmm(startMin);
-  const newEnd = Cal.date.minutesToHHmm(displayEnd);
-
-  const master = Cal.store.allEvents().find(function (e) { return e.id === eventId; });
-  if (master && master.recurrence && occDate) {
-    const created = Cal.store.createEvent({
-      title: master.title,
-      date: date,
-      start: newStart,
-      end: newEnd,
-      categoryId: master.categoryId,
-      description: master.description || "",
-      recurrence: null
-    });
-    if (created) {
-      const excluded = Cal.store.excludeOccurrence(eventId, occDate);
-      if (!excluded) {
-        Cal.store.deleteEvent(created.id);
-        Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-      } else {
-        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-        if (Cal.toast) {
-          Cal.toast.show("Đã di chuyển sự kiện", {
-            type: "info",
-            timeout: 7000,
-            actionLabel: "Hoàn tác",
-            onAction: function () {
-              Cal.store.deleteEvent(created.id);
-              Cal.store.unexcludeOccurrence(eventId, occDate);
-            }
-          });
-        }
-      }
-    } else {
-      Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-    }
-  } else {
-    const prev = master ? { date: master.date, start: master.start, end: master.end } : null;
-    const res = Cal.store.updateEvent(eventId, { date: date, start: newStart, end: newEnd });
-    if (!res) {
-      Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-    } else {
-      if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-      if (prev && Cal.toast) {
-        Cal.toast.show("Đã di chuyển sự kiện", {
-          type: "info",
-          timeout: 7000,
-          actionLabel: "Hoàn tác",
-          onAction: function () { Cal.store.updateEvent(eventId, prev); }
-        });
-      }
-    }
-  }
-}
-
-function commitResize(params) {
-  const eventId = params.eventId;
-  const occDate = params.occDate;
-  const startMin = params.startMin;
-  const endMin = params.endMin;
-  const displayEnd = endMin === 24 * 60 ? 24 * 60 - 1 : endMin;
-  const newStart = Cal.date.minutesToHHmm(startMin);
-  const newEnd = Cal.date.minutesToHHmm(displayEnd);
-
-  const master = Cal.store.allEvents().find(function (e) { return e.id === eventId; });
-  if (master && master.recurrence && occDate) {
-    const created = Cal.store.createEvent({
-      title: master.title,
-      date: occDate,
-      start: newStart,
-      end: newEnd,
-      categoryId: master.categoryId,
-      description: master.description || "",
-      recurrence: null
-    });
-    if (created) {
-      const excluded = Cal.store.excludeOccurrence(eventId, occDate);
-      if (!excluded) {
-        Cal.store.deleteEvent(created.id);
-        Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
-      } else {
-        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-        if (Cal.toast) {
-          Cal.toast.show("Đã đổi thời lượng sự kiện", {
-            type: "info",
-            timeout: 7000,
-            actionLabel: "Hoàn tác",
-            onAction: function () {
-              Cal.store.deleteEvent(created.id);
-              Cal.store.unexcludeOccurrence(eventId, occDate);
-            }
-          });
-        }
-      }
-    } else {
-      Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
-    }
-  } else {
-    const prevEnd = master ? master.end : null;
-    const res = Cal.store.updateEvent(eventId, { end: newEnd });
-    if (!res) {
-      Cal.toast.show("Không thể đổi thời lượng sự kiện", { type: "error" });
-    } else {
-      if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-      if (prevEnd && Cal.toast) {
-        Cal.toast.show("Đã đổi thời lượng sự kiện", {
-          type: "info",
-          timeout: 7000,
-          actionLabel: "Hoàn tác",
-          onAction: function () { Cal.store.updateEvent(eventId, { end: prevEnd }); }
-        });
-      }
-    }
-  }
-}
-
-  function revertEventDom() {
-    if (!dragState || !dragState.eventEl) return;
-    const timeEl = dragState.eventEl.querySelector(".tg-event-time");
-    if (timeEl && typeof dragState.originalStartMin === "number" && typeof dragState.originalEndMin === "number") {
-      timeEl.textContent = Cal.date.minutesToHHmm(dragState.originalStartMin) + " \u2013 " + Cal.date.minutesToHHmm(dragState.originalEndMin);
-    }
-    if (dragState.type === "move") {
-      if (dragState.originalColEl && dragState.eventEl.parentElement !== dragState.originalColEl) {
-        dragState.originalColEl.appendChild(dragState.eventEl);
-      }
-      dragState.eventEl.style.top = dragState.eventTop + "px";
-    } else if (dragState.type === "resize") {
-      dragState.eventEl.style.top = dragState.eventTop + "px";
-      dragState.eventEl.style.height = dragState.eventHeight + "px";
-    }
-  }
-
-function onPointerCancel(e) {
-    if (!dragState) return;
-    try { e.target.releasePointerCapture(e.pointerId); } catch (_) {}
-    stopAutoScroll();
-    revertEventDom();
-    removeGhost();
+  function handleResizeUp() {
+    const st = dragState;
+    const endMin = st.currentMin;
     cleanup();
+    if (!st.moved) return;
+    armSwallowClick();
+    if (toEndHHmm(endMin) === toEndHHmm(st.seg.endMin)) { revertEventDom(st); return; }
+    const ok = Cal.interactions.commitResize({
+      eventId: st.eventId,
+      occDate: st.occDate,
+      startMin: st.seg.startMin,
+      endMin: endMin,
+      segDate: st.originalDate
+    });
+    if (!ok) restoreRejected(st);
+  }
+
+  function handleMoveUp() {
+    const st = dragState;
+    const startMin = st.seg.startMin + (st.currentMin - st.origin);
+    cleanup();
+    if (!st.moved) return;
+    armSwallowClick();
+    if (st.date === st.originalDate && st.currentMin === st.origin) { revertEventDom(st); return; }
+    const ok = Cal.interactions.commitMove({
+      eventId: st.eventId,
+      occDate: st.occDate,
+      date: st.date,
+      startMin: startMin,
+      endMin: startMin + (st.seg.endMin - st.seg.startMin),
+      segDate: st.originalDate
+    });
+    if (!ok) restoreRejected(st);
+  }
+
+  // 24:00 cùng ngày không biểu diễn được, lưu là 23:59.
+  function toEndHHmm(endMin) { return Cal.date.minutesToHHmm(endMin >= DAY ? DAY - 1 : endMin); }
+
+  // Sự kiện (hoặc buổi occDate của chuỗi) còn trong store không.
+  function stillExists(eventId, occDate) {
+    const ev = findEvent(eventId);
+    if (!ev) return false;
+    return !(ev.recurrence && occDate) || Cal.store.expandEventInRange(ev, occDate, occDate).some(function (o) { return o.date === occDate; });
+  }
+
+  function failText(base, gone) {
+    if (Cal.store.isReadOnly()) return base + ": lịch đang ở chế độ chỉ đọc";
+    if (gone) return base + ": mục này không còn nữa, có thể đã bị xóa ở máy khác";
+    if (Cal.store.lastSaveReason() === "quota") return base + ": bộ nhớ trình duyệt đã đầy";
+    return base;
+  }
+
+  // Ghi thời gian mới cho sự kiện, hoặc tách riêng buổi occDate nếu là chuỗi lặp. Một lần ghi, một toast có Hoàn tác.
+  function applyTimes(eventId, occDate, patch, doneText, errorText) {
+    const ev = findEvent(eventId);
+    const undo = Cal.store.undoPoint();
+    const res = ev && ev.recurrence && occDate
+      ? Cal.store.detachOccurrence(eventId, occDate, patch)
+      : Cal.store.updateEvent(eventId, patch);
+    if (!res) {
+      Cal.toast.show(failText(errorText, !stillExists(eventId, occDate)), { type: "error" });
+      return false;
+    }
+    if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
+    Cal.toast.show(doneText, {
+      type: "info",
+      timeout: 7000,
+      actionLabel: "Hoàn tác",
+      onAction: function () {
+        if (!undo()) Cal.toast.show(failText("Không thể hoàn tác", false), { type: "error" });
+      }
+    });
+    return true;
+  }
+
+  // date, startMin, endMin: chỗ mới của ĐOẠN đang kéo. segDate: ngày cũ của đoạn đó (bỏ trống = đoạn đầu).
+  // Sự kiện nhiều ngày: lấy độ dời của đoạn rồi dời cả sự kiện, nên startMin có thể âm. Trả true nếu đã ghi.
+  function commitMove(params) {
+    const ev = findEvent(params.eventId);
+    const span = ev ? spanOf(ev, params.occDate) : null;
+    let patch;
+    if (span && span.days > 0) {
+      const seg = segmentOf(span, params.segDate, 0);
+      const segDate = shiftISO(span.date, seg.day);
+      const start = span.startMin + dayDiff(segDate, params.date) * DAY + params.startMin - seg.startMin;
+      const end = start + span.total;
+      patch = {
+        date: shiftISO(span.date, Math.floor(start / DAY)),
+        start: wrapHHmm(start),
+        endDate: shiftISO(span.date, Math.floor(end / DAY)),
+        end: wrapHHmm(end)
+      };
+    } else {
+      patch = { date: params.date, start: Cal.date.minutesToHHmm(params.startMin), endDate: null, end: toEndHHmm(params.endMin) };
+    }
+    return applyTimes(params.eventId, params.occDate, patch, "Đã di chuyển sự kiện", "Không thể di chuyển sự kiện");
+  }
+
+  // Chỉ đổi giờ kết thúc. segDate: ngày của đoạn đang kéo (bỏ trống = đoạn cuối); đoạn khác bị từ chối.
+  function commitResize(params) {
+    const ev = findEvent(params.eventId);
+    const span = ev ? spanOf(ev, params.occDate) : null;
+    if (span && !segmentOf(span, params.segDate, span.days).isLast) return false;
+    return applyTimes(params.eventId, params.occDate, { end: toEndHHmm(params.endMin) }, "Đã đổi thời lượng sự kiện", "Không thể đổi thời lượng sự kiện");
+  }
+
+  // Trả khối về đúng chỗ, cỡ và chữ như lúc chưa kéo.
+  function revertEventDom(st) {
+    if (!st || !st.eventEl) return;
+    const timeEl = st.eventEl.querySelector(".tg-event-time");
+    if (timeEl) timeEl.textContent = st.originalTimeText;
+    if (st.eventEl.parentNode !== st.originalColEl) st.originalColEl.appendChild(st.eventEl);
+    st.eventEl.style.top = st.originalTop;
+    st.eventEl.style.height = st.originalHeight;
+  }
+
+  // Store từ chối thì không có thông báo vẽ lại: tự đưa lưới về đúng dữ liệu.
+  function restoreRejected(st) {
+    if (stillExists(st.eventId, st.occDate)) revertEventDom(st);
+    else st.eventEl.remove();
+  }
+
+  // Lưới đã bị vẽ lại, cột đang kéo không còn trên màn hình.
+  function isStale() {
+    return !!viewEl && !viewEl.contains(dragState.originalColEl || dragState.colEl);
+  }
+
+  function onPointerCancel() {
+    if (dragState) cancelGhost();
   }
 
   function cancelGhost() {
-    stopAutoScroll();
-    revertEventDom();
+    revertEventDom(dragState);
     removeGhost();
     cleanup();
+  }
+
+  // Store đổi (snapshot, tab khác, hay chính máy này) là lịch vẽ lại: bỏ mọi lượt kéo đang dở.
+  function cancelActiveDrags() {
+    if (cancelPress) cancelPress();
+    if (dragState) cancelGhost();
+    clearMonthDrag();
+    const dragging = !!(Cal.tasks && typeof Cal.tasks.getActiveDragPayload === "function" && Cal.tasks.getActiveDragPayload());
+    if (dragging || (ghostEl && ghostEl.dataset.taskGhost === "1")) {
+      taskDragDead = true;
+      clearTaskGhost();
+      clearTaskPayload();
+    }
   }
 
   function onKeyDown(e) {
@@ -925,6 +843,10 @@ function onPointerCancel(e) {
     document.removeEventListener("pointercancel", onPointerCancel);
     document.removeEventListener("keydown", onKeyDown);
     document.body.style.userSelect = "";
+    stopAutoScroll();
+    if (dragState && dragState.captureEl) {
+      try { dragState.captureEl.releasePointerCapture(dragState.pointerId); } catch (_) {}
+    }
     if (touchMoveHandler) {
       document.removeEventListener("touchmove", touchMoveHandler, { passive: false });
       touchMoveHandler = null;
@@ -942,6 +864,25 @@ function onPointerCancel(e) {
 
   let monthDragPayload = null;
 
+  function clearMonthDrag() {
+    monthDragPayload = null;
+    if (!viewEl) return;
+    viewEl.querySelectorAll(".month-cell.drag-over").forEach(function (c) { c.classList.remove("drag-over"); });
+    viewEl.querySelectorAll(".month-event.dragging").forEach(function (el) { el.classList.remove("dragging"); });
+  }
+
+  // Ngày dưới con trỏ. Thanh nhiều ngày nằm trong ô đầu nhưng phủ sang các ô sau, nên phải tính theo hoành độ.
+  function monthDateAt(e) {
+    const cell = e.target.closest(".month-cell");
+    if (!cell || !cell.dataset.iso) return null;
+    const bar = e.target.closest(".month-event-span");
+    const days = bar ? parseInt(bar.style.getPropertyValue("--span-days"), 10) || 1 : 1;
+    if (days < 2) return cell.dataset.iso;
+    const rect = bar.getBoundingClientRect();
+    const idx = rect.width > 0 ? Math.floor((e.clientX - rect.left) / rect.width * days) : 0;
+    return shiftISO(cell.dataset.iso, Math.max(0, Math.min(days - 1, idx || 0)));
+  }
+
   function initMonthDrag(vc) {
     vc.addEventListener("dragstart", function (e) {
       if (Cal.store.isReadOnly()) { e.preventDefault(); return; }
@@ -950,7 +891,7 @@ function onPointerCancel(e) {
       monthDragPayload = {
         eventId: evEl.dataset.eventId,
         occDate: evEl.dataset.occDate || null,
-        fromDate: evEl.dataset.date || null
+        fromDate: monthDateAt(e) // ngày được nắm, không nhất thiết là ngày đầu
       };
       evEl.classList.add("dragging");
       if (e.dataTransfer) {
@@ -960,85 +901,33 @@ function onPointerCancel(e) {
     });
     vc.addEventListener("dragover", function (e) {
       if (!monthDragPayload) return;
-      const cell = e.target.closest(".month-cell");
-      if (!cell) return;
+      const iso = monthDateAt(e);
+      if (!iso) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      vc.querySelectorAll(".month-cell.drag-over").forEach(function (c) { if (c !== cell) c.classList.remove("drag-over"); });
-      cell.classList.add("drag-over");
+      vc.querySelectorAll(".month-cell").forEach(function (c) { c.classList.toggle("drag-over", c.dataset.iso === iso); });
     });
     vc.addEventListener("dragleave", function (e) {
       const cell = e.target.closest(".month-cell");
       if (cell && !cell.contains(e.relatedTarget)) cell.classList.remove("drag-over");
     });
-    vc.addEventListener("dragend", function () {
-      monthDragPayload = null;
-      vc.querySelectorAll(".month-cell.drag-over").forEach(function (c) { c.classList.remove("drag-over"); });
-      vc.querySelectorAll(".month-event.dragging").forEach(function (el) { el.classList.remove("dragging"); });
-    });
+    vc.addEventListener("dragend", clearMonthDrag);
     vc.addEventListener("drop", function (e) {
       if (!monthDragPayload) return;
-      const cell = e.target.closest(".month-cell");
-      if (!cell) return;
+      const targetDate = monthDateAt(e);
+      if (!targetDate) return;
       e.preventDefault();
-      cell.classList.remove("drag-over");
-      const targetDate = cell.dataset.iso;
       const payload = monthDragPayload;
-      monthDragPayload = null;
-      if (!targetDate || targetDate === payload.fromDate) return;
-      const master = Cal.store.allEvents().find(function (ev) { return ev.id === payload.eventId; });
-      if (!master) return;
-      if (master.recurrence && payload.occDate) {
-        const created = Cal.store.createEvent({
-          title: master.title,
-          date: targetDate,
-          start: master.start,
-          end: master.end,
-          allDay: master.allDay === true,
-          categoryId: master.categoryId,
-          description: master.description || "",
-          recurrence: null
-        });
-        if (created) {
-          const ex = Cal.store.excludeOccurrence(master.id, payload.occDate);
-          if (!ex) {
-            Cal.store.deleteEvent(created.id);
-            Cal.toast.show("Không thể di chuyển sự kiện", { type: "error" });
-          } else {
-            if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-            if (Cal.toast) {
-              Cal.toast.show("Đã chuyển sang ngày " + targetDate, {
-                type: "info",
-                timeout: 7000,
-                actionLabel: "Hoàn tác",
-                onAction: function () {
-                  Cal.store.deleteEvent(created.id);
-                  Cal.store.unexcludeOccurrence(master.id, payload.occDate);
-                }
-              });
-            }
-          }
-        }
-      } else {
-        const prev = { date: master.date, endDate: master.endDate || null };
-        let nextEndDate = null;
-        if (master.endDate && master.endDate > master.date) {
-          const span = Cal.date.daysBetween(Cal.date.parseISODate(master.date), Cal.date.parseISODate(master.endDate));
-          nextEndDate = Cal.date.toISODate(Cal.date.addDays(Cal.date.parseISODate(targetDate), span));
-        }
-        const ok = Cal.store.updateEvent(master.id, { date: targetDate, endDate: nextEndDate });
-        if (ok) {
-          if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-          if (Cal.toast) {
-            Cal.toast.show("Đã chuyển sự kiện sang " + targetDate, {
-              type: "info",
-              timeout: 7000,
-              actionLabel: "Hoàn tác",
-              onAction: function () { Cal.store.updateEvent(master.id, prev); }
-            });
-          }
-        }
-      }
+      clearMonthDrag();
+      const days = payload.fromDate ? dayDiff(payload.fromDate, targetDate) : 0;
+      if (days === 0) return;
+      const ev = findEvent(payload.eventId);
+      const span = ev ? spanOf(ev, payload.occDate) : null;
+      const newDate = span ? shiftISO(span.date, days) : targetDate;
+      applyTimes(payload.eventId, payload.occDate, {
+        date: newDate,
+        endDate: span && span.days > 0 ? shiftISO(newDate, span.days) : null
+      }, "Đã chuyển sự kiện sang " + newDate, "Không thể di chuyển sự kiện");
     });
   }
 
@@ -1068,6 +957,10 @@ function onPointerCancel(e) {
     }
   }
 
+  function clearTaskPayload() {
+    if (Cal.tasks && typeof Cal.tasks.clearActiveDragPayload === "function") Cal.tasks.clearActiveDragPayload();
+  }
+
   function initTaskDrop(vc) {
     vc.addEventListener("dragover", function (e) {
       if (monthDragPayload) return;
@@ -1076,6 +969,9 @@ function onPointerCancel(e) {
         ? Cal.tasks.getActiveDragPayload()
         : null;
       if (!activePayload && !hasTaskDragType(e.dataTransfer)) return;
+      // Có payload mới nghĩa là lượt kéo mới; còn không thì vẫn là lượt đã bị hủy.
+      if (activePayload) taskDragDead = false;
+      if (taskDragDead) return;
 
       const col = e.target && e.target.closest ? e.target.closest(".tg-daycol") : null;
       if (!col) {
@@ -1118,8 +1014,11 @@ function onPointerCancel(e) {
       if (monthDragPayload) return;
       const col = e.target && e.target.closest ? e.target.closest(".tg-daycol") : null;
       const payload = getActiveTaskPayload(e);
+      const dead = taskDragDead;
+      taskDragDead = false;
       clearTaskGhost();
-      if (!col || !payload || !payload.taskId) return;
+      clearTaskPayload(); // trước khi ghi: thông báo của chính lần ghi này không phải là snapshot chen ngang
+      if (dead || !col || !payload || !payload.taskId) return;
       if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) return;
 
       e.preventDefault();
@@ -1137,9 +1036,6 @@ function onPointerCancel(e) {
       const res = Cal.store && typeof Cal.store.scheduleTask === "function"
         ? Cal.store.scheduleTask(payload.taskId, { date: col.dataset.iso, start: startStr, end: endStr })
         : null;
-      if (Cal.tasks && typeof Cal.tasks.clearActiveDragPayload === "function") {
-        Cal.tasks.clearActiveDragPayload();
-      }
 
       if (res && res.event) {
         if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
@@ -1156,15 +1052,15 @@ function onPointerCancel(e) {
           });
         }
       } else if (Cal.toast) {
-        Cal.toast.show("Không thể lên lịch công việc", { type: "error" });
+        const gone = !Cal.store.getTasks().some(function (t) { return t.id === payload.taskId; });
+        Cal.toast.show(failText("Không thể lên lịch công việc", gone), { type: "error" });
       }
     });
 
     document.addEventListener("dragend", function () {
+      taskDragDead = false;
       clearTaskGhost();
-      if (Cal.tasks && typeof Cal.tasks.clearActiveDragPayload === "function") {
-        Cal.tasks.clearActiveDragPayload();
-      }
+      clearTaskPayload();
     });
   }
 
@@ -1210,7 +1106,10 @@ function onPointerCancel(e) {
     const vc = document.getElementById("view-container");
     if (!vc) return;
     initialized = true;
+    viewEl = vc;
+    Cal.store.subscribe(cancelActiveDrags);
     vc.addEventListener("pointerdown", onPointerDown);
+    vc.addEventListener("pointerover", hideInnerHandle);
     initMonthDrag(vc);
     initTaskDrop(vc);
     initTimelineZoom(vc);
