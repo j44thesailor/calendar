@@ -7,8 +7,7 @@
   let currentOccDate = null;
   let mode = "view";
   let draft = null;
-  let lastFocusedElement = null;
-  let focusTrapElements = [];
+  let releaseTrap = null; // nhả bẫy focus của phiên hộp thoại đang mở
 
   const MAX_TITLE_LENGTH = 120;
   const MAX_DESC_LENGTH = 2000;
@@ -25,6 +24,15 @@
     return root;
   }
 
+  // Dọn khung để vẽ hộp mới. Bẫy focus đặt trên khung (không đổi khi vẽ lại), mỗi phiên một lần,
+  // nên chuyển hộp xem → form vẫn nhớ đúng phần tử đã mở hộp đầu tiên.
+  function beginBox() {
+    ensureRoot();
+    if (!releaseTrap) releaseTrap = Cal.dialog.trap(root);
+    root.classList.remove("hidden");
+    root.innerHTML = "";
+  }
+
   function close() {
     if (!root) return;
     root.classList.add("hidden");
@@ -33,36 +41,30 @@
     currentOccDate = null;
     mode = "view";
     draft = null;
-    focusTrapElements = [];
-    if (lastFocusedElement && typeof lastFocusedElement.focus === "function") {
-      lastFocusedElement.focus();
-    }
-    lastFocusedElement = null;
+    // Trả focus sau cùng, khi hộp đã ẩn.
+    const release = releaseTrap;
+    releaseTrap = null;
+    if (release) release();
   }
 
-  function setupFocusTrap(box) {
-    focusTrapElements = Array.from(
-      box.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter((el) => !el.disabled && el.offsetParent !== null);
+  function findEvent(id) {
+    return Cal.store.allEvents().find(function (e) { return e.id === id; }) || null;
   }
 
-  function handleTabKey(e) {
-    if (e.key !== "Tab" || focusTrapElements.length === 0) return;
-    const first = focusTrapElements[0];
-    const last = focusTrapElements[focusTrapElements.length - 1];
-    if (e.shiftKey) {
-      if (document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      }
-    } else {
-      if (document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
+  // Sự kiện (hoặc buổi) đang mở đã bị xóa từ máy khác hay tab khác: đóng gọn và nói đúng nguyên nhân.
+  function closeGone(message) {
+    close();
+    Cal.toast.show(message || "Sự kiện này đã bị xóa ở nơi khác.", { type: "error" });
+  }
+
+  function daysBetweenISO(a, b) {
+    const da = Cal.date.parseISODate(a), db = Cal.date.parseISODate(b);
+    return da && db ? Cal.date.daysBetween(da, db) : 0;
+  }
+
+  function shiftISO(iso, days) {
+    const d = Cal.date.parseISODate(iso);
+    return d ? Cal.date.toISODate(Cal.date.addDays(d, days)) : iso;
   }
 
   function openNew(prefill) {
@@ -79,18 +81,16 @@
       description: prefill.description || "",
       taskId: prefill.taskId || null
     };
-    lastFocusedElement = document.activeElement;
     renderForm();
   }
 
   function openView(id, occDate) {
-    const ev = Cal.store.allEvents().find(function (e) { return e.id === id; });
+    const ev = findEvent(id);
     if (!ev) return;
     mode = "view";
     currentEventId = id;
     currentOccDate = occDate || null;
     draft = Object.assign({}, ev);
-    lastFocusedElement = document.activeElement;
     renderView(ev);
   }
 
@@ -128,6 +128,8 @@
       if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu được: bộ nhớ trình duyệt đã đầy.", { type: "error" });
     } else if (reason === "readonly") {
       if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu: chế độ chỉ đọc.", { type: "error" });
+    } else if (reason === "backup") {
+      if (typeof Cal.toast !== "undefined") Cal.toast.show("Không tạo được bản sao lưu nên chưa xóa gì. Hãy xuất JSON hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.", { type: "error" });
     } else {
       if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu được sự kiện (dữ liệu lỗi).", { type: "error" });
     }
@@ -163,9 +165,7 @@
   }
 
   function renderView(ev) {
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", close);
@@ -184,12 +184,13 @@
     const meta = document.createElement("div");
     meta.className = "modal-meta";
     const hasEndDate = ev.endDate && ev.endDate > ev.date;
+    const shownEndDate = hasEndDate ? shiftISO(shownDate, daysBetweenISO(ev.date, ev.endDate)) : null;
     if (ev.allDay) {
       meta.textContent = hasEndDate
-        ? (formatDateVN(shownDate) + " → " + formatDateVN(ev.endDate) + " · Cả ngày")
+        ? (formatDateVN(shownDate) + " → " + formatDateVN(shownEndDate) + " · Cả ngày")
         : (formatDateVN(shownDate) + " · Cả ngày");
     } else if (hasEndDate) {
-      meta.textContent = formatDateVN(shownDate) + " " + ev.start + " → " + formatDateVN(ev.endDate) + " " + ev.end;
+      meta.textContent = formatDateVN(shownDate) + " " + ev.start + " → " + formatDateVN(shownEndDate) + " " + ev.end;
     } else {
       meta.textContent = formatDateVN(shownDate) + "  " + ev.start + " – " + ev.end + " (" + formatDuration(ev.start, ev.end) + ")";
     }
@@ -238,9 +239,10 @@
     const actions = document.createElement("div");
     actions.className = "modal-actions";
 
-    function deleteNonRecurring() {
+    function deleteWhole() {
       const snapEv = Object.assign({}, ev);
       const id = currentEventId;
+      if (!findEvent(id)) { closeGone(); return; }
       const ok = Cal.store.deleteEvent(id);
       close();
       if (ok) {
@@ -264,26 +266,32 @@
           toggleBtn.setAttribute("aria-pressed", ev.completed ? "true" : "false");
           toggleBtn.textContent = ev.completed ? "Đã hoàn thành (Bỏ đánh dấu)" : "Đánh dấu hoàn thành";
           toggleBtn.addEventListener("click", function () {
+            if (!findEvent(ev.id)) { closeGone(); return; }
             const updated = Cal.store.toggleEventCompleted(ev.id);
+            if (!updated) { showSaveFailure(); return; }
             if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("check");
-            if (updated) {
-              ev = updated;
-              draft = Object.assign({}, updated);
-              renderView(updated);
-            }
+            ev = updated;
+            draft = Object.assign({}, updated);
+            renderView(updated);
           });
           actions.appendChild(toggleBtn);
         }
         const editBtn = document.createElement("button");
         editBtn.textContent = "S\u1eeda";
         editBtn.className = "btn";
-        editBtn.addEventListener("click", function () { mode = "edit"; renderForm(); });
+        editBtn.addEventListener("click", function () {
+          const live = findEvent(currentEventId);
+          if (!live) { closeGone(); return; }
+          draft = Object.assign({}, live);
+          mode = "edit";
+          renderForm();
+        });
         const delBtn = document.createElement("button");
         delBtn.textContent = "X\u00f3a";
         delBtn.className = "btn btn-danger";
         delBtn.addEventListener("click", function () {
           if (ev.recurrence) buildDeleteOptions();
-          else deleteNonRecurring();
+          else deleteWhole();
         });
         actions.appendChild(editBtn);
         actions.appendChild(delBtn);
@@ -293,7 +301,6 @@
       closeBtn.className = "btn";
       closeBtn.addEventListener("click", close);
       actions.appendChild(closeBtn);
-      setupFocusTrap(box);
       const firstBtn = actions.querySelector("button");
       if (firstBtn) firstBtn.focus();
     }
@@ -307,6 +314,7 @@
       onlyBtn.textContent = "X\u00f3a ch\u1ec9 ng\u00e0y n\u00e0y";
       onlyBtn.className = "btn btn-danger";
       onlyBtn.addEventListener("click", function () {
+        if (!findEvent(id)) { closeGone(); return; }
         const ok = Cal.store.excludeOccurrence(id, iso);
         close();
         if (ok) {
@@ -321,19 +329,7 @@
       const allBtn = document.createElement("button");
       allBtn.textContent = "Xóa toàn bộ chuỗi";
       allBtn.className = "btn btn-danger";
-      allBtn.addEventListener("click", function () {
-        const snapEv = Object.assign({}, ev);
-        const ok = Cal.store.deleteEvent(id);
-        close();
-        if (ok) {
-          Cal.toast.show("Đã xóa sự kiện", {
-            type: "info",
-            timeout: 8000,
-            actionLabel: "Hoàn tác",
-            onAction: function () { Cal.store.restoreEvent(snapEv); }
-          });
-        }
-      });
+      allBtn.addEventListener("click", deleteWhole);
       const cancelBtn = document.createElement("button");
       cancelBtn.textContent = "Hủy";
       cancelBtn.className = "btn";
@@ -341,7 +337,6 @@
       actions.appendChild(onlyBtn);
       actions.appendChild(allBtn);
       actions.appendChild(cancelBtn);
-      setupFocusTrap(box);
       onlyBtn.focus();
     }
 
@@ -351,11 +346,9 @@
     root.appendChild(backdrop);
     root.appendChild(box);
 
-    setupFocusTrap(box);
 
     root.onkeydown = function (e) {
       if (e.key === "Escape") close();
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
@@ -403,9 +396,7 @@
   }
 
   function renderForm() {
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", close);
@@ -508,40 +499,75 @@
     const endDateRow = createPickerField("Ngày kết thúc (nếu nhiều ngày / qua đêm)", endDatePicker, "modal-enddate-error");
     form.appendChild(endDateRow);
 
-    let userEditedEndDate = !!(draft.endDate && draft.endDate !== draft.date);
+    // Ngày kết thúc luôn cách Ngày bắt đầu spanDays ngày, trừ khi người dùng tự chọn ngày khác.
+    // Gán .value bằng code không phát change, còn popover có thể phát change dù giá trị không đổi:
+    // mọi listener bên dưới vì vậy phải chạy lại nhiều lần vẫn ra cùng kết quả.
+    let spanDays = draft.endDate ? Math.max(0, daysBetweenISO(draft.date, draft.endDate)) : 0;
+    let userEditedEndDate = false;
+    let userEditedEnd = false;
+    let knownEndDate = endDatePicker.value;
+    let knownEnd = endPicker.value;
+    let base = null; // mốc để giữ thời lượng khi đổi giờ bắt đầu
+
+    function rebaseDuration() {
+      const s = Cal.date.parseTime(startPicker.value), e = Cal.date.parseTime(endPicker.value);
+      base = (s === null || e === null) ? null : { spanDays: spanDays, minutes: spanDays * 1440 + e - s };
+    }
+    function placeEndDate() {
+      knownEndDate = shiftISO(datePicker.value, spanDays);
+      endDatePicker.value = knownEndDate;
+    }
+    // Đổi phạm vi áp dụng: dời cả hai ngày, giữ số ngày của sự kiện (hoặc số ngày người dùng vừa chọn).
+    function moveToDate(iso) {
+      datePicker.value = iso;
+      placeEndDate();
+    }
+    rebaseDuration();
+
     datePicker.addEventListener("change", function () {
-      if (!userEditedEndDate) endDatePicker.value = datePicker.value;
+      if (userEditedEndDate && endDatePicker.value >= datePicker.value) {
+        spanDays = daysBetweenISO(datePicker.value, endDatePicker.value);
+        rebaseDuration();
+      } else placeEndDate();
     });
     endDatePicker.addEventListener("change", function () {
-      userEditedEndDate = endDatePicker.value !== datePicker.value;
+      if (endDatePicker.value === knownEndDate) return;
+      knownEndDate = endDatePicker.value;
+      userEditedEndDate = knownEndDate !== datePicker.value;
+      spanDays = Math.max(0, daysBetweenISO(datePicker.value, knownEndDate));
+      rebaseDuration();
     });
 
     function syncAllDayUI() {
       const isAll = allDayCb.checked;
       startRow.style.display = isAll ? "none" : "";
       endRow.style.display = isAll ? "none" : "";
-      if (box.isConnected) setupFocusTrap(box);
     }
     allDayCb.addEventListener("change", syncAllDayUI);
     syncAllDayUI();
 
-    let userEditedEnd = false;
-    const originalDuration = Cal.date.parseTime(draft.end) - Cal.date.parseTime(draft.start);
-
     startPicker.addEventListener("change", function () {
-      if (!userEditedEnd) {
-        const sMin = Cal.date.parseTime(startPicker.value);
-        if (sMin !== null) {
-          let newEndMin = sMin + originalDuration;
-          if (newEndMin > 23 * 60 + 59) newEndMin = 23 * 60 + 59;
-          endPicker.value = Cal.date.toTime(newEndMin);
+      const sMin = Cal.date.parseTime(startPicker.value);
+      if (userEditedEnd || draft.allDay === true || !base || base.minutes <= 0 || sMin === null) return;
+      let endMin = sMin + base.minutes;
+      if (base.spanDays === 0) {
+        endMin = Math.min(endMin, 23 * 60 + 59); // sự kiện trong ngày không tự biến thành qua đêm
+      } else {
+        const days = Math.floor(endMin / 1440);
+        if (days !== spanDays) {
+          if (userEditedEndDate) return; // người dùng đã chốt ngày kết thúc
+          spanDays = days;
+          placeEndDate();
         }
+        endMin = endMin % 1440;
       }
+      knownEnd = Cal.date.toTime(endMin);
+      endPicker.value = knownEnd;
     });
 
-    endPicker.addEventListener("input", function () {
-      userEditedEnd = true;
-    });
+    function noteEndEdited() { if (endPicker.value !== knownEnd) userEditedEnd = true; }
+    endPicker.addEventListener("input", noteEndEdited);
+    endPicker.addEventListener("change", noteEndEdited);
 
     const catPicker = Cal.pickers.createSelect({
       id: "modal-category-input",
@@ -581,15 +607,14 @@
           if (!radio.checked) return;
           editScope = opt.value;
           if (editScope === "occurrence") {
-            datePicker.value = currentOccDate;
+            moveToDate(currentOccDate);
             recField.style.display = "none";
             recBox.style.display = "none";
           } else {
-            datePicker.value = editScope === "following" ? currentOccDate : draft.date;
+            moveToDate(editScope === "following" ? currentOccDate : draft.date);
             recField.style.display = "";
             updateRecurrenceUI();
           }
-          if (box.isConnected) setupFocusTrap(box);
         });
         const sp = document.createElement("span");
         sp.textContent = opt.label;
@@ -738,7 +763,6 @@
       const freq = recPicker.value;
       if (freq === "none" || (showEditScope && editScope === "occurrence")) {
         recBox.style.display = "none";
-        if (box.isConnected) setupFocusTrap(box);
         return;
       }
       recBox.style.display = "block";
@@ -749,7 +773,6 @@
       untilDateRow.style.display = showUntilDate ? "flex" : "none";
       countRow.style.display = showCount ? "flex" : "none";
       if (!showUntilDate && !showCount) untilErr.textContent = "";
-      if (box.isConnected) setupFocusTrap(box);
     }
     recPicker.addEventListener("change", updateRecurrenceUI);
     untilPicker.addEventListener("change", updateRecurrenceUI);
@@ -789,8 +812,10 @@
     cancelBtn.className = "btn";
     cancelBtn.addEventListener("click", function () {
       if (mode === "edit") {
+        const live = findEvent(currentEventId);
+        if (!live) { closeGone(); return; }
         mode = "view";
-        renderView(Cal.store.allEvents().find(function (e) { return e.id === currentEventId; }));
+        renderView(live);
       } else {
         close();
       }
@@ -803,6 +828,10 @@
       e.preventDefault();
       form.querySelectorAll(".form-error").forEach(function (el) { el.textContent = ""; });
       form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+
+      const live = mode === "edit" ? findEvent(currentEventId) : null;
+      if (mode === "edit" && !live) { closeGone(); return; }
+      const onlyOccurrence = showEditScope && editScope === "occurrence";
 
       const title = titleInput.value.trim();
       const date = datePicker.value;
@@ -882,7 +911,7 @@
 
       let recurrence = null;
       const freq = recPicker.value;
-      if (freq !== "none") {
+      if (freq !== "none" && !onlyOccurrence) {
         const interval = parseInt(intervalInput.value, 10);
         const intervalValid = Number.isInteger(interval) && interval >= 1 && interval <= 365;
         if (!intervalValid) {
@@ -929,8 +958,9 @@
         } else {
           recurrence.until = null;
         }
-        if (mode === "edit" && draft.recurrence && Array.isArray(draft.recurrence.exdates) && draft.recurrence.exdates.length > 0) {
-          recurrence.exdates = draft.recurrence.exdates.slice();
+        // Lấy từ bản đang lưu: buổi vừa hủy ở máy khác cũng không sống lại.
+        if (live && live.recurrence && Array.isArray(live.recurrence.exdates) && live.recurrence.exdates.length > 0) {
+          recurrence.exdates = live.recurrence.exdates.slice();
         }
       }
       if (!ok) {
@@ -956,28 +986,14 @@
       } else if (mode === "new") {
         const created = Cal.store.createEvent(data);
         if (!created) { showSaveFailure(); return; }
-      } else if (showEditScope && editScope === "occurrence") {
-        const singleData = Object.assign({}, data, { recurrence: null });
-        const created = Cal.store.createEvent(singleData);
-        if (!created) { showSaveFailure(); return; }
-        const excluded = Cal.store.excludeOccurrence(currentEventId, currentOccDate);
-        if (!excluded) {
-          Cal.store.deleteEvent(created.id);
-          showSaveFailure();
-          return;
-        }
-      } else if (showEditScope && editScope === "following" && currentOccDate !== draft.date) {
-        const nextRec = recurrence ? Object.assign({}, recurrence) : null;
-        if (nextRec && nextRec.exdates) delete nextRec.exdates;
-        const newSeriesData = Object.assign({}, data, { recurrence: nextRec });
-        const created = Cal.store.createEvent(newSeriesData);
-        if (!created) { showSaveFailure(); return; }
-        const prevDay = Cal.date.toISODate(Cal.date.addDays(Cal.date.parseISODate(currentOccDate), -1));
-        const trimmedRec = Object.assign({}, existingRec, { until: prevDay });
-        const updatedOld = Cal.store.updateEvent(currentEventId, { recurrence: trimmedRec });
-        if (updatedOld === null) {
-          Cal.store.deleteEvent(created.id);
-          showSaveFailure();
+      } else if (showEditScope && editScope !== "series") {
+        const saved = onlyOccurrence
+          ? Cal.store.detachOccurrence(currentEventId, currentOccDate, data)
+          : Cal.store.splitSeries(currentEventId, currentOccDate, data);
+        if (!saved) {
+          const stillThere = Cal.store.eventsForDate(currentOccDate).some(function (e) { return (e.masterId || e.id) === currentEventId; });
+          if (stillThere) showSaveFailure();
+          else closeGone("Buổi này không còn trong chuỗi (đã bị xóa hoặc dời ở nơi khác).");
           return;
         }
       } else {
@@ -991,7 +1007,6 @@
     root.appendChild(backdrop);
     root.appendChild(box);
 
-    setupFocusTrap(box);
     titleInput.focus();
 
     updateCharCounter(titleInput, "modal-title-counter", MAX_TITLE_LENGTH);
@@ -999,7 +1014,6 @@
 
     root.onkeydown = function (e) {
       if (e.key === "Escape") close();
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
@@ -1010,9 +1024,7 @@
     currentOccDate = null;
     draft = { title: "", date: date, start: start, end: end, categoryId: "work", description: "" };
 
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
 
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
@@ -1149,7 +1161,6 @@
     root.appendChild(backdrop);
     root.appendChild(box);
 
-    setupFocusTrap(box);
     positionQuickPopover(box, anchorRect);
     titleInput.focus();
     updateCharCounter(titleInput, "modal-quick-title-counter", MAX_TITLE_LENGTH);
@@ -1158,8 +1169,6 @@
       if (e.key === "Escape") {
         close();
         Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
-      } else if (e.key === "Tab") {
-        handleTabKey(e);
       }
     };
   }
@@ -1200,9 +1209,7 @@
 
   function openImport(info) {
     info = info || {};
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", function () { close(); if (typeof info.onCancel === "function") info.onCancel(); });
@@ -1219,6 +1226,12 @@
     stats.className = "modal-meta";
     stats.textContent = (info.fileName || "") + " — tổng: " + (info.total||0) + ", hợp lệ: " + (info.valid||0) + ", sai: " + (info.invalid||0) + ", trùng id: " + (info.duplicates||0);
     box.appendChild(stats);
+    if (typeof info.extras === "string" && info.extras) {
+      const extras = document.createElement("div");
+      extras.className = "modal-meta modal-import-extras";
+      extras.textContent = info.extras;
+      box.appendChild(extras);
+    }
     const actions = document.createElement("div");
     actions.className = "modal-actions";
     const mergeBtn = document.createElement("button");
@@ -1241,19 +1254,15 @@
     root.appendChild(backdrop);
     root.appendChild(box);
 
-    setupFocusTrap(box);
     mergeBtn.focus();
 
     root.onkeydown = function (e) {
       if (e.key === "Escape") { close(); if (typeof info.onCancel === "function") info.onCancel(); }
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
   function openShortcuts() {
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", close);
@@ -1311,18 +1320,14 @@
 
     root.appendChild(backdrop);
     root.appendChild(box);
-    setupFocusTrap(box);
     closeBtn.focus();
     root.onkeydown = function (e) {
       if (e.key === "Escape") close();
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
   function openAddCategory() {
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", close);
@@ -1405,11 +1410,9 @@
     box.appendChild(form);
     root.appendChild(backdrop);
     root.appendChild(box);
-    setupFocusTrap(box);
     nameInput.focus();
     root.onkeydown = function (e) {
       if (e.key === "Escape") close();
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
@@ -1422,9 +1425,7 @@
   }
 
   function openStorageCleanup() {
-    ensureRoot();
-    root.classList.remove("hidden");
-    root.innerHTML = "";
+    beginBox();
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.addEventListener("click", close);
@@ -1661,11 +1662,9 @@
     box.appendChild(form);
     root.appendChild(backdrop);
     root.appendChild(box);
-    setupFocusTrap(box);
     cancelBtn.focus();
     root.onkeydown = function (e) {
       if (e.key === "Escape") close();
-      else if (e.key === "Tab") handleTabKey(e);
     };
   }
 
