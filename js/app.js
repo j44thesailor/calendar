@@ -46,6 +46,12 @@
     peekWorld: false
   };
 
+  // Lựa chọn hiển thị riêng của máy. Khi không lưu được (chỉ đọc, đầy bộ nhớ) vẫn phải có hiệu lực trong phiên này:
+  // sessionPrefs[key] = { value: đang dùng, stored: giá trị trong store lúc đó }. Store đổi sang giá trị khác thì theo store.
+  const DEVICE_KEYS = ["sidebarCollapsed", "view", "theme", "showLunar", "seasonMode", "pixelScene", "pixelCustomBgId"];
+  let sessionPrefs = {};
+  let storedHourHeight = null;
+
   let updateHeaderAria = null; // gán trong init() (cần các phần tử header); renderAll gọi lại mỗi lần render
   let sanctuaryController = null;
   let customBgs = [];
@@ -175,7 +181,7 @@
         state.pixelScene = "custom";
         state.pixelCustomBgId = bg.id;
         syncSanctuaryWorld();
-        if (!Cal.store.isReadOnly()) saveSettings();
+        saveSettings();
       });
 
       const delBtn = document.createElement("button");
@@ -197,7 +203,7 @@
             state.pixelCustomBgId = null;
             if (state.pixelScene === "custom") state.pixelScene = "lakeside";
           }
-          if (!Cal.store.isReadOnly()) saveSettings();
+          saveSettings();
         }
         syncSanctuaryWorld();
         if (Cal.toast) Cal.toast.show("Đã xóa nền tùy chỉnh", { type: "info" });
@@ -432,7 +438,15 @@
     state.seasonMode = VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto";
     state.pixelScene = VALID_PIXEL_SCENES.indexOf(s.pixelScene) !== -1 ? s.pixelScene : "lakeside";
     state.pixelCustomBgId = typeof s.pixelCustomBgId === "string" ? s.pixelCustomBgId : null;
-    if (Cal.views && typeof Cal.views.setHourHeight === "function" && typeof s.hourHeight === "number") {
+    DEVICE_KEYS.forEach(function (k) {
+      const pref = sessionPrefs[k];
+      if (!pref) return;
+      if (pref.stored === s[k]) state[k] = pref.value;
+      else delete sessionPrefs[k];
+    });
+    // Chỉ theo store khi store đổi: mức phóng to chưa lưu được không bị trả về giữa chừng.
+    if (Cal.views && typeof Cal.views.setHourHeight === "function" && typeof s.hourHeight === "number" && s.hourHeight !== storedHourHeight) {
+      storedHourHeight = s.hourHeight;
       Cal.views.setHourHeight(s.hourHeight);
     }
     applyTheme();
@@ -440,7 +454,14 @@
     applySeasonState();
   }
 
+  function refreshFromStore() { syncFromStore(); setActiveViewButton(); renderAll(); }
+
   function saveSettings() {
+    const stored = Cal.store.getSettings();
+    sessionPrefs = {};
+    DEVICE_KEYS.forEach(function (k) {
+      if (state[k] !== stored[k]) sessionPrefs[k] = { value: state[k], stored: stored[k] };
+    });
     Cal.store.setSettings({
       hiddenCategories: state.hiddenCategories,
       sidebarCollapsed: state.sidebarCollapsed,
@@ -451,6 +472,7 @@
       pixelScene: state.pixelScene,
       pixelCustomBgId: state.pixelCustomBgId
     });
+    if (Cal.store.saveError()) refreshFromStore(); // store không notify khi lưu hỏng, phải tự vẽ lại
   }
 
   function setActiveViewButton() {
@@ -832,7 +854,7 @@
         if (VALID_PIXEL_SCENES.indexOf(nextScene) === -1 || nextScene === "custom") return;
         state.pixelScene = nextScene;
         syncSanctuaryWorld();
-        if (!Cal.store.isReadOnly()) saveSettings();
+        saveSettings();
       });
     }
     const btnAddBg = document.getElementById("btn-peek-add-bg");
@@ -871,7 +893,7 @@
           state.pixelScene = "custom";
           state.pixelCustomBgId = rec.id;
           syncSanctuaryWorld();
-          if (!Cal.store.isReadOnly()) saveSettings();
+          saveSettings();
           if (Cal.toast) Cal.toast.show("Đã thêm nền “" + shortName + "”", { type: "success" });
         }).catch(function () {
           // Fallback in-memory session wallpaper if IndexedDB is restricted (e.g. private browsing)
@@ -899,7 +921,7 @@
         if (VALID_SEASONS.indexOf(mode) === -1) return;
         state.seasonMode = mode;
         syncSanctuaryWorld();
-        if (!Cal.store.isReadOnly()) saveSettings();
+        saveSettings();
       });
     }
     const timeBar = document.getElementById("sanctuary-time-bar");
@@ -1023,8 +1045,7 @@
       btnLunar.addEventListener("click", function () {
         state.showLunar = state.showLunar === false;
         syncLunarToggleBtn();
-        if (!Cal.store.isReadOnly()) saveSettings();
-        else renderAll();
+        saveSettings();
       });
     }
 
@@ -1070,11 +1091,10 @@
     if (Cal.focus && typeof Cal.focus.init === "function") {
       Cal.focus.init({
         getContext: function () {
-          const s = Cal.store.getSettings();
           return {
             month: state.currentDate.getMonth() + 1,
-            seasonMode: s.seasonMode || state.seasonMode || "auto",
-            pixelScene: s.pixelScene || state.pixelScene || "lakeside",
+            seasonMode: state.seasonMode,
+            pixelScene: state.pixelScene,
             timeMode: state.timeMode,
             theme: state.theme
           };
@@ -1160,13 +1180,13 @@
           if (VALID_SEASONS.indexOf(mode) === -1) return;
           state.seasonMode = mode;
           syncSanctuaryWorld();
-          if (!Cal.store.isReadOnly()) saveSettings();
+          saveSettings();
         },
         onSetScene: function (sceneId) {
           if (VALID_PIXEL_SCENES.indexOf(sceneId) === -1) return;
           state.pixelScene = sceneId;
           syncSanctuaryWorld();
-          if (!Cal.store.isReadOnly()) saveSettings();
+          saveSettings();
         },
         getState: function () {
           return {
@@ -1313,7 +1333,7 @@
       }
     });
 
-    Cal.store.subscribe(function () { syncFromStore(); setActiveViewButton(); renderAll(); });
+    Cal.store.subscribe(refreshFromStore);
 
     if (Cal.habits && typeof Cal.habits.init === "function") {
       Cal.habits.init({
@@ -1376,7 +1396,7 @@
             if (state.view === "month" || state.view === "agenda" || state.view === "analytics") {
               state.view = "week";
               setActiveViewButton();
-              if (!Cal.store.isReadOnly()) saveSettings();
+              saveSettings();
             }
             renderAll();
             const targetMins = findFirstPreviewMinutes(pending);
@@ -1440,6 +1460,24 @@
     }, 0);
   }
 
+  // { events: 2, habits: 1 } → "2 sự kiện, 1 thói quen"; mục bằng 0 thì bỏ.
+  const COUNT_LABELS = [["events", "sự kiện"], ["categories", "danh mục"], ["habits", "thói quen"], ["tasks", "việc"], ["countdowns", "đếm ngược"], ["unknown", "bản ghi phiên bản này chưa đọc được"]];
+  function countText(counts) {
+    return COUNT_LABELS.filter(function (row) { return counts[row[0]] > 0; })
+      .map(function (row) { return counts[row[0]] + " " + row[1]; }).join(", ");
+  }
+  const IMPORT_ERRORS = {
+    readonly: "Lịch đang ở chế độ chỉ đọc nên không nhập được dữ liệu.",
+    invalid: "File không có dữ liệu nào dùng được. Dữ liệu hiện tại vẫn được giữ nguyên.",
+    too_new: "File được xuất từ phiên bản mới hơn. Hãy tải lại trang để cập nhật app rồi nhập lại.",
+    backup: "Không đủ chỗ để sao lưu nên chưa thay thế gì. Hãy xóa bớt dữ liệu cũ hoặc chọn Gộp.",
+    quota: "Không lưu được: bộ nhớ trình duyệt đã đầy. Dữ liệu cũ vẫn được giữ.",
+    other: "Không lưu được dữ liệu nhập. Dữ liệu cũ vẫn được giữ."
+  };
+  function importError(reason) {
+    if (Cal.toast) Cal.toast.show(IMPORT_ERRORS[reason] || IMPORT_ERRORS.other, { type: "error" });
+  }
+
   function exportData() {
     const json = Cal.store.exportJSON();
     const blob = new Blob([json], { type: "application/json" });
@@ -1452,8 +1490,11 @@
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    const n = Cal.store.allEvents().length;
-    if (Cal.toast) Cal.toast.show("Đã xuất " + n + " sự kiện", { type: "success" });
+    const s = Cal.store.getSettings();
+    const summary = countText({
+      events: Cal.store.allEvents().length, categories: s.customCategories.length, habits: s.habits.length, tasks: s.tasks.length, countdowns: s.countdowns.length
+    });
+    if (Cal.toast) Cal.toast.show("Đã xuất toàn bộ dữ liệu" + (summary ? ": " + summary : ""), { type: "success" });
   }
 
   function importData(e) {
@@ -1468,61 +1509,39 @@
       const records = Array.isArray(data) ? data : (data && Array.isArray(data.events) ? data.events : null);
       if (!records) { if (Cal.toast) Cal.toast.show("Không tìm thấy danh sách sự kiện", { type: "error" }); e.target.value = ""; return; }
       // Ước lượng dung lượng cần lưu (UTF-16: 2 bytes/ký tự), từ chối sớm nếu vượt ~4.5MB
-      const estimatedBytes = JSON.stringify(records).length * 2;
+      const estimatedBytes = JSON.stringify(data).length * 2;
       if (estimatedBytes > 4.5 * 1024 * 1024) {
         if (Cal.toast) Cal.toast.show("Dữ liệu nhập quá lớn (dự kiến trên 4.5MB). Vui lòng chia thành các file nhỏ hơn.", { type: "error" });
         e.target.value = "";
         return;
       }
-      // compute stats
-      const seen = {};
-      let valid = 0, invalid = 0, dup = 0;
-      records.forEach(function (r) {
-        const copy = Object.assign({}, r);
-        if (typeof copy.title === "string" && copy.title.length > 120) {
-          copy.title = copy.title.slice(0, 120);
-        }
-        if (typeof copy.description === "string" && copy.description.length > 2000) {
-          copy.description = copy.description.slice(0, 2000);
-        }
-        if (typeof copy.description !== "string") copy.description = "";
-        if (typeof copy.createdAt !== "number") copy.createdAt = Date.now();
-        if (typeof copy.updatedAt !== "number") copy.updatedAt = Date.now();
-        if (!Cal.store.validateEvent(copy)) { invalid++; return; }
-        if (seen[copy.id]) dup++;
-        seen[copy.id] = true;
-        valid++;
-      });
+      const preview = Cal.store.previewBackup(data);
+      if (preview.reason) { importError(preview.reason); e.target.value = ""; return; }
+      const others = countText({ categories: preview.categories, habits: preview.habits, tasks: preview.tasks, countdowns: preview.countdowns, unknown: preview.unknown });
+      const run = function (mode, doneText) {
+        const undo = Cal.store.undoPoint();
+        const res = Cal.store.importBackup(data, { mode: mode });
+        e.target.value = "";
+        if (!res.saved) { importError(res.reason); return; }
+        if (!Cal.toast) return;
+        const got = countText(res);
+        Cal.toast.show(doneText + (got ? ": " + got : "") + (res.skipped > 0 ? ". Bỏ qua " + res.skipped + " mục trùng, cũ hơn hoặc hỏng" : ""), {
+          type: "success", timeout: 15000, actionLabel: "Hoàn tác", onAction: function () {
+            if (undo()) Cal.toast.show("Đã trả lại dữ liệu trước khi nhập", { type: "info" });
+            else Cal.toast.show("Không hoàn tác được", { type: "error" });
+          }
+        });
+      };
       Cal.modal.openImport({
         fileName: file.name,
-        total: records.length,
-        valid: valid,
-        invalid: invalid,
-        duplicates: dup,
+        total: preview.total,
+        valid: preview.valid,
+        invalid: preview.invalid,
+        duplicates: preview.duplicates,
+        extras: others ? "Kèm " + others : "",
         existingCount: Cal.store.allEvents().length,
-        onMerge: function () {
-          const res = Cal.store.importEvents(records, "merge");
-          if (res.saved === false) {
-            if (Cal.toast) Cal.toast.show("Không lưu được: bộ nhớ trình duyệt đã đầy. Dữ liệu cũ vẫn được giữ.", { type: "error" });
-          } else {
-            if (Cal.toast) Cal.toast.show("Đã nhập: " + res.added + " thêm, " + res.updated + " cập nhật, bỏ qua " + res.skipped, { type: "success" });
-          }
-          e.target.value = "";
-        },
-        onReplace: function () {
-          const backup = Cal.store.allEvents().slice();
-          const res = Cal.store.importEvents(records, "replace");
-          if (res.saved === false) {
-            if (Cal.toast) Cal.toast.show("Không lưu được: bộ nhớ trình duyệt đã đầy. Dữ liệu cũ vẫn được giữ.", { type: "error" });
-          } else {
-            if (Cal.toast) {
-              Cal.toast.show("Đã thay thế " + res.added + " sự kiện", { type: "success", actionLabel: "Hoàn tác", onAction: function () {
-                Cal.store.importEvents(backup, "replace");
-              }, timeout: 15000 });
-            }
-          }
-          e.target.value = "";
-        },
+        onMerge: function () { run("merge", "Đã gộp"); },
+        onReplace: function () { run("replace", "Đã thay thế bằng dữ liệu trong file"); },
         onCancel: function () { e.target.value = ""; }
       });
     };

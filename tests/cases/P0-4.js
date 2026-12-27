@@ -18,7 +18,7 @@ module.exports = function (t) {
   }
 
   ["Gộp", "Thay thế"].forEach(function (button) {
-    test.knownFailing("P0-4: xuất JSON rồi nhập (" + button + ") trên máy trắng khôi phục đủ mọi loại dữ liệu", function () {
+    test("P0-4: xuất JSON rồi nhập (" + button + ") trên máy trắng khôi phục đủ mọi loại dữ liệu", function () {
       const src = startApp(fresh(EMPTY));
       const S = src.Cal.store;
       const cat = S.addCategory({ name: "Gia đình", color: "#ff8800" });
