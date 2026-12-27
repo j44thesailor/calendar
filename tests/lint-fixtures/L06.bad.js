@@ -1,5 +1,5 @@
 // lint-path: js/store.js
-// lint-expect: 6
+// lint-expect: 7
 window.Cal = window.Cal || {};
 (function () {
   function save() { return true; }
@@ -20,4 +20,11 @@ window.Cal = window.Cal || {};
     };
   }
   const quick = (v) => { state.v = v; bumpSyncRevision(); return save(); }; // thiếu 3 bước
+  function commitOrRollback(snap) {
+    if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
+    notify();
+    return true;
+  }
+  function detach(id) { state.id = id; return commitOrRollback(null); } // gọi hàm chốt mà không chụp snapshot
 })();

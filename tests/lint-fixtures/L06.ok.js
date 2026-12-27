@@ -26,5 +26,12 @@ window.Cal = window.Cal || {};
       return true;
     };
   }
+  function commitOrRollback(snap) {
+    if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
+    notify();
+    return true;
+  }
+  function detach(id) { const snap = snapshotState(); state.id = id; return commitOrRollback(snap); }
   init();
 })();

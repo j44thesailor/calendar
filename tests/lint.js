@@ -518,8 +518,19 @@ const RULES = {
         ["bumpSyncRevision()", /(?<![\w$.])bumpSyncRevision\s*\(/, "đổi dữ liệu đồng bộ mà không tăng syncRevision, đèn dung lượng sẽ hiện số cũ."],
         ["notify()", /(?<![\w$.])notify\s*\(/, "app không vẽ lại và sync-core không biết để đẩy lên cloud."]
       ];
+      // Hàm chốt dùng chung kiểu commitOrRollback(snap): nhận snapshot qua tham số và trả lại bằng chính nó.
+      // Bản thân nó được miễn bước chụp, nhưng MỌI hàm gọi nó bị soi như thể gọi thẳng save().
+      const committers = [];
+      eachMatch(/(?<![\w$.])function\s+(\w+)\s*\(\s*(\w+)\s*\)\s*\{/g, js.bare, function (m) {
+        const fn = js.chain(m.index + m[0].length)[0];
+        if (!fn || fn.name !== m[1]) return;
+        const body = js.bare.slice(fn.bodyStart, fn.end);
+        const givesBack = new RegExp("(?<![\\w$.])restore(State|Settings)\\s*\\(\\s*" + m[2] + "\\s*\\)");
+        if (/(?<![\w$.])save\s*\(\s*\)/.test(body) && givesBack.test(body)) committers.push(m[1]);
+      });
+      const CALL = new RegExp("(?<![\\w$.])(save\\s*\\(\\s*\\)" + committers.map(function (n) { return "|" + n + "\\s*\\("; }).join("") + ")", "g");
       const seen = new Set();
-      eachMatch(/(?<![\w$.])save\s*\(\s*\)/g, js.bare, function (m) {
+      eachMatch(CALL, js.bare, function (m) {
         if (/function\s+$/.test(js.bare.slice(Math.max(0, m.index - 12), m.index))) return; // chính định nghĩa save()
         const chain = js.chain(m.index);
         const fn = chain[0];
@@ -536,8 +547,10 @@ const RULES = {
           scope = chain[i];
         }
         const body = js.bare.slice(scope.bodyStart, scope.end);
+        const viaCommitter = m[1].indexOf("save") !== 0;
         NEED.forEach(function (n) {
           if (n[1].test(body)) return;
+          if (n[0] === "snapshotState()" ? committers.indexOf(scope.name) !== -1 : viaCommitter) return; // hàm chốt lo các bước còn lại
           report(f, js.lineOf(fn.start), (fn.name || "(hàm vô danh)") + "() thiếu " + n[0], {
             sai: "hàm gọi save() nhưng thiếu " + n[0] + ".",
             viSao: n[2],
