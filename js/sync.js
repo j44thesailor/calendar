@@ -58,12 +58,21 @@ async function createBackend(cfg) {
         });
       }, onErr);
     },
-    writeDoc: function (uid, payload) {
-      return fsMod.setDoc(stateRef(uid), {
-        events: payload.events,
-        settings: payload.settings,
-        schemaVersion: payload.schemaVersion,
-        updatedAt: fsMod.serverTimestamp()
+    transactDoc: function (uid, mergeFn) {
+      const ref = stateRef(uid);
+      return fsMod.runTransaction(db, async function (tx) {
+        const snap = await tx.get(ref);
+        const data = snap.exists() ? snap.data() : null;
+        const current = data && { events: data.events, settings: data.settings, schemaVersion: data.schemaVersion };
+        const payload = mergeFn(current);
+        if (!payload) return { data: current, wrote: false };
+        tx.set(ref, {
+          events: payload.events,
+          settings: payload.settings,
+          schemaVersion: payload.schemaVersion,
+          updatedAt: fsMod.serverTimestamp()
+        });
+        return { data: payload, wrote: true };
       });
     }
   };

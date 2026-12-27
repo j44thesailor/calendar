@@ -4,7 +4,7 @@ module.exports = function (t) {
   const A = { uid: "uA", displayName: "An", email: "an@x.test", photoURL: "" };
   const B = { uid: "uB", displayName: "Bình", email: "binh@x.test", photoURL: "" };
 
-  test.knownFailing("P0-3: đổi tài khoản với cloud thiếu trường Life OS → không lộ dữ liệu của tài khoản trước", async function () {
+  test("P0-3: đổi tài khoản với cloud thiếu trường Life OS → không lộ dữ liệu của tài khoản trước", async function () {
     const cloud = createCloud();
     cloud.put("uB", {
       schemaVersion: 1, settings: { hiddenCategories: [] },

@@ -5,7 +5,7 @@ module.exports = function (t) {
   const ev = function (title) { return { title: title, date: "2026-03-03", start: "09:00", end: "10:00", categoryId: "work", description: "" }; };
   const titles = function (events) { return events.map(function (e) { return e.title; }).sort().join(","); };
 
-  test.knownFailing("P0-2: hai máy cùng mở, một máy offline rồi online lại → không mất bản ghi của máy kia", async function () {
+  test("P0-2: hai máy cùng mở, một máy offline rồi online lại → không mất bản ghi của máy kia", async function () {
     const cloud = createCloud();
     const a = syncDevice(cloud, EMPTY);
     a.Cal.store.createEvent(ev("gốc"));
