@@ -452,6 +452,7 @@ function fresh(seed, options) {
     "audio.js",
     "pixel-world.js",
     "calendar-views.js",
+    "dialog.js",
     "pickers.js",
     "modal.js",
     "interactions.js",

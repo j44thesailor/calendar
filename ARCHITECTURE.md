@@ -12,25 +12,26 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 | 5 | `js/audio.js` | `Cal.audio` | `Cal.store` (optional guard) | Hybrid Web Audio ambient engine (real studio `assets/audio/rain.mp3`, `campfire.mp3`, `brown-noise.wav` with seamless procedural fallback), independent Background Music player (3 CC0 Lo-Fi tracks, YouTube loop, local MP3/MP4 loop), and micro-SFX (`check`, `drop`, `chime`). |
 | 6 | `js/pixel-world.js` | `Cal.pixelWorld` | `Cal.date` (optional) | `480×270` Living Pixel Sanctuary Canvas 2D engine with 5 selectable animated worlds (`lakeside`, `lighthouse`, `rain`, `island`, `temple`), CPU deferred 2D lighting (zero WebGL shader compile), 4-season & day/night helpers, multi-instance scene controllers. |
 | 7 | `js/calendar-views.js` | `Cal.views` | `Cal.date`, `Cal.store`, `Cal.lunar` (optional guard), `Cal.icons` (optional guard) | Pure DOM renderers (`renderMonth`, `renderWeek`, `renderDay`, `renderAgenda`, `renderSearchResults`, `renderMiniCal`), dynamic zoom (`getHourHeight`/`setHourHeight`/`HOUR_HEIGHT`), AI ghost preview (`setAiPreview`/`getAiPreview`). |
-| 8 | `js/pickers.js` | `Cal.pickers` | `Cal.date`, `Cal.icons` (optional guard) | Custom accessible popovers (`createDatePicker`, `createTimePicker`, `createSelect`). |
-| 9 | `js/modal.js` | `Cal.modal` | `Cal.store`, `Cal.date`, `Cal.toast`, `Cal.pickers`, `Cal.lunar` (optional guard) | Modal UI (`openNew`, `openView`, `openQuick`, `openImport`, `openShortcuts`, `openAddCategory`, `openStorageCleanup`, `close`) with focus trap & ARIA. |
-| 10 | `js/interactions.js` | `Cal.interactions` | `Cal.date`, `Cal.views`, `Cal.store`, `Cal.modal`, `Cal.toast`, `Cal.tasks` (optional guard), `Cal.audio` (optional guard) | Pointer drag create/move/resize, touch long-press, `Ctrl/Cmd + Wheel` timeline zoom, and Task-to-Timeblock drag-and-drop. |
-| 11 | `js/toast.js` | `Cal.toast` | None | Toast notifications with optional Undo action button. |
-| 12 | `js/habits.js` | `Cal.habits` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Habits & Countdowns UI, CRUD modals, `computeStreak`, `formatDaysLeft`. |
-| 13 | `js/tasks.js` | `Cal.tasks` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Task Inbox quick-add form, draggable `.task-item` payload (`getActiveDragPayload`/`clearActiveDragPayload`), mobile quick-schedule button. |
-| 14 | `js/analytics.js` | `Cal.analytics` | `Cal.store`, `Cal.date`, `Cal.icons` | `view === "analytics"` renderer, `computeYearHeatmapData` (365/366-day pixel grid), `computeCategoryBreakdown`. |
-| 15 | `js/focus.js` | `Cal.focus` | `Cal.store`, `Cal.date`, `Cal.pixelWorld`, `Cal.audio`, `Cal.icons`, `Cal.toast` | Full-screen Zen Focus Mode (`#focus-overlay`), expanded campfire Pixel Sanctuary, `25p`/`50p`/event-linked timer, soundscape mixer, quick notes. |
-| 16 | `js/ai.js` | `Cal.ai` | `Cal.date`, `Cal.store` | AI Time Architect logic (no DOM): prompt context (`buildContext`), OpenAI-compatible `chat()`, multimodal message builder, validation, conflict detection, atomic `applyOps()`. |
-| 17 | `js/ai-ui.js` | `Cal.aiUI` | `Cal.ai`, `Cal.store`, `Cal.date`, `Cal.views` (optional guard), `Cal.toast`, `Cal.icons` | `#ai-dock` chat form, preview/confirm panel, Ghost Preview sync with `Cal.views`, image paste/upload (`<= 4MB`), `vi-VN` speech recognition, API settings modal. |
-| 18 | `js/cmdk.js` | `Cal.cmdk` | `Cal.store`, `Cal.date`, `Cal.icons` | Global `Ctrl+K`/`Cmd+K` Command Palette (`init(hooks)`, `open`, `close`, `toggle`, `isOpen`, `parseQuickDate`). |
-| 19 | `js/firebase-config.js` | `Cal.firebaseConfig` | None | Public Firebase web config object. Missing/empty → app runs signed-out without sync UI errors. |
-| 20 | `js/sync-core.js` | `Cal.sync` | `Cal.store`, `Cal.toast` (optional) | Pure sync engine (backend-agnostic, testable in Node): `signature`, `mergeEvents`, `mergeSettings`, `createController`, `reconcileInitial`, offline retry & size checks. |
-| 21 | `js/sync-ui.js` | `Cal.syncUI` | `Cal.sync`, `Cal.toast`, `Cal.icons` | Header account button `#btn-account`, menu `#account-menu`, status indicator `#status-sync` with crisp pixel SVG icons. |
-| 22 | `js/app.js` | — | Orchestrates all `Cal.*` modules | UI state (`currentDate`, `searchQuery`), theme/season/lunar wiring, keyboard shortcuts, sidebar & navigation handlers, `renderAll()`. |
-| 23 | `js/sync.js` | — | Attaches to `Cal.sync` (`<script type="module">`) | Dynamically imports Firebase 12.11.0 (App/Auth/Firestore) from `gstatic` CDN in `try/catch`, builds backend and calls `Cal.sync.attachBackend`. Failure → `Cal.sync.setUnavailable`. |
+| 8 | `js/dialog.js` | `Cal.dialog` | None | Shared focus trap for every dialog and popover: `trap(box)` returns `release()`, stacked traps (only the top one is active), `isOpen()`. Callers choose the first focus and handle `Escape`; a popover outside the box must call `trap(popover)` before focusing into it. |
+| 9 | `js/pickers.js` | `Cal.pickers` | `Cal.date`, `Cal.dialog`, `Cal.icons` (optional guard) | Custom accessible popovers (`createDatePicker`, `createTimePicker`, `createSelect`). |
+| 10 | `js/modal.js` | `Cal.modal` | `Cal.store`, `Cal.date`, `Cal.toast`, `Cal.dialog`, `Cal.pickers`, `Cal.lunar` (optional guard) | Modal UI (`openNew`, `openView`, `openQuick`, `openImport`, `openShortcuts`, `openAddCategory`, `openStorageCleanup`, `close`) with focus trap & ARIA. |
+| 11 | `js/interactions.js` | `Cal.interactions` | `Cal.date`, `Cal.views`, `Cal.store`, `Cal.modal`, `Cal.toast`, `Cal.tasks` (optional guard), `Cal.audio` (optional guard) | Pointer drag create/move/resize, touch long-press, `Ctrl/Cmd + Wheel` timeline zoom, and Task-to-Timeblock drag-and-drop. |
+| 12 | `js/toast.js` | `Cal.toast` | None | Toast notifications with optional Undo action button. |
+| 13 | `js/habits.js` | `Cal.habits` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Habits & Countdowns UI, CRUD modals, `computeStreak`, `formatDaysLeft`. |
+| 14 | `js/tasks.js` | `Cal.tasks` | `Cal.store`, `Cal.date`, `Cal.icons`, `Cal.toast`, `Cal.audio` (optional guard) | Sidebar Task Inbox quick-add form, draggable `.task-item` payload (`getActiveDragPayload`/`clearActiveDragPayload`), mobile quick-schedule button. |
+| 15 | `js/analytics.js` | `Cal.analytics` | `Cal.store`, `Cal.date`, `Cal.icons` | `view === "analytics"` renderer, `computeYearHeatmapData` (365/366-day pixel grid), `computeCategoryBreakdown`. |
+| 16 | `js/focus.js` | `Cal.focus` | `Cal.store`, `Cal.date`, `Cal.dialog`, `Cal.pixelWorld`, `Cal.audio`, `Cal.icons`, `Cal.toast` | Full-screen Zen Focus Mode (`#focus-overlay`), expanded campfire Pixel Sanctuary, `25p`/`50p`/event-linked timer, soundscape mixer, quick notes. |
+| 17 | `js/ai.js` | `Cal.ai` | `Cal.date`, `Cal.store` | AI Time Architect logic (no DOM): prompt context (`buildContext`), OpenAI-compatible `chat()`, multimodal message builder, validation, conflict detection, atomic `applyOps()`. |
+| 18 | `js/ai-ui.js` | `Cal.aiUI` | `Cal.ai`, `Cal.store`, `Cal.date`, `Cal.views` (optional guard), `Cal.toast`, `Cal.icons` | `#ai-dock` chat form, preview/confirm panel, Ghost Preview sync with `Cal.views`, image paste/upload (`<= 4MB`), `vi-VN` speech recognition, API settings modal. |
+| 19 | `js/cmdk.js` | `Cal.cmdk` | `Cal.store`, `Cal.date`, `Cal.dialog`, `Cal.icons` | Global `Ctrl+K`/`Cmd+K` Command Palette (`init(hooks)`, `open`, `close`, `toggle`, `isOpen`, `parseQuickDate`). |
+| 20 | `js/firebase-config.js` | `Cal.firebaseConfig` | None | Public Firebase web config object. Missing/empty → app runs signed-out without sync UI errors. |
+| 21 | `js/sync-core.js` | `Cal.sync` | `Cal.store`, `Cal.toast` (optional) | Pure sync engine (backend-agnostic, testable in Node): `signature`, `mergeEvents`, `mergeSettings`, `createController`, `reconcileInitial`, offline retry & size checks. |
+| 22 | `js/sync-ui.js` | `Cal.syncUI` | `Cal.sync`, `Cal.toast`, `Cal.icons` | Header account button `#btn-account`, menu `#account-menu`, status indicator `#status-sync` with crisp pixel SVG icons. |
+| 23 | `js/app.js` | — | Orchestrates all `Cal.*` modules | UI state (`currentDate`, `searchQuery`), theme/season/lunar wiring, keyboard shortcuts, sidebar & navigation handlers, `renderAll()`. |
+| 24 | `js/sync.js` | — | Attaches to `Cal.sync` (`<script type="module">`) | Dynamically imports Firebase 12.11.0 (App/Auth/Firestore) from `gstatic` CDN in `try/catch`, builds backend and calls `Cal.sync.attachBackend`. Failure → `Cal.sync.setUnavailable`. |
 
 **Unidirectional dependency rules**:
-- Pure engines (`date`, `lunar`, `icons`, `toast`, `firebase-config`) have zero dependencies.
+- Pure engines (`date`, `lunar`, `icons`, `toast`, `dialog`, `firebase-config`) have zero dependencies.
 - `store` depends only on `date`.
 - Every module accessing optional siblings (e.g., `Cal.audio`, `Cal.lunar`, `Cal.icons`, `Cal.views`, `Cal.tasks`) guards them (`if (Cal.audio && Cal.audio.playSfx) ...`) so isolated unit tests in Node `vm` remain resilient.
 - `app.js` wires modules together via callbacks/hooks (`Cal.cmdk.init(hooks)`, `Cal.aiUI.init(hooks)`, `Cal.habits.init(hooks)`, `Cal.tasks.init(hooks)`) instead of downward imports.
@@ -73,6 +74,7 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 Separate `localStorage` keys (never synced, never included in JSON export):
 - `calendar.v1.ai`: `{ provider, baseUrl, model, apiKey }`
 - `calendar.v1.sync`: `{ uid, lastRemoteMs, dirty, pristineSeed }`
+- `calendar.v1.sync.base`: common ancestor of the last sync `{ uid, events|habits|tasks|countdowns: {id: updatedAt}, customCategories, habitLogs, focusMinutesByDate, hiddenCategories?, pending? }`. A failed write deletes it: a missing base only merges too much, a stale one would look like deletions.
 - `calendar.v1.backup.<timestamp>-<counter>`: max 3 rolling backups.
 
 ### Entity Schemas & Validation Limits
@@ -190,7 +192,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ## Testing
 - Run `node tests/run.js` (no npm, no browser required): **310 passing tests** (`pass=310 fail=0 known-failing=0 known-passed=0`).
-- `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 19 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
+- `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 20 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
 - `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 
 ## Rules

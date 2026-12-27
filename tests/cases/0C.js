@@ -604,9 +604,8 @@ module.exports = function (t) {
   test("0C: dialog hộp bị gỡ khỏi trang mà quên release không khóa bàn phím", function () {
     const env = dialogEnv();
     const box = env.box(1), outside = env.add();
-    box.isConnected = true;
     env.Cal.dialog.trap(box);
-    box.isConnected = false;
+    box.remove();
     env.focusIn(outside);
     eq([env.document.activeElement === outside, env.tab().prevented, env.Cal.dialog.isOpen()], [true, 0, false], "coi như đã đóng");
   });
