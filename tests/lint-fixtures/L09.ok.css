@@ -1,0 +1,5 @@
+/* lint-path: css/styles.css */
+/* .agenda-item { backdrop-filter: blur(4px); } */
+#app-header, [data-theme="light"] #sidebar { backdrop-filter: blur(4px); }
+@media (max-width: 640px) { .modal-box { -webkit-backdrop-filter: blur(2px); } }
+.agenda-item { backdrop-filter: none; content: "{ backdrop-filter: blur(1px); }"; }
