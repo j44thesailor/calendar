@@ -101,7 +101,7 @@
   }
 
   let opened = false;
-  let lastFocusedElement = null;
+  let releaseTrap = null;
   let worldController = null;
   let unsubscribeStore = null;
   let resizeHandler = null;
@@ -967,11 +967,9 @@
 
   function open(opts) {
     ensureOverlay();
-    if (!opened) {
-      lastFocusedElement = (typeof document !== "undefined" && document.activeElement) ? document.activeElement : null;
-    }
-    opened = true;
     setHiddenState(overlayEl, false);
+    if (!opened) releaseTrap = Cal.dialog.trap(overlayEl); // trước onFocusChange: lúc đó nút mở còn đang giữ focus
+    opened = true;
 
     if (opts && opts.mode) {
       selectMode(opts.mode);
@@ -1019,11 +1017,13 @@
         if (!opened) return;
         if (e.key === "Escape") {
           if (Cal.cmdk && typeof Cal.cmdk.isOpen === "function" && Cal.cmdk.isOpen()) return;
-          if (typeof document.querySelector === "function") {
+          // Focus đang ở trong lớp này thì nó là lớp trên cùng, kể cả khi mở chồng lên một modal.
+          const onTop = overlayEl.contains(document.activeElement);
+          if (!onTop && typeof document.querySelector === "function") {
             if (document.querySelector("#cmdk-overlay:not(.hidden)") || document.querySelector("#modal-root:not(.hidden)")) {
               return;
             }
-          } else if (typeof document.getElementById === "function") {
+          } else if (!onTop && typeof document.getElementById === "function") {
             const cmdkEl = document.getElementById("cmdk-overlay");
             const modalEl = document.getElementById("modal-root");
             if ((cmdkEl && cmdkEl.parentNode && cmdkEl.classList && !cmdkEl.classList.contains("hidden")) ||
@@ -1084,11 +1084,9 @@
     }
     keydownHandler = null;
 
-    const toFocus = lastFocusedElement;
-    lastFocusedElement = null;
-    if (toFocus && typeof toFocus.focus === "function") {
-      toFocus.focus();
-    }
+    // Sau onFocusChange(false): lịch phải hiện lại rồi nút mở mới nhận focus được.
+    if (releaseTrap) releaseTrap();
+    releaseTrap = null;
   }
 
   function isOpen() {

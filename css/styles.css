@@ -360,8 +360,9 @@ body {
   .peek-divider { display: none; }
 }
 
+/* visibility chặn cả bàn phím: vào thì chờ mờ xong mới ẩn, ra thì hiện ngay để nút mở nhận lại focus */
 #app-header, #app-body, #status-bar {
-  transition: opacity 260ms ease;
+  transition: opacity 260ms ease, visibility 0s;
 }
 body.peek-world #app-header,
 body.peek-world #app-body,
@@ -370,7 +371,9 @@ body.focus-mode-open #app-header,
 body.focus-mode-open #app-body,
 body.focus-mode-open #status-bar {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
 
 .pixel-icon { display: inline-block; vertical-align: middle; flex-shrink: 0; }

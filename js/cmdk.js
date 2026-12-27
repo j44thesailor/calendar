@@ -8,7 +8,7 @@
   let listEl = null;
 
   let opened = false;
-  let lastFocusedElement = null;
+  let releaseTrap = null;
   let renderedItems = [];
   let activeIndex = 0;
   let ignoreHoverUntilMove = true;
@@ -746,7 +746,7 @@
 
   function executeItem(item) {
     if (!item || typeof item.action !== "function") return;
-    close();
+    close(); // nhả bẫy và trả focus trước: lệnh mở modal sẽ ghi nhớ đúng nút gốc
     if (!item.keepFocusOpen && Cal.focus && typeof Cal.focus.isOpen === "function" && Cal.focus.isOpen()) {
       if (typeof Cal.focus.close === "function") Cal.focus.close();
     }
@@ -783,6 +783,7 @@
 
       const row = createEl("button", "cmdk-item", "cmdk-opt-" + i);
       row.type = "button";
+      row.setAttribute("tabindex", "-1"); // đi bằng mũi tên; focus ở lại ô gõ để Enter chạy đúng dòng đang sáng
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", i === activeIndex ? "true" : "false");
       row.dataset.cmdkIndex = String(i);
@@ -863,11 +864,9 @@
 
   function open() {
     ensureOverlay();
-    if (!opened) {
-      lastFocusedElement = (typeof document !== "undefined" && document.activeElement) ? document.activeElement : null;
-    }
-    opened = true;
     setHiddenState(overlayEl, false);
+    if (!opened) releaseTrap = Cal.dialog.trap(overlayEl);
+    opened = true;
     if (inputEl) {
       inputEl.value = "";
     }
@@ -888,11 +887,8 @@
     if (overlayEl) {
       setHiddenState(overlayEl, true);
     }
-    const toFocus = lastFocusedElement;
-    lastFocusedElement = null;
-    if (toFocus && typeof toFocus.focus === "function") {
-      toFocus.focus();
-    }
+    if (releaseTrap) releaseTrap();
+    releaseTrap = null;
   }
 
   function toggle() {
