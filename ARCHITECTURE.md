@@ -25,7 +25,7 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 | 18 | `js/ai-ui.js` | `Cal.aiUI` | `Cal.ai`, `Cal.store`, `Cal.date`, `Cal.views` (optional guard), `Cal.toast`, `Cal.icons` | `#ai-dock` chat form, preview/confirm panel, Ghost Preview sync with `Cal.views`, image paste/upload (`<= 4MB`), `vi-VN` speech recognition, API settings modal. |
 | 19 | `js/cmdk.js` | `Cal.cmdk` | `Cal.store`, `Cal.date`, `Cal.dialog`, `Cal.icons` | Global `Ctrl+K`/`Cmd+K` Command Palette (`init(hooks)`, `open`, `close`, `toggle`, `isOpen`, `parseQuickDate`). |
 | 20 | `js/firebase-config.js` | `Cal.firebaseConfig` | None | Public Firebase web config object. Missing/empty → app runs signed-out without sync UI errors. |
-| 21 | `js/sync-core.js` | `Cal.sync` | `Cal.store`, `Cal.toast` (optional) | Pure sync engine (backend-agnostic, testable in Node): `signature`, `mergeEvents`, `mergeSettings`, `createController`, `reconcileInitial`, offline retry & size checks. |
+| 21 | `js/sync-core.js` | `Cal.sync` | `Cal.store`, `Cal.toast` (optional) | Pure sync engine (backend-agnostic, testable in Node): `signature`, `merge3`, `buildSyncBase`, `createController`, three-way merge against the last agreed base, offline retry & size checks. |
 | 22 | `js/sync-ui.js` | `Cal.syncUI` | `Cal.sync`, `Cal.toast`, `Cal.icons` | Header account button `#btn-account`, menu `#account-menu`, status indicator `#status-sync` with crisp pixel SVG icons. |
 | 23 | `js/app.js` | — | Orchestrates all `Cal.*` modules | UI state (`currentDate`, `searchQuery`), theme/season/lunar wiring, keyboard shortcuts, sidebar & navigation handlers, `renderAll()`. |
 | 24 | `js/sync.js` | — | Attaches to `Cal.sync` (`<script type="module">`) | Dynamically imports Firebase 12.11.0 (App/Auth/Firestore) from `gstatic` CDN in `try/catch`, builds backend and calls `Cal.sync.attachBackend`. Failure → `Cal.sync.setUnavailable`. |
@@ -72,10 +72,15 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 }
 ```
 Separate `localStorage` keys (never synced, never included in JSON export):
-- `calendar.v1.ai`: `{ provider, baseUrl, model, apiKey }`
+- `calendar.v1.ai`: `{ provider, baseUrl, model, keys: { [slot]: apiKey }, apiKey }`. One key per provider; `custom` is split further by server (`"custom|" + origin`), so a key is never sent to another host. `getAIKey(provider, baseUrl)` reads a slot; top-level `apiKey` mirrors the current slot for tabs still running an older app.
 - `calendar.v1.sync`: `{ uid, lastRemoteMs, dirty, pristineSeed }`
 - `calendar.v1.sync.base`: common ancestor of the last sync `{ uid, events|habits|tasks|countdowns: {id: updatedAt}, customCategories, habitLogs, focusMinutesByDate, hiddenCategories?, pending? }`. A failed write deletes it: a missing base only merges too much, a stale one would look like deletions.
 - `calendar.v1.backup.<timestamp>-<counter>`: max 3 rolling backups.
+
+### Unknown event records (`state.unknownEvents`)
+- An event record with an `id` and a `title` that this version cannot validate (for example a newer `recurrence.freq` or an unknown category) is stored **unmodified** in `calendar.v1` → `unknownEvents`. It never appears in `allEvents()`/`eventsInRange()`, but it is included in `getSyncPayload().events`, backups and JSON export. Records without that minimum shape are dropped and counted as skipped.
+- Records are classified again on load, remote apply and import, so one becomes visible once it is valid. Each `id` lives in only one group: newer `updatedAt` wins, tie → the visible one.
+- Unknown keys on a valid event: primitive values only, 1 KB in total. Timestamps more than 24 hours ahead are clamped to now.
 
 ### Entity Schemas & Validation Limits
 - **Event**: `{ id, title (1..120), date ("YYYY-MM-DD"), endDate? ("YYYY-MM-DD" >= date), allDay? (boolean), start ("HH:mm"), end ("HH:mm"), categoryId, description (0..2000), recurrence, taskId? (string <= 64), completed? (boolean), createdAt, updatedAt }`.
@@ -103,11 +108,13 @@ Separate `localStorage` keys (never synced, never included in JSON export):
   4. Runs under `snapshotState()` / `save()` rollback protection and calls `notify("remote")` (ignored by `sync-core` to prevent echo loops).
 - **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`).
 - **`Cal.sync.signature(payload)`**: canonicalizes `{ events, hidden, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate }`. Changing device-local settings never alters `signature` and never triggers a cloud push.
-- **Reconciliation & `mergeSettings()`**:
+- **Three-way merge (`merge3(base, local, remote)`, `js/sync-core.js`)**: `base` is the common ancestor stored in `calendar.v1.sync.base`; it replaces tombstones.
+  - Records (`events`, `habits`, `tasks`, `countdowns`), merged by raw `id`: in base and missing on one side → deleted if the other side did not change it, kept if it did. Changed on both sides → newer `updatedAt` wins (tie → cloud) and a toast reports the number of conflicts.
+  - `focusMinutesByDate`: base + both increments (capped at 1440). `habitLogs`: additions and removals of each side relative to base. A category deleted on one side is kept while a merged event or task still uses it.
+  - Without a base (first sign-in with data on both sides) it is a union that infers no deletions; `focusMinutesByDate` takes the larger value. The local state is backed up and the toast offers Undo.
+  - Switching to another account never merges: local data is backed up, then replaced; fields missing in the cloud document reset to defaults, so the previous account's data never leaks.
   - `hasLifeOSData(payload)` ensures users with `0` events but non-empty Life OS data are backed up, pushed, and merged properly.
-  - Switching to `otherAccount` with no remote document resets `events` and all 7 synced `settings` fields so previous account data never leaks.
-  - `mergeAndPush()` merges events via `mergeEvents` (`updatedAt` wins, tie → remote) and settings via `mergeSettings`: `customCategories` union by `id`, `habits`/`tasks`/`countdowns` merged by `id` (newer `updatedAt` wins), `habitLogs` union per date, `focusMinutesByDate` `Math.max` per date, `hiddenCategories` kept local.
-- **Debounced push & limits**: local mutations (`source === undefined`) trigger 1s debounce `writeDoc`; offline/network errors retry at `5s/15s/60s` and on `online` (`permission-denied` stops retrying); warns at ~800 KB, blocks write above ~950 KB (Firestore 1 MiB limit).
+- **Debounced push & limits**: local mutations (`source === undefined`) trigger a 1s debounce, then `backend.transactDoc(uid, mergeFn)` (Firestore `runTransaction`: read → merge → write, never a blind `setDoc`). `mergeFn` may run several times, so it must give the same result for the same input; returning `null` means nothing to write. Offline/network errors keep the change dirty and retry at `5s/15s/60s` and on `online` (`permission-denied` stops retrying); warns at ~800 KB, blocks write above ~950 KB (Firestore 1 MiB limit).
 - **Bottom-left Firestore Storage LED & Purge (`#btn-storage-led`, `Cal.store`, `Cal.modal.openStorageCleanup`)**: `#status-bar` sits full-width at the viewport bottom (outside `#app-body`, fading out cleanly in Peek World & Focus Mode) with `#btn-storage-led` anchored at the bottom-left corner. `Cal.store.getSyncPayloadSize()` measures the live UTF-8 byte length of `JSON.stringify(getSyncPayload())` against the `950,000 B` (`928 KB`) safety ceiling and `800,000 B` warning threshold, mapping smoothly via `getStorageMeterStatus()` from green (`hue 142`) → yellow (`hue 52` at 55%) → red (`hue 4..0` with gentle pulse at `>= 800 KB`). Clicking the LED opens `Cal.modal.openStorageCleanup()` with a live meter bar, cutoff date picker, 4 quick presets (`1/3/6/12` months ago), scope toggles (old events while preserving active future recurring series and pruning stale `exdates <= cutoffISO`, old habit/focus logs, past countdowns, optional completed tasks), exact byte-savings preview (`previewPurgeBefore`), atomic `purgeBefore()` with `backupState()` snapshot, and a 15s `Hoàn tác` Undo toast via `restoreBackup()`.
 
 ---
@@ -185,13 +192,21 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - **Month navigation**: `app.js monthStepDate(from, delta)` lands on day 1 of the target month (or today if current month) to avoid `31/1 → 28/2 → 28/3` drift.
 - **Responsive (`<= 768px`)**: slide-in `#sidebar` drawer with `.sidebar-backdrop` (DOM `.open` toggle without overwriting desktop `sidebarCollapsed`), `100dvh` body height with zero document overflow, sticky `.tg-timecol`, full-screen `#pixel-bg-canvas`, bottom-sheet modals/Command Palette, and `>= 40–44px` touch targets.
 
+## Security
+- **CSP** (`<meta>` in `index.html`): scripts only from `'self'`, `https://www.gstatic.com` (Firebase SDK) and `https://apis.google.com` (loaded by Firebase Auth for the sign-in popup; without it `signInWithPopup` fails with `auth/internal-error`). No inline scripts. `connect-src` allows `https:` and `http://localhost`/`127.0.0.1` for custom AI servers.
+- **AI base URL** (`Cal.ai.checkBaseUrl`): `https`, or `http` to `localhost`/`127.0.0.1` only. A built-in provider only works with its own host, and requests refuse redirects, so a key cannot follow one to another server.
+- **`firestore.rules`**: an update may not lower `schemaVersion`, so an older app cannot overwrite a document written by a newer one.
+
 ## Performance & Runtime Optimizations
 - **Store & Sync size cache (`js/store.js`)**: `getSyncPayloadSize()` caches live byte counts by monotonic `syncRevision` (bumped only on synced mutations, ignored on device-local settings), uses shallow payload serialization for sizing, `O(1)` cached category ID lookups, and `structuredClone` (with JSON fallback) for rollback snapshots.
 - **Render & Formatting caches (`js/date.js`, `js/lunar.js`, `js/calendar-views.js`, `js/app.js`, `js/ai-ui.js`, `js/interactions.js`, `js/modal.js`)**: shared module-level `Intl.DateTimeFormat("vi-VN")` instances, bounded `Cal.lunar` astronomical conversion cache (`2048` dates + yearly new-moon/leap caches returning independent copies), `O(1)` per-render category lookup map, debounced search input (`150ms`, instant clear), reused 42-day month `eventsInRange` data for `#mini-cal`, single-pass category counting, and signature-guarded `#peek-custom-list` & `#btn-storage-led` DOM updates.
 - **Canvas, CSS & Media (`js/pixel-world.js`, `js/app.js`, `js/focus.js`, `css/styles.css`, `index.html`)**: automatic `document.visibilitychange` `rAF` pause/resume (cleaned up on `destroy()`), bounded LRU G-buffer bake cache (`DEFERRED_CACHE_MAX = 6`) across all 5 deferred scenes, cached IndexedDB connections (`sanctuary.media.v1`, `sanctuary.music.v1`), removal of redundant nested `backdrop-filter` passes inside `.tg-body`, `contain: layout style` on `.tg-daycol`, and a single combined Google Fonts request (`Inter` + `JetBrains Mono`).
 
 ## Testing
-- Run `node tests/run.js` (no npm, no browser required): **310 passing tests** (`pass=310 fail=0 known-failing=0 known-passed=0`).
+- Run `node tests/run.js --tz=all` (no npm, no browser required): **506 passing tests** in each of 3 time zones (`Asia/Ho_Chi_Minh`, `America/New_York`, `America/Santiago`), 0 fail, 0 known-failing. Use `--only=<text>` while iterating. Do not set `TZ=` in Git Bash: it is ignored there.
+- `tests/cases/*.js` holds tests per task (`module.exports = function (t) { ... }`), loaded by `tests/run.js`. `test.knownFailing` marks a reproduced bug that is not fixed yet.
+- `node tests/lint.js` enforces the project rules; exceptions live in `tests/lint-allow.json`, and an exception that no longer matches is itself an error. `node tests/bench.js --compare` compares performance with `tests/baseline.json`.
+- `createCloud()` and `syncDevice()` in `tests/helpers.js` simulate Firestore transactions (conflicts, retries, offline) for multi-device tests. The real adapter `js/sync.js` and `firestore.rules` are not covered and need a manual check.
 - `tests/helpers.js` creates an isolated Node `vm` sandbox loading the 20 testable `js/*.js` modules in dependency order (`date` through `sync-core`) with lightweight stubs for `localStorage`, `crypto.webcrypto`, `el.closest()`, `HTMLCanvasElement.getContext("2d")`, `window.matchMedia`, `requestAnimationFrame`, and `document.documentElement`.
 - `tests/live-ai.js` is a standalone script (excluded from `tests/run.js`) for live OpenRouter verification via `OPENROUTER_API_KEY` and `AI_MODEL` environment variables.
 

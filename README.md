@@ -127,6 +127,6 @@ node tests/live-ai.js A D
 - Dữ liệu cục bộ nằm trong `localStorage` của trình duyệt; nếu chưa đăng nhập đồng bộ đám mây và xóa dữ liệu trình duyệt, lịch sẽ mất.
 - Bộ nhớ `localStorage` hữu hạn (~5MB); khi đầy, thao tác ghi sẽ báo lỗi và giữ nguyên dữ liệu cũ.
 - Khi mở dữ liệu có `schemaVersion` mới hơn, app chuyển sang chế độ chỉ đọc (và tạm dừng đồng bộ).
-- Đồng bộ là **last-write-wins theo cả tài liệu**: hai thiết bị cùng sửa khi chưa kịp nhận nhau thì bản ghi sau thắng; thao tác xóa sự kiện không có dấu xóa (tombstone) nên khi gộp lần đầu hoặc khi hai bên cùng sửa, mục đã xóa ở một phía có thể xuất hiện lại.
+- Đồng bộ **gộp 3 chiều theo từng mục**, so với lần đồng bộ gần nhất: phần thêm, sửa, xóa ở các thiết bị khác nhau đều được giữ. Chỉ khi hai thiết bị cùng sửa **một** mục thì bản có `updatedAt` mới hơn thắng (có thông báo); mục bị xóa ở một nơi nhưng vừa được sửa ở nơi khác thì được giữ lại. Lần gộp đầu tiên chưa có mốc so sánh nên mục đã xóa ở một phía có thể xuất hiện lại.
 - Đồng bộ dùng `updatedAt` theo đồng hồ thiết bị khi gộp; đồng hồ lệch nhiều có thể chọn nhầm bản mới hơn.
 - Toàn bộ lịch và dữ liệu Life OS đồng bộ nằm trong 1 tài liệu Firestore (giới hạn 1 MiB): cảnh báo ở ~800 KB, ngừng đẩy ở ~950 KB.
