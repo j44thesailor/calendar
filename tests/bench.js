@@ -1,6 +1,7 @@
 // Đo hiệu năng trên Chrome thật, không cài package.
 //   node tests/bench.js              đo và ghi tests/baseline.json
 //   node tests/bench.js --compare    đo và so với tests/baseline.json, không ghi
+//   node tests/bench.js --fps        chỉ đo fps, in ra, không ghi
 //   node tests/bench.js --headed     mở cửa sổ thật thay vì headless
 // Dùng profile Chrome tạm và chặn mọi host ngoài 127.0.0.1: không đụng dữ liệu thật, không gọi Firebase.
 const fs = require("fs");
@@ -54,7 +55,7 @@ async function waitFor(fn, ms, what) {
   throw new Error("quá hạn chờ " + what);
 }
 
-async function runInChrome(headed) {
+async function runInChrome(headed, fpsOnly) {
   const chrome = findChrome();
   if (!chrome) throw new Error("Không thấy Chrome/Edge. Đặt CHROME_PATH.");
   const server = await serve();
@@ -89,7 +90,7 @@ async function runInChrome(headed) {
     await waitFor(async function () { return (await cdp.send("Runtime.evaluate", { expression: "typeof window.runBench" })).result.value === "function"; }, 10000, "bench.html");
     await cdp.send("Runtime.evaluate", { expression:
       "(function(){let n=0;const w={};window.__benchReply=(i,v)=>{w[i](v);delete w[i];};window.benchTrace=cmd=>new Promise(r=>{w[++n]=r;__benchCall(JSON.stringify({id:n,cmd}));});})()" });
-    const run = cdp.send("Runtime.evaluate", { expression: "runBench()", awaitPromise: true, returnByValue: true });
+    const run = cdp.send("Runtime.evaluate", { expression: "runBench(" + !!fpsOnly + ")", awaitPromise: true, returnByValue: true });
     const r = await Promise.race([run, new Promise(function (_, bad) { setTimeout(function () { bad(new Error("bench quá " + TIMEOUT_MS / 1000 + " giây")); }, TIMEOUT_MS).unref(); })]);
     if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception || {}).description || r.exceptionDetails.text);
     return r.result.value;
@@ -127,7 +128,8 @@ function flat(o, prefix, out) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const res = await runInChrome(args.includes("--headed"));
+  const res = await runInChrome(args.includes("--headed"), args.includes("--fps"));
+  if (args.includes("--fps")) { console.log(res.renderer); console.log(JSON.stringify(res.fps)); return; }
   const out = Object.assign({
     measuredAt: new Date().toISOString(),
     machine: { cpu: os.cpus()[0].model.trim(), threads: os.cpus().length, ramGB: Math.round(os.totalmem() / 2 ** 30), freeRamGB: Math.round(os.freemem() / 2 ** 30 * 10) / 10, os: os.type() + " " + os.release() },

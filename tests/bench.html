@@ -119,19 +119,27 @@
     return out;
   }
 
+  // Trung vị của 3 lượt: máy bận trong chốc lát không làm lệch baseline.
   async function fps(view) {
     setView(view);
     await sleep(500);
+    const runs = [await fpsOnce(), await fpsOnce(), await fpsOnce()];
+    const out = {};
+    Object.keys(runs[0]).forEach(function (k) { out[k] = median(runs.map(function (r) { return r[k]; })); });
+    return out;
+  }
+  async function fpsOnce() {
     if (window.benchTrace) await window.benchTrace("start");
     const stamps = [];
     await new Promise(function (done) {
       const t0 = performance.now();
-      (function frameTick(t) { stamps.push(performance.now()); if (performance.now() - t0 < 2500) w.requestAnimationFrame(frameTick); else done(); })(0);
+      (function frameTick(t) { stamps.push(performance.now()); if (performance.now() - t0 < 1500) w.requestAnimationFrame(frameTick); else done(); })(0);
     });
     const gaps = stamps.slice(1).map(function (t, i) { return t - stamps[i]; }).sort(function (a, b) { return a - b; });
     const secs = (stamps[stamps.length - 1] - stamps[0]) / 1000;
     const out = { fps: round((stamps.length - 1) / secs), p95FrameMs: round(gaps[Math.floor(gaps.length * 0.95)]) };
-    if (window.benchTrace) out.gpuMsPerSec = round((await window.benchTrace("stop")) / secs);
+    // Thời gian tiến trình GPU của Chrome bận việc (GPUTask), không phải thời gian chip đồ họa chạy.
+    if (window.benchTrace) out.gpuTaskMsPerSec = round((await window.benchTrace("stop")) / secs);
     return out;
   }
 
@@ -141,7 +149,7 @@
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "không có WebGL";
   }
 
-  window.runBench = async function () {
+  window.runBench = async function (fpsOnly) {
     const res = { renderer: renderer(), viewport: [1440, 900], devicePixelRatio: devicePixelRatio, fps: {}, ops: {} };
     await load(dataset(200));
     res.fps.month = await fps("month");
@@ -149,7 +157,7 @@
     await load(dataset(180, { agenda: true }));
     res.fps.agenda180 = await fps("agenda");
     res.agendaItems = w.document.querySelectorAll(".agenda-item").length;
-    for (const n of [200, 1000, 3000]) res.ops[n] = await measureOps(n);
+    if (!fpsOnly) for (const n of [200, 1000, 3000]) res.ops[n] = await measureOps(n);
     localStorage.clear();
     return res;
   };
