@@ -10,7 +10,8 @@ service cloud.firestore {
     match /users/{userId}/calendar/state {
       allow read, delete: if request.auth != null && request.auth.uid == userId;
 
-      allow create, update: if request.auth != null
+      function validState() {
+        return request.auth != null
         && request.auth.uid == userId
         && request.resource.data.keys().hasOnly(['events', 'settings', 'schemaVersion', 'updatedAt'])
         && request.resource.data.keys().hasAll(['events', 'schemaVersion', 'updatedAt'])
@@ -19,6 +20,16 @@ service cloud.firestore {
         && request.resource.data.schemaVersion >= 1
         && (!('settings' in request.resource.data) || request.resource.data.settings is map)
         && request.resource.data.updatedAt == request.time;
+      }
+
+      allow create: if validState();
+
+      // App bản cũ không được ghi đè tài liệu do bản mới hơn tạo (sẽ làm mất trường mà nó không hiểu).
+      // Tài liệu cũ thiếu schemaVersion hoặc sai kiểu thì vẫn sửa được.
+      allow update: if validState()
+        && (!('schemaVersion' in resource.data)
+          || !(resource.data.schemaVersion is int)
+          || request.resource.data.schemaVersion >= resource.data.schemaVersion);
     }
 
     // Từ chối mọi thứ còn lại (kể cả các đường dẫn khác dưới users/{uid}).
