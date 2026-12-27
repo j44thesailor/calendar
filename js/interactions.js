@@ -8,6 +8,7 @@
   const CLICK_THRESHOLD = 5;
   const LONG_PRESS_MS = 300;
   const LONG_PRESS_MOVE_THRESHOLD = 10;
+  const ZOOM_SAVE_DEBOUNCE_MS = 200;
   const DAY = 24 * 60;
 
   let dragState = null;
@@ -15,6 +16,9 @@
   let labelEl = null;
   let scrollTimer = null;
   let longPressTimer = null;
+  let zoomSaveTimer = null;
+  let storeUnsub = null;
+  let wheelHandler = null;
   let potentialDrag = null;
   let lastPointerX = 0;
   let lastPointerY = 0;
@@ -1064,8 +1068,41 @@
     });
   }
 
+  function clearZoomSaveTimer() {
+    if (zoomSaveTimer) {
+      clearTimeout(zoomSaveTimer);
+      zoomSaveTimer = null;
+    }
+  }
+
+  function applyZoomDom(vc, body, nextHH) {
+    if (Cal.views && typeof Cal.views.applyHourHeight === "function") {
+      Cal.views.applyHourHeight(nextHH, vc);
+      return;
+    }
+    const val = nextHH + "px";
+    const wrap = body && body.closest ? body.closest(".timegrid") : null;
+    if (wrap && wrap.style && typeof wrap.style.setProperty === "function") wrap.style.setProperty("--hh", val);
+    if (body && body.style && typeof body.style.setProperty === "function") body.style.setProperty("--hh", val);
+    const label = vc && typeof vc.querySelector === "function" ? vc.querySelector(".tg-zoom-label") : null;
+    if (label) label.textContent = val;
+  }
+
+  function scheduleZoomSave(targetHH) {
+    clearZoomSaveTimer();
+    zoomSaveTimer = setTimeout(function () {
+      zoomSaveTimer = null;
+      if (!Cal.store || typeof Cal.store.setSettings !== "function") return;
+      if (Cal.store.isReadOnly && Cal.store.isReadOnly()) return;
+      const storedHH = typeof Cal.store.getSettings === "function" ? Cal.store.getSettings().hourHeight : null;
+      if (storedHH !== targetHH) {
+        Cal.store.setSettings({ hourHeight: targetHH });
+      }
+    }, ZOOM_SAVE_DEBOUNCE_MS);
+  }
+
   function initTimelineZoom(vc) {
-    vc.addEventListener("wheel", function (e) {
+    wheelHandler = function (e) {
       if (!e.ctrlKey && !e.metaKey) return;
       const body = e.target && e.target.closest ? e.target.closest(".tg-body") : null;
       if (!body) return;
@@ -1076,28 +1113,44 @@
       const nextHH = Math.max(36, Math.min(84, Math.round(oldHH + delta)));
       if (nextHH === oldHH) return;
 
+      const oldScrollTop = Number(body.scrollTop) || 0;
       const grid = body.querySelector(".tg-grid");
-      const gridRect = grid ? grid.getBoundingClientRect() : body.getBoundingClientRect();
-      const cursorHour = Math.max(0, (e.clientY - gridRect.top) / oldHH);
+      let cursorHour;
+      if (grid) {
+        const gridRect = grid.getBoundingClientRect();
+        cursorHour = Math.max(0, (e.clientY - gridRect.top) / oldHH);
+      } else {
+        const bodyRect = body.getBoundingClientRect();
+        cursorHour = Math.max(0, (e.clientY - bodyRect.top + oldScrollTop) / oldHH);
+      }
 
       if (Cal.views && typeof Cal.views.setHourHeight === "function") {
         Cal.views.setHourHeight(nextHH);
       }
-      if (Cal.store && typeof Cal.store.setSettings === "function" && !(Cal.store.isReadOnly && Cal.store.isReadOnly())) {
-        Cal.store.setSettings({ hourHeight: nextHH });
-      }
-      if (interactionHooks && typeof interactionHooks.onZoomChange === "function") {
-        interactionHooks.onZoomChange(nextHH);
-      }
+      applyZoomDom(vc, body, nextHH);
+      body.scrollTop = Math.max(0, Math.round(oldScrollTop + cursorHour * (nextHH - oldHH)));
+      scheduleZoomSave(nextHH);
+    };
+    vc.addEventListener("wheel", wheelHandler, { passive: false });
+  }
 
-      const newBody = vc.querySelector(".tg-body");
-      const newGrid = newBody ? newBody.querySelector(".tg-grid") : null;
-      if (newBody && newGrid) {
-        const newGridRect = newGrid.getBoundingClientRect();
-        const shift = (newGridRect.top + cursorHour * nextHH) - e.clientY;
-        newBody.scrollTop = Math.max(0, newBody.scrollTop + shift);
+  function destroy() {
+    clearZoomSaveTimer();
+    cancelActiveDrags();
+    if (typeof storeUnsub === "function") {
+      storeUnsub();
+      storeUnsub = null;
+    }
+    if (viewEl) {
+      viewEl.removeEventListener("pointerdown", onPointerDown);
+      viewEl.removeEventListener("pointerover", hideInnerHandle);
+      if (wheelHandler) {
+        viewEl.removeEventListener("wheel", wheelHandler, { passive: false });
       }
-    }, { passive: false });
+    }
+    wheelHandler = null;
+    viewEl = null;
+    initialized = false;
   }
 
   function init(hooks) {
@@ -1107,7 +1160,7 @@
     if (!vc) return;
     initialized = true;
     viewEl = vc;
-    Cal.store.subscribe(cancelActiveDrags);
+    storeUnsub = Cal.store.subscribe(cancelActiveDrags);
     vc.addEventListener("pointerdown", onPointerDown);
     vc.addEventListener("pointerover", hideInnerHandle);
     initMonthDrag(vc);
@@ -1115,5 +1168,5 @@
     initTimelineZoom(vc);
   }
 
-  Cal.interactions = { init: init, cancelGhost: cancelGhost, commitMove: commitMove, commitResize: commitResize };
+  Cal.interactions = { init: init, destroy: destroy, cancelGhost: cancelGhost, commitMove: commitMove, commitResize: commitResize };
 })();
