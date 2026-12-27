@@ -230,8 +230,18 @@
     ok.focus();
   }
 
+  // Key đã lưu của đúng nhà cung cấp (và đúng máy chủ nếu là "custom"); chưa có thì để trống, không mượn key nơi khác.
+  function savedKey(provider, baseUrl) {
+    return typeof Cal.store.getAIKey === "function" ? (Cal.store.getAIKey(provider, baseUrl) || "") : "";
+  }
+
   function renderSettings(note) {
     const cur = Cal.store.getAISettings();
+    const PRESETS = Cal.ai.PRESETS;
+    const known = Object.prototype.hasOwnProperty.call(PRESETS, cur.provider);
+    // Base URL đã lưu không thuộc nhà cung cấp có sẵn → coi là Tùy chỉnh, key phải nhập riêng cho máy chủ đó.
+    const foreign = !known || (cur.provider !== "custom" && !!cur.baseUrl && !Cal.ai.isPresetOrigin(cur.provider, cur.baseUrl));
+    const startProvider = foreign ? "custom" : cur.provider;
     const box = el("form", "ai-settings");
     box.setAttribute("aria-label", "Cài đặt AI");
     if (note) box.appendChild(el("div", "ai-note ai-note-warn", note));
@@ -243,29 +253,79 @@
       return wrap;
     }
     const provider = document.createElement("select");
-    Object.keys(Cal.ai.PRESETS).forEach(function (k) {
+    Object.keys(PRESETS).forEach(function (k) {
       const o = document.createElement("option");
-      o.value = k; o.textContent = Cal.ai.PRESETS[k].label;
-      if (k === cur.provider) o.selected = true;
+      o.value = k; o.textContent = PRESETS[k].label;
+      if (k === startProvider) o.selected = true;
       provider.appendChild(o);
     });
+    provider.value = startProvider;
     const baseUrl = el("input"); baseUrl.type = "text"; baseUrl.autocomplete = "off"; baseUrl.spellcheck = false;
     const model = el("input"); model.type = "text"; model.autocomplete = "off"; model.spellcheck = false;
     const key = el("input"); key.type = "password"; key.autocomplete = "off"; key.spellcheck = false;
     key.placeholder = "dán API key vào đây";
-    baseUrl.value = cur.baseUrl || Cal.ai.PRESETS[cur.provider].baseUrl;
-    model.value = cur.model || Cal.ai.PRESETS[cur.provider].model;
-    key.value = cur.apiKey;
+    baseUrl.value = cur.baseUrl || PRESETS[startProvider].baseUrl;
+    model.value = cur.model || PRESETS[startProvider].model;
+    const urlError = el("div", "ai-note ai-note-warn");
+    urlError.hidden = true;
+    urlError.id = "ai-baseurl-error";
+    urlError.setAttribute("role", "alert");
+    baseUrl.setAttribute("aria-describedby", urlError.id);
+
+    // Ô key luôn thuộc về một "ngăn": nhà cung cấp, riêng custom thì theo máy chủ (giống cách store lưu).
+    // Chữ gõ dở của từng ngăn chỉ nằm trong RAM của form này.
+    const NO_HOST = "custom|"; // chưa có Base URL hợp lệ: không bao giờ hiện key đã lưu, nên có chữ là do người dùng vừa gõ
+    const drafts = {};      // ngăn -> key đang gõ
+    const fieldsOf = {};    // nhà cung cấp -> { baseUrl, model } đang gõ
+    let shownProvider = startProvider;
+    function slotNow() { return provider.value === "custom" ? NO_HOST + Cal.ai.checkBaseUrl(baseUrl.value).origin : provider.value; }
+    let slot = slotNow();
+    function savedForSlot() { return slot === NO_HOST ? "" : savedKey(provider.value, baseUrl.value); }
+    key.value = foreign || slot === NO_HOST ? savedForSlot() : cur.apiKey;
+
+    // Trả về true nếu ô key vừa đổi sang ngăn khác.
+    function syncKeySlot() {
+      const next = slotNow();
+      if (next === slot) return false;
+      drafts[slot] = key.value;
+      const typedBeforeUrl = slot === NO_HOST && next.indexOf(NO_HOST) === 0 ? key.value : ""; // gõ key trước khi có Base URL
+      if (typedBeforeUrl) delete drafts[slot];
+      slot = next;
+      key.value = typedBeforeUrl || (Object.prototype.hasOwnProperty.call(drafts, next) ? drafts[next] : savedForSlot());
+      return true;
+    }
+    function showUrlError(message) {
+      urlError.hidden = !message;
+      urlError.textContent = message;
+      baseUrl.setAttribute("aria-invalid", message ? "true" : "false");
+    }
+    // Sửa Base URL của nhà cung cấp có sẵn sang máy chủ khác = Tùy chỉnh.
+    function leavePresetIfForeign() {
+      if (provider.value === "custom" || !baseUrl.value.trim() || Cal.ai.isPresetOrigin(provider.value, baseUrl.value)) return;
+      delete fieldsOf[provider.value];
+      provider.value = shownProvider = "custom";
+    }
     provider.addEventListener("change", function () {
-      const p = Cal.ai.PRESETS[provider.value];
+      fieldsOf[shownProvider] = { baseUrl: baseUrl.value, model: model.value };
+      shownProvider = provider.value;
+      const p = fieldsOf[shownProvider] || PRESETS[shownProvider];
       baseUrl.value = p.baseUrl; model.value = p.model;
+      showUrlError("");
+      syncKeySlot();
+    });
+    baseUrl.addEventListener("change", function () {
+      leavePresetIfForeign();
+      const checked = Cal.ai.checkBaseUrl(baseUrl.value);
+      showUrlError(checked.ok || !baseUrl.value.trim() ? "" : checked.message);
+      syncKeySlot();
     });
 
     box.appendChild(field("Nhà cung cấp", provider));
     box.appendChild(field("Base URL", baseUrl));
+    box.appendChild(urlError);
     box.appendChild(field("Model", model));
     box.appendChild(field("API key", key));
-    box.appendChild(el("div", "ai-note", "Key chỉ lưu trong trình duyệt này (không nằm trong file xuất JSON) và gửi thẳng tới nhà cung cấp. Dùng key cá nhân/free, đừng dùng key nhạy cảm."));
+    box.appendChild(el("div", "ai-note", "Key chỉ lưu trong trình duyệt này (không nằm trong file xuất JSON) và gửi thẳng tới nhà cung cấp. Mỗi nhà cung cấp (hoặc máy chủ tùy chỉnh) có key riêng. Dùng key cá nhân/free, đừng dùng key nhạy cảm."));
 
     const actions = el("div", "ai-actions");
     const save = el("button", "btn btn-primary", "Lưu"); save.type = "submit";
@@ -275,6 +335,15 @@
     box.appendChild(actions);
     box.addEventListener("submit", function (e) {
       e.preventDefault();
+      leavePresetIfForeign();
+      const checked = Cal.ai.checkBaseUrl(baseUrl.value.trim() || PRESETS[provider.value].baseUrl);
+      showUrlError(checked.ok ? "" : checked.message);
+      if (!checked.ok) { baseUrl.focus(); return; }
+      if (syncKeySlot() && !key.value) { // vừa đổi máy chủ mà chưa có key cho nơi đó
+        Cal.toast.show("Đã đổi máy chủ AI, hãy nhập API key cho máy chủ này.", { type: "info" });
+        key.focus();
+        return;
+      }
       const ok = Cal.store.setAISettings({ provider: provider.value, baseUrl: baseUrl.value, model: model.value, apiKey: key.value });
       if (!ok) { Cal.toast.show("Không lưu được cài đặt AI (bộ nhớ trình duyệt).", { type: "error" }); return; }
       Cal.toast.show("Đã lưu cài đặt AI", { type: "success" });
