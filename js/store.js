@@ -3,7 +3,20 @@
   const Cal = (window.Cal = window.Cal || {});
 
   const STORAGE_KEY = "calendar.v1";
+  const PREFS_STORAGE_KEY = "calendar.v1.prefs";
   const SCHEMA_VERSION = 1;
+  const MAX_READ_SCHEMA_VERSION = 2;
+  const DEVICE_PREF_KEYS = [
+    "sidebarCollapsed",
+    "view",
+    "theme",
+    "hourHeight",
+    "showLunar",
+    "soundSfx",
+    "seasonMode",
+    "pixelScene",
+    "pixelCustomBgId"
+  ];
 
   const CATEGORIES = [
     { id: "work", name: "Công việc", color: "#6ea8ff" },
@@ -15,12 +28,20 @@
   const SYNC_META_KEY = "calendar.v1.sync"; // metadata đồng bộ (uid, lastRemoteMs, dirty, pristineSeed) — KHÔNG chứa dữ liệu lịch
   const SYNC_BASE_KEY = "calendar.v1.sync.base"; // mốc chung của lần đồng bộ gần nhất (chỉ id + updatedAt), dùng để gộp 3 chiều
   const BACKUP_PREFIX = "calendar.v1.backup.";
-let readOnly = false;
-let saveError = false;
-let lastReason = null;
-let banner = null;
-let backupCounter = 0;
-let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do app tự tạo và chưa bị chỉnh sửa
+  let readOnly = false;
+  let saveError = false;
+  let lastReason = null;
+  let banner = null;
+  let backupCounter = 0;
+  let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do app tự tạo và chưa bị chỉnh sửa
+  let highestSchemaVersion = SCHEMA_VERSION;
+  let batchDepth = 0;
+  let batchDirtyData = false;
+  let batchDirtyPrefs = false;
+  let batchSyncedChanged = false;
+  let batchUserModified = false;
+  let batchNotifySource = null;
+  let batchNeedsNotify = false;
   function backupKey(){return BACKUP_PREFIX + Date.now() + "-" + (++backupCounter);}
   // Khóa các bản sao lưu, cũ nhất trước (so theo số: "…-10" phải đứng sau "…-9").
   function listBackups() {
@@ -271,13 +292,33 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
   // Hợp lệ → state.events. App này chưa hiểu (vd recurrence.freq của bản mới hơn, danh mục chưa biết) → state.unknownEvents:
   // cất NGUYÊN BẢN, không hiển thị, nhưng vẫn đồng bộ, sao lưu và xuất file. Còn lại là rác, bỏ.
   const EXTRA_MAX_BYTES = 1024;
-  const EVENT_KEYS = nameSet(["id", "title", "date", "endDate", "start", "end", "allDay", "categoryId", "description", "recurrence", "taskId", "completed", "createdAt", "updatedAt"]);
-  const RECURRENCE_KEYS = nameSet(["freq", "interval", "count", "until", "byWeekdays", "exdates"]);
+  const EVENT_KEYS = nameSet(["id", "title", "date", "endDate", "start", "end", "allDay", "categoryId", "description", "recurrence", "taskId", "completed", "reminderMin", "createdAt", "updatedAt"]);
+  const RECURRENCE_KEYS = nameSet(["freq", "interval", "count", "until", "byWeekdays", "exdates", "calendar", "doneDates"]);
   const FORBIDDEN_KEY = /^$|^__[^]*__$/; // Firestore từ chối tên khóa rỗng và dạng __x__
   function nameSet(names) {
     const map = Object.create(null);
     names.forEach(function (n) { map[n] = true; });
     return map;
+  }
+  function dedupeSortedISOs(arr) {
+    const seen = Object.create(null);
+    const out = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = arr[i];
+      if (typeof s === "string" && !seen[s]) {
+        seen[s] = true;
+        out.push(s);
+      }
+    }
+    out.sort();
+    return out;
+  }
+  function normalizeRecurrenceDoneDates(r) {
+    if (!r || typeof r !== "object" || !Array.isArray(r.doneDates)) return;
+    for (let i = 0; i < r.doneDates.length; i++) {
+      if (!isValidISODate(r.doneDates[i])) return;
+    }
+    r.doneDates = dedupeSortedISOs(r.doneDates);
   }
   // Khóa lạ trên sự kiện hợp lệ chỉ nhận giá trị đơn, tổng cộng tối đa 1 KB; khóa nào vượt thì bỏ khóa đó.
   // allowNested (chỉ importEvents): nhận cả object Firestore lưu được, vẫn trong 1 KB.
@@ -305,6 +346,7 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
     if (copy.description.length > 2000) copy.description = copy.description.slice(0, 2000);
     ["createdAt", "updatedAt"].forEach(function (k) { copy[k] = typeof copy[k] === "number" ? clampStamp(copy[k]) : Date.now(); });
     if (copy.taskId === null || copy.taskId === "") delete copy.taskId;
+    normalizeRecurrenceDoneDates(copy.recurrence);
     cleanExtras(copy, allowNested);
     return copy;
   }
@@ -363,6 +405,10 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
         if (typeof copy.createdAt !== "number") copy.createdAt = Date.now();
         if (typeof copy.updatedAt !== "number") copy.updatedAt = Date.now();
         if (copy.taskId === null || copy.taskId === "") delete copy.taskId;
+        if (copy.recurrence && typeof copy.recurrence === "object") {
+          copy.recurrence = Object.assign({}, copy.recurrence);
+          normalizeRecurrenceDoneDates(copy.recurrence);
+        }
         if (validateWith(copy, catIds)) { valid.push(copy); return; }
       }
       if (sort(e)) stashed++;
@@ -372,18 +418,82 @@ let pristineSeed = false; // true khi dữ liệu chỉ là sự kiện mẫu do
     return { events: groups.events, unknown: groups.unknown, dropped: dropped, stashed: stashed };
   }
 
+function noteSchemaVersion(v) {
+  if (Number.isInteger(v) && v >= SCHEMA_VERSION && v <= MAX_READ_SCHEMA_VERSION && v > highestSchemaVersion) {
+    highestSchemaVersion = v;
+  }
+}
+function effectiveSchemaVersion() {
+  return Math.max(SCHEMA_VERSION, highestSchemaVersion);
+}
 function makeState(events, settings, unknown, version) {
-  return { schemaVersion: version || SCHEMA_VERSION, events: events, settings: normalizeSettings(settings || {}), unknownEvents: unknown || [] };
+  const v = (Number.isInteger(version) && version >= SCHEMA_VERSION) ? version : effectiveSchemaVersion();
+  return { schemaVersion: v, events: events, settings: normalizeSettings(settings || {}), unknownEvents: unknown || [] };
 }
 let state = makeState([]);
 const subscribers = [];
 let syncRevision = 1;
 let cachedSyncSizeRev = -1;
 let cachedSyncSize = null;
-function bumpSyncRevision() { syncRevision++; cachedSyncSize = null; }
+function bumpSyncRevision() {
+  if (batchDepth > 0) { batchSyncedChanged = true; return; }
+  syncRevision++;
+  cachedSyncSize = null;
+}
+function getSyncRevision() { return syncRevision; }
 
-function snapshotState() { return cloneDeep(state); }
-function restoreState(snap) { state = snap; cachedCustomCatRef = null; }
+function readStoredPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== "object" || Array.isArray(p)) return {};
+    const out = {};
+    DEVICE_PREF_KEYS.forEach(function (k) {
+      if (p[k] !== undefined) out[k] = p[k];
+    });
+    return out;
+  } catch (e) { return {}; }
+}
+function extractDevicePrefs(settings) {
+  const out = {};
+  const s = settings || {};
+  DEVICE_PREF_KEYS.forEach(function (k) { out[k] = s[k]; });
+  return out;
+}
+function mergePrefsIntoSettings(rawSettings) {
+  const base = (rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings))
+    ? Object.assign({}, rawSettings)
+    : {};
+  const prefs = readStoredPrefs();
+  Object.keys(prefs).forEach(function (k) { base[k] = prefs[k]; });
+  return normalizeSettings(base);
+}
+function savePrefs() {
+  if (batchDepth > 0) { batchDirtyPrefs = true; return true; }
+  if (readOnly) { saveError = true; lastReason = "readonly"; return false; }
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(extractDevicePrefs(state.settings)));
+    saveError = false;
+    lastReason = null;
+    return true;
+  } catch (e) {
+    saveError = true;
+    lastReason = (e && e.name === "QuotaExceededError") ? "quota" : "other";
+    return false;
+  }
+}
+
+function snapshotState() { return { state: cloneDeep(state), highest: highestSchemaVersion }; }
+function restoreState(snap) {
+  if (snap && snap.state && typeof snap.highest === "number") {
+    state = snap.state;
+    highestSchemaVersion = snap.highest;
+  } else {
+    state = snap;
+  }
+  cachedCustomCatRef = null;
+}
 function snapshotSettings() { return cloneDeep(state.settings); }
 function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = null; }
 
@@ -396,9 +506,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       backupRaw(raw); banner = "Dữ liệu cũ bị lỗi, đã sao lưu"; return { __empty: true };
     }
     if (!parsed || typeof parsed !== "object") { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return { __empty:true }; }
-    if (typeof parsed.schemaVersion === "number" && parsed.schemaVersion > SCHEMA_VERSION) {
+    if (typeof parsed.schemaVersion === "number" && parsed.schemaVersion > MAX_READ_SCHEMA_VERSION) {
       banner = "Dữ liệu từ phiên bản mới hơn, đang ở chế độ chỉ đọc"; readOnly = true;
-      const settings = normalizeSettings(parsed.settings);
+      const settings = mergePrefsIntoSettings(parsed.settings);
       const filtered = filterEvents(parsed, settings.customCategories);
       return { schemaVersion: parsed.schemaVersion, events: filtered.events, unknownEvents: filtered.unknown, settings: settings, __readonly: true };
     }
@@ -408,17 +518,22 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       return migrated;
     }
     if (parsed.schemaVersion === undefined) parsed.schemaVersion = SCHEMA_VERSION;
-    if (parsed.schemaVersion !== SCHEMA_VERSION) { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return {__empty:true}; }
+    if (!Number.isInteger(parsed.schemaVersion) || parsed.schemaVersion < SCHEMA_VERSION || parsed.schemaVersion > MAX_READ_SCHEMA_VERSION) {
+      backupRaw(raw); banner = "Dữ liệu cũ bị lỗi, đã sao lưu"; return { __empty: true };
+    }
     if (!Array.isArray(parsed.events)) { backupRaw(raw); banner="Dữ liệu cũ bị lỗi, đã sao lưu"; return {__empty:true}; }
-    const settings = normalizeSettings(parsed.settings);
+    noteSchemaVersion(parsed.schemaVersion);
+    const settings = mergePrefsIntoSettings(parsed.settings);
     const filtered = filterEvents(parsed, settings.customCategories);
     if (filtered.dropped > 0) { backupRaw(raw); banner = "Đã bỏ " + filtered.dropped + " bản ghi không hợp lệ"; }
     else if (filtered.stashed > 0) banner = filtered.stashed + " sự kiện phiên bản này chưa đọc được: tạm không hiển thị, dữ liệu vẫn được giữ nguyên";
-    return { schemaVersion: SCHEMA_VERSION, events: filtered.events, unknownEvents: filtered.unknown, settings: settings };
+    return { schemaVersion: parsed.schemaVersion, events: filtered.events, unknownEvents: filtered.unknown, settings: settings };
   }
 
   function save() {
     if (readOnly) { saveError = true; lastReason = "readonly"; return false; }
+    if (batchDepth > 0) { batchDirtyData = true; saveError = false; lastReason = null; return true; }
+    if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); saveError = false; lastReason = null; return true; }
     catch (e) { saveError = true; lastReason = (e && e.name === "QuotaExceededError") ? "quota" : "other"; return false; }
   }
@@ -426,29 +541,123 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function lastSaveReason() { return lastReason; }
 
   function markUserModified() {
+    if (batchDepth > 0) { batchUserModified = true; return; }
     if (pristineSeed) { pristineSeed = false; setSyncMeta({ pristineSeed: false }); }
   }
 
-  // source: undefined = thay đổi cục bộ; "remote" = áp dụng từ đám mây (sync KHÔNG được đẩy lại);
+  // source: undefined = thay đổi cục bộ; "pref" = chỉ tùy chọn máy; "remote" = áp dụng từ đám mây (sync KHÔNG được đẩy lại);
   // "storage" = tab khác của cùng trình duyệt đã ghi localStorage.
   function notify(source) {
+    if (batchDepth > 0) {
+      if (!batchNeedsNotify) {
+        batchNeedsNotify = true;
+        batchNotifySource = source;
+      } else if (batchNotifySource === "pref" && source !== "pref") {
+        batchNotifySource = source;
+      }
+      return;
+    }
     subscribers.forEach(function (fn) { try { fn(state, source); } catch (e) {} });
   }
 
+  function batch(fn) {
+    if (typeof fn !== "function") return null;
+    if (batchDepth > 0) {
+      const innerSnap = snapshotState();
+      const savedFlags = [batchDirtyData, batchDirtyPrefs, batchSyncedChanged, batchUserModified, batchNotifySource, batchNeedsNotify];
+      batchDepth++;
+      try {
+        return fn();
+      } catch (err) {
+        restoreState(innerSnap);
+        batchDirtyData = savedFlags[0];
+        batchDirtyPrefs = savedFlags[1];
+        batchSyncedChanged = savedFlags[2];
+        batchUserModified = savedFlags[3];
+        batchNotifySource = savedFlags[4];
+        batchNeedsNotify = savedFlags[5];
+        throw err;
+      } finally {
+        batchDepth--;
+      }
+    }
+    const snap = snapshotState();
+    const prevDirtyData = batchDirtyData;
+    const prevDirtyPrefs = batchDirtyPrefs;
+    const prevSyncedChanged = batchSyncedChanged;
+    const prevUserModified = batchUserModified;
+    const prevNotifySource = batchNotifySource;
+    const prevNeedsNotify = batchNeedsNotify;
+    batchDirtyData = false;
+    batchDirtyPrefs = false;
+    batchSyncedChanged = false;
+    batchUserModified = false;
+    batchNotifySource = null;
+    batchNeedsNotify = false;
+    batchDepth = 1;
+    let result;
+    try {
+      result = fn();
+    } catch (err) {
+      batchDepth = 0;
+      batchDirtyData = prevDirtyData;
+      batchDirtyPrefs = prevDirtyPrefs;
+      batchSyncedChanged = prevSyncedChanged;
+      batchUserModified = prevUserModified;
+      batchNotifySource = prevNotifySource;
+      batchNeedsNotify = prevNeedsNotify;
+      restoreState(snap);
+      throw err;
+    }
+    batchDepth = 0;
+    const dirtyData = batchDirtyData;
+    const dirtyPrefs = batchDirtyPrefs;
+    const syncedChanged = batchSyncedChanged;
+    const userModified = batchUserModified;
+    const notifySource = batchNotifySource;
+    const needsNotify = batchNeedsNotify;
+    batchDirtyData = prevDirtyData;
+    batchDirtyPrefs = prevDirtyPrefs;
+    batchSyncedChanged = prevSyncedChanged;
+    batchUserModified = prevUserModified;
+    batchNotifySource = prevNotifySource;
+    batchNeedsNotify = prevNeedsNotify;
+
+    if (dirtyData) {
+      if (!save()) {
+        restoreState(snap);
+        return null;
+      }
+      if (dirtyPrefs) savePrefs();
+      if (syncedChanged) bumpSyncRevision();
+      if (userModified) markUserModified();
+      if (needsNotify) notify(notifySource);
+    } else if (dirtyPrefs) {
+      savePrefs();
+      if (needsNotify) notify(notifySource);
+    } else if (needsNotify) {
+      notify(notifySource);
+    }
+    return result;
+  }
+
   function init() {
+    highestSchemaVersion = SCHEMA_VERSION;
+    readOnly = false;
     const loaded = load();
     if (loaded && loaded.__seed) {
-      state = makeState([]);
+      state = makeState([], readStoredPrefs());
       seedSampleEvents(); save();
       pristineSeed = true; setSyncMeta({ pristineSeed: true });
     } else if (loaded && loaded.__empty) {
-      state = makeState([]);
+      state = makeState([], readStoredPrefs());
     } else if (loaded) {
+      if (!loaded.__readonly) noteSchemaVersion(loaded.schemaVersion);
       state = makeState(loaded.events || [], loaded.settings, loaded.unknownEvents, loaded.schemaVersion);
       if (loaded.__readonly) readOnly = true;
       pristineSeed = readSyncMeta().pristineSeed;
     } else {
-      state = makeState([]);
+      state = makeState([], readStoredPrefs());
       seedSampleEvents(); save();
       pristineSeed = true; setSyncMeta({ pristineSeed: true });
     }
@@ -493,7 +702,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (r.until != null && r.until !== "") {
       var ud = Cal.date.parseISODate(r.until);
       var bd = Cal.date.parseISODate(baseDate);
-      if (!ud || !bd || ud.getTime() < bd.getTime()) return false;
+      if (!ud || !bd || r.until < baseDate) return false;
     }
     if (r.byWeekdays !== undefined) {
       if (!Array.isArray(r.byWeekdays)) return false;
@@ -506,6 +715,15 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       if (!Array.isArray(r.exdates)) return false;
       var validExdates = r.exdates.filter(function (s) { return typeof s === "string" && Cal.date.parseISODate(s) !== null; });
       if (validExdates.length !== r.exdates.length) return false;
+    }
+    if (r.calendar !== undefined) {
+      if (r.calendar !== "gregorian" && r.calendar !== "lunar") return false;
+    }
+    if (r.doneDates !== undefined) {
+      if (!Array.isArray(r.doneDates)) return false;
+      for (var j = 0; j < r.doneDates.length; j++) {
+        if (typeof r.doneDates[j] !== "string" || Cal.date.parseISODate(r.doneDates[j]) === null) return false;
+      }
     }
     return true;
   }
@@ -527,8 +745,8 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     let isMultiDay = false;
     if (e.endDate != null && e.endDate !== "") {
       const endD = Cal.date.parseISODate(e.endDate);
-      if (!endD || endD.getTime() < startD.getTime()) return false;
-      isMultiDay = endD.getTime() > startD.getTime();
+      if (!endD || e.endDate < e.date) return false;
+      isMultiDay = e.endDate > e.date;
     }
     if (Cal.date.parseTime(e.start) === null) return false;
     if (Cal.date.parseTime(e.end) === null) return false;
@@ -542,6 +760,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       if (typeof e.taskId !== "string" || e.taskId.trim().length === 0 || e.taskId.length > 64) return false;
     }
     if (e.completed !== undefined && typeof e.completed !== "boolean") return false;
+    if (e.reminderMin !== undefined && e.reminderMin !== null) {
+      if (!Number.isInteger(e.reminderMin) || e.reminderMin < 0 || e.reminderMin > 10080) return false;
+    }
     if (!validateRecurrence(e.recurrence, e.date)) return false;
     return true;
   }
@@ -557,6 +778,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   const SAFE_STEPS = 2000;
 
   function expandEventInRange(ev, startISO, endISO) {
+    if (Cal.recurrence && typeof Cal.recurrence.expandEventInRange === "function") {
+      return Cal.recurrence.expandEventInRange(ev, startISO, endISO);
+    }
     if (!ev.recurrence) {
       if (ev.endDate && ev.endDate > ev.date) {
         if (ev.endDate < startISO || ev.date > endISO) return [];
@@ -591,6 +815,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       return (ev.date >= startISO && ev.date <= endISO) ? [ev] : [];
     }
     const r = ev.recurrence;
+    if (r.calendar === "lunar") return [];
     const out = [];
     const exdates = {};
     if (Array.isArray(r.exdates)) {
@@ -673,17 +898,33 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     return eventsInRange(iso, iso);
   }
 
+  const TITLE_COLLATOR = (typeof Intl !== "undefined" && typeof Intl.Collator === "function") ? new Intl.Collator() : null;
+
   function eventsInRange(startISO, endISO) {
     const out = [];
-    state.events.forEach(function (ev) {
-      const expanded = expandEventInRange(ev, startISO, endISO);
-      for (let i = 0; i < expanded.length; i++) { out.push(expanded[i]); }
-    });
+    const evs = state.events;
+    const rec = Cal.recurrence && typeof Cal.recurrence.expandEventInRange === "function" ? Cal.recurrence.expandEventInRange : null;
+    if (rec) {
+      for (let j = 0; j < evs.length; j++) {
+        const ev = evs[j];
+        if (!ev.recurrence && !(ev.endDate && ev.endDate > ev.date)) {
+          if (ev.date >= startISO && ev.date <= endISO) out.push(ev);
+        } else {
+          rec(ev, startISO, endISO, out);
+        }
+      }
+    } else {
+      for (let j = 0; j < evs.length; j++) {
+        const expanded = expandEventInRange(evs[j], startISO, endISO);
+        for (let i = 0; i < expanded.length; i++) { out.push(expanded[i]); }
+      }
+    }
     out.sort(function (a, b) {
       if (a.date !== b.date) return a.date < b.date ? -1 : 1;
       if (a.start !== b.start) return a.start < b.start ? -1 : 1;
       if (a.end !== b.end) return a.end < b.end ? -1 : 1;
-      return a.title.localeCompare(b.title);
+      if (a.title === b.title) return 0;
+      return TITLE_COLLATOR ? TITLE_COLLATOR.compare(a.title, b.title) : (a.title < b.title ? -1 : 1);
     });
     return out;
   }
@@ -744,8 +985,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function createEvent(data) {
     if (readOnly) { saveError = true; lastReason = "readonly"; return null; }
     let rec = data.recurrence !== undefined ? data.recurrence : null;
-    if (rec && Array.isArray(rec.byWeekdays)) {
-      rec = Object.assign({}, rec, { byWeekdays: rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; }) });
+    if (rec && typeof rec === "object") {
+      rec = Object.assign({}, rec);
+      if (Array.isArray(rec.byWeekdays)) {
+        rec.byWeekdays = rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; });
+      }
+      normalizeRecurrenceDoneDates(rec);
     }
     const isAllDay = data.allDay === true;
     const endDate = (data.endDate && data.endDate !== data.date) ? data.endDate : null;
@@ -767,6 +1012,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       ev.taskId = typeof data.taskId === "string" ? data.taskId.trim() : data.taskId;
     }
     if (data.completed !== undefined) ev.completed = data.completed;
+    if (data.reminderMin !== undefined) ev.reminderMin = data.reminderMin;
     if (!validateEvent(ev)) return null;
     const snap = snapshotState();
     state.events.push(ev);
@@ -802,10 +1048,15 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       else copy.taskId = typeof data.taskId === "string" ? data.taskId.trim() : data.taskId;
     }
     if (data.completed !== undefined) copy.completed = data.completed;
+    if (data.reminderMin !== undefined) copy.reminderMin = data.reminderMin;
     if (data.recurrence !== undefined) {
       let rec = data.recurrence;
-      if (rec && Array.isArray(rec.byWeekdays)) {
-        rec = Object.assign({}, rec, { byWeekdays: rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; }) });
+      if (rec && typeof rec === "object") {
+        rec = Object.assign({}, rec);
+        if (Array.isArray(rec.byWeekdays)) {
+          rec.byWeekdays = rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; });
+        }
+        normalizeRecurrenceDoneDates(rec);
       }
       copy.recurrence = rec;
     }
@@ -870,8 +1121,11 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   // Số buổi chuỗi đã sinh TRƯỚC occDate (tính cả buổi bị loại trừ); -1 nếu occDate không phải buổi thật.
   // Cùng quy tắc với expandEventInRange nhưng tính thẳng, so ngày bằng chuỗi ISO nên không lệch ở vùng đổi giờ lúc nửa đêm.
   function occurrenceIndex(master, occDate) {
+    if (Cal.recurrence && typeof Cal.recurrence.occurrenceIndex === "function") {
+      return Cal.recurrence.occurrenceIndex(master, occDate);
+    }
     const r = master && master.recurrence;
-    if (!r) return -1;
+    if (!r || r.calendar === "lunar") return -1;
     const base = Cal.date.parseISODate(master.date);
     const occ = Cal.date.parseISODate(occDate);
     if (!base || !occ || occDate < master.date) return -1;
@@ -923,6 +1177,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (patch.categoryId !== undefined) copy.categoryId = patch.categoryId;
     if (patch.description !== undefined) copy.description = String(patch.description);
     if (patch.completed !== undefined) copy.completed = patch.completed;
+    if (patch.reminderMin !== undefined) copy.reminderMin = patch.reminderMin;
     if (patch.taskId !== undefined) {
       if (patch.taskId === null || patch.taskId === "") delete copy.taskId;
       else copy.taskId = typeof patch.taskId === "string" ? patch.taskId.trim() : patch.taskId;
@@ -937,7 +1192,11 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (idx === -1) return null;
     const master = state.events[idx];
     if (occurrenceIndex(master, occDate) === -1) return null;
-    const single = copyAtOccurrence(master, occDate, (patch && typeof patch === "object") ? patch : {});
+    const p = (patch && typeof patch === "object") ? patch : {};
+    const single = copyAtOccurrence(master, occDate, p);
+    if (p.completed === undefined && Array.isArray(master.recurrence.doneDates) && master.recurrence.doneDates.indexOf(occDate) !== -1) {
+      single.completed = true;
+    }
     const now = Date.now();
     single.id = genId("ev");
     single.recurrence = null;
@@ -946,6 +1205,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (!validateEvent(single)) return null;
     const nextMaster = cloneDeep(master);
     nextMaster.recurrence.exdates = (Array.isArray(nextMaster.recurrence.exdates) ? nextMaster.recurrence.exdates : []).concat(occDate);
+    if (Array.isArray(nextMaster.recurrence.doneDates)) {
+      nextMaster.recurrence.doneDates = nextMaster.recurrence.doneDates.filter(function (d) { return d !== occDate; });
+    }
     nextMaster.updatedAt = nextStamp(master.updatedAt);
     const snap = snapshotState();
     state.events[idx] = nextMaster;
@@ -967,6 +1229,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       const shift = usesWeekdays(rec) ? 0 : daysBetweenISO(occDate, newDate);
       rec.exdates = old.exdates.filter(function (d) { return d >= occDate; })
         .map(function (d) { return shift ? shiftISO(d, shift) : d; });
+    }
+    delete rec.doneDates;
+    if (Array.isArray(old.doneDates)) {
+      const shiftDone = usesWeekdays(rec) ? 0 : daysBetweenISO(occDate, newDate);
+      rec.doneDates = dedupeSortedISOs(old.doneDates.filter(function (d) { return d >= occDate; })
+        .map(function (d) { return shiftDone ? shiftISO(d, shiftDone) : d; }));
     }
     return rec;
   }
@@ -994,6 +1262,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       before.recurrence.until = shiftISO(occDate, -1);
       delete before.recurrence.count;
       if (Array.isArray(before.recurrence.exdates)) before.recurrence.exdates = before.recurrence.exdates.filter(function (d) { return d < occDate; });
+      if (Array.isArray(before.recurrence.doneDates)) before.recurrence.doneDates = before.recurrence.doneDates.filter(function (d) { return d < occDate; });
       before.updatedAt = nextStamp(master.updatedAt);
       if (!validateEvent(before)) return null;
     }
@@ -1019,32 +1288,85 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   }
 
   function setSidebarCollapsed(v) {
-    if (readOnly) { saveError = true; lastReason = "readonly"; return; }
-    const snap = snapshotSettings();
     state.settings.sidebarCollapsed = !!v;
-    if (!save()) { restoreSettings(snap); return; }
-    notify();
+    savePrefs();
+    notify("pref");
+  }
+
+  function sameStringArray(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
+  function applyDevicePrefsPatch(target, partial) {
+    let touched = false;
+    if (partial.sidebarCollapsed !== undefined) { target.sidebarCollapsed = !!partial.sidebarCollapsed; touched = true; }
+    if (partial.view !== undefined) {
+      if (VALID_VIEWS.indexOf(partial.view) !== -1) target.view = partial.view;
+      touched = true;
+    }
+    if (partial.theme !== undefined) {
+      if (partial.theme === "dark" || partial.theme === "light") target.theme = partial.theme;
+      touched = true;
+    }
+    if (partial.hourHeight !== undefined) {
+      if (typeof partial.hourHeight === "number" && isFinite(partial.hourHeight)) {
+        target.hourHeight = Math.max(36, Math.min(84, Math.round(partial.hourHeight)));
+      }
+      touched = true;
+    }
+    if (partial.showLunar !== undefined) {
+      if (typeof partial.showLunar === "boolean") target.showLunar = partial.showLunar;
+      touched = true;
+    }
+    if (partial.soundSfx !== undefined) {
+      if (typeof partial.soundSfx === "boolean") target.soundSfx = partial.soundSfx;
+      touched = true;
+    }
+    if (partial.seasonMode !== undefined) {
+      if (VALID_SEASONS.indexOf(partial.seasonMode) !== -1) target.seasonMode = partial.seasonMode;
+      touched = true;
+    }
+    if (partial.pixelScene !== undefined) {
+      if (VALID_PIXEL_SCENES.indexOf(partial.pixelScene) !== -1) target.pixelScene = partial.pixelScene;
+      touched = true;
+    }
+    if (partial.pixelCustomBgId !== undefined) {
+      target.pixelCustomBgId = (typeof partial.pixelCustomBgId === "string" && partial.pixelCustomBgId.trim()) ? partial.pixelCustomBgId.trim().slice(0, 80) : null;
+      touched = true;
+    }
+    return touched;
   }
 
   function setSettings(partial) {
-    if (readOnly) { saveError = true; lastReason = "readonly"; return; }
     if (!partial || typeof partial !== "object") partial = {};
+    const nextHidden = partial.hiddenCategories !== undefined
+      ? (Array.isArray(partial.hiddenCategories) ? partial.hiddenCategories.slice() : state.settings.hiddenCategories)
+      : null;
+    const hiddenChanged = nextHidden !== null && !sameStringArray(state.settings.hiddenCategories || [], nextHidden);
+    const hasUserDataPatch = partial.customCategories !== undefined ||
+      partial.habits !== undefined ||
+      partial.habitLogs !== undefined ||
+      partial.tasks !== undefined ||
+      partial.countdowns !== undefined ||
+      partial.focusMinutesByDate !== undefined;
+    const syncedTouched = hiddenChanged || hasUserDataPatch;
+
+    if (!syncedTouched) {
+      applyDevicePrefsPatch(state.settings, partial);
+      savePrefs();
+      notify("pref");
+      return;
+    }
+
+    if (readOnly) { saveError = true; lastReason = "readonly"; return; }
     const snap = snapshotSettings();
     let userDataChanged = false;
-    if (partial.hiddenCategories !== undefined) state.settings.hiddenCategories = Array.isArray(partial.hiddenCategories) ? partial.hiddenCategories.slice() : state.settings.hiddenCategories;
-    if (partial.sidebarCollapsed !== undefined) state.settings.sidebarCollapsed = !!partial.sidebarCollapsed;
-    if (partial.view !== undefined && VALID_VIEWS.indexOf(partial.view) !== -1) state.settings.view = partial.view;
-    if (partial.theme !== undefined && (partial.theme === "dark" || partial.theme === "light")) state.settings.theme = partial.theme;
-    if (partial.hourHeight !== undefined && typeof partial.hourHeight === "number" && isFinite(partial.hourHeight)) {
-      state.settings.hourHeight = Math.max(36, Math.min(84, Math.round(partial.hourHeight)));
-    }
-    if (partial.showLunar !== undefined && typeof partial.showLunar === "boolean") state.settings.showLunar = partial.showLunar;
-    if (partial.soundSfx !== undefined && typeof partial.soundSfx === "boolean") state.settings.soundSfx = partial.soundSfx;
-    if (partial.seasonMode !== undefined && VALID_SEASONS.indexOf(partial.seasonMode) !== -1) state.settings.seasonMode = partial.seasonMode;
-    if (partial.pixelScene !== undefined && VALID_PIXEL_SCENES.indexOf(partial.pixelScene) !== -1) state.settings.pixelScene = partial.pixelScene;
-    if (partial.pixelCustomBgId !== undefined) {
-      state.settings.pixelCustomBgId = (typeof partial.pixelCustomBgId === "string" && partial.pixelCustomBgId.trim()) ? partial.pixelCustomBgId.trim().slice(0, 80) : null;
-    }
+    if (nextHidden !== null) state.settings.hiddenCategories = nextHidden;
+    const prefTouched = applyDevicePrefsPatch(state.settings, partial);
     if (partial.customCategories !== undefined) { state.settings.customCategories = normalizeCustomCategories(partial.customCategories); userDataChanged = true; }
     if (partial.habits !== undefined) {
       state.settings.habits = normalizeHabits(partial.habits);
@@ -1056,7 +1378,8 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (partial.countdowns !== undefined) { state.settings.countdowns = normalizeCountdowns(partial.countdowns); userDataChanged = true; }
     if (partial.focusMinutesByDate !== undefined) { state.settings.focusMinutesByDate = normalizeFocusMinutes(partial.focusMinutesByDate); userDataChanged = true; }
     if (!save()) { restoreSettings(snap); return; }
-    if (userDataChanged || partial.hiddenCategories !== undefined) bumpSyncRevision();
+    if (prefTouched) savePrefs();
+    bumpSyncRevision();
     if (userDataChanged) markUserModified();
     notify();
   }
@@ -1351,8 +1674,12 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     }
     const categoryId = getCategories().some(function (c) { return c.id === task.categoryId; }) ? task.categoryId : "personal";
     let rec = opts.recurrence !== undefined ? opts.recurrence : null;
-    if (rec && Array.isArray(rec.byWeekdays)) {
-      rec = Object.assign({}, rec, { byWeekdays: rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; }) });
+    if (rec && typeof rec === "object") {
+      rec = Object.assign({}, rec);
+      if (Array.isArray(rec.byWeekdays)) {
+        rec.byWeekdays = rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; });
+      }
+      normalizeRecurrenceDoneDates(rec);
     }
     const isAllDay = opts.allDay === true;
     const endDate = (opts.endDate && opts.endDate !== opts.date) ? opts.endDate : null;
@@ -1372,6 +1699,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     };
     if (isAllDay) ev.allDay = true;
     if (endDate) ev.endDate = endDate;
+    if (opts.reminderMin !== undefined) ev.reminderMin = opts.reminderMin;
     if (!validateEvent(ev)) {
       restoreState(snap);
       return null;
@@ -1391,12 +1719,28 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     notify();
     return { task: Object.assign({}, task), event: Object.assign({}, ev) };
   }
-  function toggleEventCompleted(eventId) {
+  function toggleEventCompleted(eventId, occDate) {
     if (readOnly) { saveError = true; lastReason = "readonly"; return null; }
     const ev = state.events.find(function (e) { return e.id === eventId; });
     if (!ev) return null;
+    if (ev.recurrence && occDate !== undefined && occDate !== null && occDate !== "") {
+      if (!isValidISODate(occDate)) return null;
+      const snap = snapshotState();
+      const now = nextStamp(ev.updatedAt);
+      const cur = Array.isArray(ev.recurrence.doneDates) ? ev.recurrence.doneDates.slice() : [];
+      const idx = cur.indexOf(occDate);
+      if (idx !== -1) cur.splice(idx, 1);
+      else cur.push(occDate);
+      ev.recurrence.doneDates = dedupeSortedISOs(cur);
+      ev.updatedAt = now;
+      if (!save()) { restoreState(snap); return null; }
+      bumpSyncRevision();
+      markUserModified();
+      notify();
+      return cloneDeep(ev);
+    }
     const snap = snapshotState();
-    const now = Date.now();
+    const now = nextStamp(ev.updatedAt);
     ev.completed = !ev.completed;
     ev.updatedAt = now;
     if (ev.taskId && Array.isArray(state.settings.tasks)) {
@@ -1497,11 +1841,13 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function reload() {
     const loaded = load();
     if (loaded && !loaded.__seed && !loaded.__empty) {
-      state = makeState(loaded.events || [], loaded.settings, loaded.unknownEvents, loaded.schemaVersion);
+      if (!loaded.__readonly) noteSchemaVersion(loaded.schemaVersion);
+      const ver = loaded.__readonly ? loaded.schemaVersion : Math.max(loaded.schemaVersion || SCHEMA_VERSION, highestSchemaVersion);
+      state = makeState(loaded.events || [], loaded.settings, loaded.unknownEvents, ver);
       if (loaded.__readonly) readOnly = true;
       else readOnly = false;
     } else if (loaded && loaded.__empty) {
-      state = makeState([]);
+      state = makeState([], readStoredPrefs());
       readOnly = false;
     }
     cachedCustomCatRef = null;
@@ -1623,9 +1969,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     let out = Object.assign({}, data);
     if (!out.schemaVersion) out.schemaVersion = 1;
     backupRaw(JSON.stringify(data));
-    out.schemaVersion = SCHEMA_VERSION;
+    out.schemaVersion = effectiveSchemaVersion();
     if (!Array.isArray(out.events)) out.events = [];
-    out.settings = normalizeSettings(out.settings); // danh mục phải có trước khi xét sự kiện
+    out.settings = mergePrefsIntoSettings(out.settings); // danh mục phải có trước khi xét sự kiện
     const filtered = filterEvents(out, out.settings.customCategories);
     out.events = filtered.events;
     out.unknownEvents = filtered.unknown;
@@ -1685,7 +2031,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     }
     for (let i = 0; i < state.unknownEvents.length; i++) events.push(state.unknownEvents[i]);
     return {
-      schemaVersion: SCHEMA_VERSION,
+      schemaVersion: effectiveSchemaVersion(),
       events: events,
       settings: {
         hiddenCategories: state.settings.hiddenCategories || [],
@@ -1718,6 +2064,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (!ev || !ev.recurrence) return false;
     const rec = ev.recurrence;
     if (rec.until && rec.until <= cutoffISO) return false;
+    if (rec.calendar === "lunar") return true;
     const nextDay = Cal.date.toISODate(Cal.date.addDays(Cal.date.parseISODate(cutoffISO), 1));
     if (!rec.count) {
       // Unbounded or until > cutoffISO -> still has future occurrences
@@ -1836,7 +2183,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
 
     const beforePayload = getSyncPayload();
     const afterPayload = {
-      schemaVersion: SCHEMA_VERSION,
+      schemaVersion: effectiveSchemaVersion(),
       events: nextEvents.concat(state.unknownEvents),
       settings: {
         hiddenCategories: (state.settings.hiddenCategories || []).slice(),
@@ -2055,9 +2402,13 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (!remote || typeof remote !== "object" || !Array.isArray(remote.events)) return { applied: false, reason: "invalid" };
     if (remote.schemaVersion !== undefined) {
       if (!Number.isInteger(remote.schemaVersion) || remote.schemaVersion < 1) return { applied: false, reason: "invalid" };
-      if (remote.schemaVersion > SCHEMA_VERSION) return { applied: false, reason: "too_new" };
+      if (remote.schemaVersion > MAX_READ_SCHEMA_VERSION) return { applied: false, reason: "too_new" };
     }
     const snap = snapshotState();
+    if (Number.isInteger(remote.schemaVersion)) {
+      noteSchemaVersion(remote.schemaVersion);
+      if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
+    }
     const rs = (remote.settings && typeof remote.settings === "object") ? remote.settings : {};
     if (rs.customCategories !== undefined) {
       state.settings.customCategories = normalizeCustomCategories(rs.customCategories);
@@ -2092,6 +2443,10 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     try { p = JSON.parse(localStorage.getItem(key)); } catch (e) { return false; }
     if (!p || typeof p !== "object" || !Array.isArray(p.events)) return false;
     const snap = snapshotState();
+    if (Number.isInteger(p.schemaVersion) && p.schemaVersion >= SCHEMA_VERSION && p.schemaVersion <= MAX_READ_SCHEMA_VERSION) {
+      noteSchemaVersion(p.schemaVersion);
+    }
+    if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
     const ps = (p.settings && typeof p.settings === "object") ? p.settings : {};
     state.settings.customCategories = normalizeCustomCategories(ps.customCategories);
     cachedCustomCatRef = null;
@@ -2132,8 +2487,9 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function readBackupFile(obj) {
     const file = Array.isArray(obj) ? { events: obj } : obj;
     if (!file || typeof file !== "object" || !Array.isArray(file.events)) return { reason: "invalid" };
-    if (typeof file.schemaVersion === "number" && file.schemaVersion > SCHEMA_VERSION) return { reason: "too_new" };
-    return { reason: null, file: file, settings: (file.settings && typeof file.settings === "object") ? file.settings : {} };
+    if (typeof file.schemaVersion === "number" && file.schemaVersion > MAX_READ_SCHEMA_VERSION) return { reason: "too_new" };
+    const schemaVersion = (Number.isInteger(file.schemaVersion) && file.schemaVersion >= SCHEMA_VERSION && file.schemaVersion <= MAX_READ_SCHEMA_VERSION) ? file.schemaVersion : null;
+    return { reason: null, file: file, schemaVersion: schemaVersion, settings: (file.settings && typeof file.settings === "object") ? file.settings : {} };
   }
   // Đếm trước khi nhập, không đổi gì. reason: null | "readonly" | "invalid" | "too_new".
   // valid tính cả bản trùng id; unknown = bản ghi sẽ được cất riêng, không hiển thị.
@@ -2181,6 +2537,10 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     if (backup) result.backupKey = backup.key;
     if (replace && !backup) { saveError = true; lastReason = "quota"; return fail("backup"); }
     const snap = snapshotState();
+    if (read.schemaVersion) {
+      noteSchemaVersion(read.schemaVersion);
+      if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
+    }
     const abort = function (reason) {
       restoreState(snap);
       discardBackup(backup); // dữ liệu không đổi nên bản vừa tạo là thừa; trả lại các bản cũ đã nhường chỗ cho nó
@@ -2429,11 +2789,13 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     importBackup: importBackup,
     previewBackup: previewBackup,
     undoPoint: undoPoint,
+    batch: batch,
     validateEvent: validateEvent,
     migrate: migrate,
     reload: reload,
     applyRemoteState: applyRemoteState,
     getSyncPayload: getSyncPayload,
+    getSyncRevision: getSyncRevision,
     getSyncPayloadSize: getSyncPayloadSize,
     getStorageMeterStatus: getStorageMeterStatus,
     previewPurgeBefore: previewPurgeBefore,
