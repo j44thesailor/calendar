@@ -145,9 +145,15 @@
   function convertSolar2Lunar(dd, mm, yy, timeZone) {
     const dayNumber = jdFromDate(dd, mm, yy);
     const k = INT((dayNumber - 2415021.076998695) / 29.530588853);
-    let monthStart = getNewMoonDay(k + 1, timeZone);
-    if (monthStart > dayNumber) {
-      monthStart = getNewMoonDay(k, timeZone);
+    let mK = k + 1;
+    let monthStart = getNewMoonDay(mK, timeZone);
+    while (monthStart > dayNumber) {
+      mK -= 1;
+      monthStart = getNewMoonDay(mK, timeZone);
+    }
+    while (getNewMoonDay(mK + 1, timeZone) <= dayNumber) {
+      mK += 1;
+      monthStart = getNewMoonDay(mK, timeZone);
     }
     let a11 = getLunarMonth11(yy, timeZone);
     let b11 = a11;

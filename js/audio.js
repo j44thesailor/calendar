@@ -31,6 +31,8 @@
 
   const RAMP_SEC = 0.08;
   const STOP_CLEANUP_MS = 110;
+  const IDLE_SUSPEND_MS = 3000;
+  const YOUTUBE_ORIGIN = "https://www.youtube-nocookie.com";
 
   let masterEnabled = false;
   const volumes = {
@@ -43,11 +45,14 @@
   let graph = null;
   let crackleTimer = null;
   let stopTimer = null;
+  let suspendTimer = null;
+  let activeSfxCount = 0;
   let generation = 0;
+  const audioListeners = [];
 
   // Cached decoded real AudioBuffers per channel (loaded once per session)
   const decodedAmbient = { rain: null, campfire: null, brown: null };
-  const loadingAmbient = { rain: false, campfire: false, brown: false };
+  const loadingAmbientPromises = { rain: null, campfire: null, brown: null };
 
   // Background Music state (independent of ambient soundscape so user can mix freely!)
   const musicState = {
@@ -63,6 +68,73 @@
   let musicAudioEl = null;
   let youtubeIframeEl = null;
   let youtubeCurrentEmbedId = null;
+  let youtubeIframeLoaded = false;
+  let youtubePendingCommands = [];
+  let youtubeLoadHandler = null;
+
+  function notifyAudioListeners() {
+    if (audioListeners.length === 0) return;
+    const snap = audioListeners.slice();
+    for (let i = 0; i < snap.length; i++) {
+      try { snap[i](); } catch (e) {}
+    }
+  }
+
+  function subscribe(fn) {
+    if (typeof fn !== "function") return function () {};
+    audioListeners.push(fn);
+    return function unsubscribe() {
+      const idx = audioListeners.indexOf(fn);
+      if (idx !== -1) audioListeners.splice(idx, 1);
+    };
+  }
+
+  function isAmbientAudible() {
+    return masterEnabled && (volumes.rain > 0 || volumes.campfire > 0 || volumes.brown > 0);
+  }
+
+  function isContextActive() {
+    return isAmbientAudible() || activeSfxCount > 0;
+  }
+
+  function cancelIdleSuspend() {
+    if (suspendTimer !== null) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
+  }
+
+  function scheduleIdleSuspend() {
+    if (!ctx || typeof ctx.suspend !== "function") return;
+    if (isContextActive()) return;
+    if (suspendTimer !== null) return;
+    suspendTimer = setTimeout(function () {
+      suspendTimer = null;
+      if (!ctx || isContextActive()) return;
+      if (ctx.state === "closed" || ctx.state === "suspended") return;
+      try {
+        const p = ctx.suspend();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      } catch (e) {}
+    }, IDLE_SUSPEND_MS);
+  }
+
+  function updateIdleSuspend() {
+    if (isContextActive()) {
+      cancelIdleSuspend();
+    } else {
+      scheduleIdleSuspend();
+    }
+  }
+
+  function resumeContextIfNeeded() {
+    if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") {
+      try {
+        const p = ctx.resume();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      } catch (e) {}
+    }
+  }
 
   function getAudioCtor() {
     if (typeof window === "undefined") return null;
@@ -134,11 +206,10 @@
     const len = data.length;
     if (fadeSamples <= 0 || fadeSamples * 2 >= len) return;
     for (let i = 0; i < fadeSamples; i++) {
-      const t = i / fadeSamples;
-      const head = data[i];
+      const w = 0.5 * (1 - Math.cos((Math.PI * (i + 1)) / (fadeSamples + 1)));
       const tail = data[len - fadeSamples + i];
-      data[i] = head * t + tail * (1 - t);
-      data[len - fadeSamples + i] = tail * (1 - t) + head * t;
+      const headMirror = data[fadeSamples - 1 - i];
+      data[len - fadeSamples + i] = tail * (1 - w) + headMirror * w;
     }
   }
 
@@ -320,8 +391,8 @@
     }, delayMs);
   }
 
-  function swapChannelToRealBuffer(channel, buffer, activeGen) {
-    if (!masterEnabled || activeGen !== generation || !ctx || !graph || !graph[channel] || !buffer) return;
+  function swapChannelToRealBuffer(channel, buffer) {
+    if (!masterEnabled || !ctx || !graph || !graph[channel] || graph[channel].usingReal || !buffer) return;
     try {
       const ch = graph[channel];
       const now = ctx.currentTime;
@@ -355,18 +426,19 @@
     } catch (e) {}
   }
 
-  function loadAndUpgradeAmbientChannel(audioCtx, channel, activeGen) {
+  function loadAndUpgradeAmbientChannel(audioCtx, channel) {
     if (decodedAmbient[channel]) {
-      swapChannelToRealBuffer(channel, decodedAmbient[channel], activeGen);
+      if (ctx === audioCtx) {
+        swapChannelToRealBuffer(channel, decodedAmbient[channel]);
+      }
       return;
     }
-    if (loadingAmbient[channel]) return;
+    if (loadingAmbientPromises[channel]) return;
     if (typeof fetch !== "function" || typeof audioCtx.decodeAudioData !== "function") return;
     const url = AMBIENT_URLS[channel];
     if (!url) return;
 
-    loadingAmbient[channel] = true;
-    fetch(url)
+    const reqPromise = fetch(url)
       .then(function (resp) {
         if (!resp || !resp.ok) throw new Error("audio-fetch-failed");
         return resp.arrayBuffer();
@@ -375,15 +447,33 @@
         return audioCtx.decodeAudioData(arrBuf);
       })
       .then(function (decoded) {
-        loadingAmbient[channel] = false;
+        if (loadingAmbientPromises[channel] === reqPromise) {
+          loadingAmbientPromises[channel] = null;
+        }
         if (!decoded) return;
         decodedAmbient[channel] = decoded;
-        swapChannelToRealBuffer(channel, decoded, activeGen);
+        if (ctx === audioCtx && masterEnabled && graph && graph[channel] && !graph[channel].usingReal) {
+          swapChannelToRealBuffer(channel, decoded);
+        }
       })
       .catch(function () {
-        loadingAmbient[channel] = false;
+        if (loadingAmbientPromises[channel] === reqPromise) {
+          loadingAmbientPromises[channel] = null;
+        }
         // Procedural fallback continues seamlessly
       });
+    loadingAmbientPromises[channel] = reqPromise;
+  }
+
+  function upgradePendingAmbientChannels(audioCtx) {
+    if (!masterEnabled || !graph || ctx !== audioCtx) return;
+    const channels = ["rain", "campfire", "brown"];
+    for (let i = 0; i < channels.length; i++) {
+      const ch = channels[i];
+      if (graph[ch] && !graph[ch].usingReal) {
+        loadAndUpgradeAmbientChannel(audioCtx, ch);
+      }
+    }
   }
 
   function buildGraph(audioCtx, activeGen) {
@@ -524,14 +614,6 @@
       brown: brownObj
     };
 
-    // Kick off async upgrade to real studio recordings (non-blocking)
-    setTimeout(function () {
-      if (!masterEnabled || activeGen !== generation) return;
-      if (!rainObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "rain", activeGen);
-      if (!campfireObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "campfire", activeGen);
-      if (!brownObj.usingReal) loadAndUpgradeAmbientChannel(audioCtx, "brown", activeGen);
-    }, 0);
-
     return built;
   }
 
@@ -560,8 +642,10 @@
     }
 
     if (masterEnabled) {
+      cancelIdleSuspend();
       const audioCtx = ensureContext();
       if (!audioCtx) {
+        notifyAudioListeners();
         return getState();
       }
       if (!graph) {
@@ -569,8 +653,10 @@
       } else {
         applyChannelGains();
       }
+      upgradePendingAmbientChannels(audioCtx);
       rampGain(graph.masterGain.gain, 1.0, RAMP_SEC);
       scheduleCrackle(activeGen);
+      updateIdleSuspend();
     } else {
       if (crackleTimer !== null) {
         clearTimeout(crackleTimer);
@@ -587,8 +673,10 @@
       } else {
         teardownGraph();
       }
+      updateIdleSuspend();
     }
 
+    notifyAudioListeners();
     return getState();
   }
 
@@ -606,6 +694,11 @@
     }
     volumes[channel] = clamped;
 
+    if (isAmbientAudible()) {
+      cancelIdleSuspend();
+      resumeContextIfNeeded();
+    }
+
     if (graph && ctx) {
       if (channel === "rain") {
         rampGain(graph.rain.gain.gain, clamped * CHANNEL_GAINS.rain, RAMP_SEC);
@@ -619,6 +712,8 @@
       }
     }
 
+    updateIdleSuspend();
+    notifyAudioListeners();
     return getState();
   }
 
@@ -657,15 +752,46 @@
     return null;
   }
 
-  function sendYouTubeCommand(func, args) {
+  function postYouTubeCommandNow(func, args) {
     if (!youtubeIframeEl || !youtubeIframeEl.contentWindow || typeof youtubeIframeEl.contentWindow.postMessage !== "function") return;
     try {
       youtubeIframeEl.contentWindow.postMessage(JSON.stringify({
         event: "command",
         func: func,
         args: args || []
-      }), "*");
+      }), YOUTUBE_ORIGIN);
     } catch (e) {}
+  }
+
+  function enqueueYouTubeCommand(func, args) {
+    if (func === "setVolume") {
+      youtubePendingCommands = youtubePendingCommands.filter(function (c) { return c.func !== "setVolume"; });
+    } else if (func === "playVideo" || func === "pauseVideo") {
+      youtubePendingCommands = youtubePendingCommands.filter(function (c) {
+        return c.func !== "playVideo" && c.func !== "pauseVideo";
+      });
+    }
+    youtubePendingCommands.push({ func: func, args: args || [] });
+  }
+
+  function flushYouTubeCommands() {
+    if (!youtubeIframeEl || !youtubeIframeLoaded || !youtubeCurrentEmbedId) return;
+    const pending = youtubePendingCommands.slice();
+    youtubePendingCommands = [];
+    for (let i = 0; i < pending.length; i++) {
+      postYouTubeCommandNow(pending[i].func, pending[i].args);
+    }
+  }
+
+  function sendYouTubeCommand(func, args) {
+    if (!youtubeIframeEl) return;
+    if (!youtubeIframeLoaded) {
+      if (youtubeCurrentEmbedId) {
+        enqueueYouTubeCommand(func, args);
+      }
+      return;
+    }
+    postYouTubeCommandNow(func, args);
   }
 
   function getPresetTrack(id) {
@@ -686,11 +812,13 @@
     if (musicState.sourceType === "youtube") {
       if (youtubeIframeEl) {
         if (musicState.enabled && musicState.youtubeId) {
-          const embedUrl = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(musicState.youtubeId) +
+          const embedUrl = YOUTUBE_ORIGIN + "/embed/" + encodeURIComponent(musicState.youtubeId) +
             "?autoplay=1&loop=1&playlist=" + encodeURIComponent(musicState.youtubeId) + "&enablejsapi=1&rel=0";
           if (youtubeCurrentEmbedId !== musicState.youtubeId || youtubeIframeEl.src !== embedUrl) {
-            youtubeIframeEl.src = embedUrl;
+            youtubeIframeLoaded = false;
+            youtubePendingCommands = [];
             youtubeCurrentEmbedId = musicState.youtubeId;
+            youtubeIframeEl.src = embedUrl;
           } else {
             sendYouTubeCommand("playVideo", []);
           }
@@ -704,8 +832,10 @@
 
     // Clear YouTube iframe if switched back to preset/file so it doesn't keep playing in background
     if (youtubeIframeEl && youtubeCurrentEmbedId) {
-      youtubeIframeEl.src = "about:blank";
+      youtubeIframeLoaded = false;
+      youtubePendingCommands = [];
       youtubeCurrentEmbedId = null;
+      youtubeIframeEl.src = "about:blank";
     }
 
     if (!musicState.enabled) return;
@@ -735,6 +865,7 @@
   function getMusicState() {
     return {
       enabled: musicState.enabled,
+      playing: musicState.enabled,
       volume: musicState.volume,
       sourceType: musicState.sourceType,
       presetId: musicState.presetId,
@@ -747,6 +878,7 @@
   function setMusicEnabled(enabled) {
     musicState.enabled = Boolean(enabled);
     syncMusicPlayback();
+    notifyAudioListeners();
     return getMusicState();
   }
 
@@ -764,6 +896,7 @@
     if (musicState.sourceType === "youtube") {
       sendYouTubeCommand("setVolume", [Math.round(clamped * 100)]);
     }
+    notifyAudioListeners();
     return getMusicState();
   }
 
@@ -774,6 +907,7 @@
     musicState.title = tr.title;
     if (autoPlay === true) musicState.enabled = true;
     syncMusicPlayback();
+    notifyAudioListeners();
     return getMusicState();
   }
 
@@ -795,6 +929,7 @@
     musicState.title = musicState.fileName;
     if (autoPlay !== false) musicState.enabled = true;
     syncMusicPlayback();
+    notifyAudioListeners();
     return getMusicState();
   }
 
@@ -806,11 +941,30 @@
     musicState.title = "YouTube · " + ytId;
     if (autoPlay !== false) musicState.enabled = true;
     syncMusicPlayback();
+    notifyAudioListeners();
     return { ok: true, youtubeId: ytId, state: getMusicState() };
   }
 
   function attachYouTubeIframe(iframeEl) {
+    if (youtubeIframeEl && youtubeLoadHandler && typeof youtubeIframeEl.removeEventListener === "function") {
+      youtubeIframeEl.removeEventListener("load", youtubeLoadHandler);
+    }
+    youtubeLoadHandler = null;
     youtubeIframeEl = iframeEl || null;
+    youtubeIframeLoaded = false;
+    youtubePendingCommands = [];
+    youtubeCurrentEmbedId = null;
+
+    if (youtubeIframeEl && typeof youtubeIframeEl.addEventListener === "function") {
+      const boundEl = youtubeIframeEl;
+      youtubeLoadHandler = function () {
+        if (youtubeIframeEl !== boundEl || !youtubeCurrentEmbedId) return;
+        youtubeIframeLoaded = true;
+        flushYouTubeCommands();
+      };
+      youtubeIframeEl.addEventListener("load", youtubeLoadHandler);
+    }
+
     if (youtubeIframeEl && musicState.sourceType === "youtube" && musicState.enabled && musicState.youtubeId) {
       syncMusicPlayback();
     }
@@ -860,16 +1014,34 @@
     osc.connect(gain);
     gain.connect(audioCtx.destination);
 
-    osc.onended = function () {
+    activeSfxCount++;
+    cancelIdleSuspend();
+    let settled = false;
+    let fallbackTimer = null;
+    function finishTone() {
+      if (settled) return;
+      settled = true;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
       safeStopAndDisconnect(osc);
       safeStopAndDisconnect(gain);
-    };
+      activeSfxCount = Math.max(0, activeSfxCount - 1);
+      updateIdleSuspend();
+    }
+
+    osc.onended = finishTone;
+    const endOffsetSec = Math.max(0, (startAt - audioCtx.currentTime) + duration + 0.02);
+    fallbackTimer = setTimeout(finishTone, Math.ceil(endOffsetSec * 1000));
+
     osc.start(startAt);
     osc.stop(startAt + duration + 0.005);
   }
 
   function playSfx(type) {
     if (!isSfxEnabled()) return;
+    cancelIdleSuspend();
     const audioCtx = ensureContext();
     if (!audioCtx) return;
 
@@ -886,6 +1058,7 @@
         scheduleTone(audioCtx, { type: "sine", freqStart: 783.99, startAt: now + 0.13, duration: 0.095, peakGain: 0.07 });
       }
     } catch (e) {}
+    updateIdleSuspend();
   }
 
   Cal.audio = {
@@ -903,6 +1076,7 @@
     setMusicYouTube: setMusicYouTube,
     attachYouTubeIframe: attachYouTubeIframe,
     getState: getState,
-    playSfx: playSfx
+    playSfx: playSfx,
+    subscribe: subscribe
   };
 })();

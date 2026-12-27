@@ -40,6 +40,10 @@
   let musicSavedPlayBtnEl = null;
   let savedLocalMusicRec = null;
   let savedLocalMusicRestored = false;
+  let audioPillEl = null;
+  let audioPillLabelEl = null;
+  let audioPillActive = false;
+  let unsubscribeAudio = null;
 
   const MUSIC_DB_NAME = "sanctuary.music.v1";
   const MUSIC_STORE_NAME = "tracks";
@@ -965,7 +969,124 @@
     hooks = Object.assign({}, hooks, nextHooks || {});
   }
 
+  function getPlayingAudioSummary() {
+    if (!Cal.audio) return null;
+    const a = typeof Cal.audio.getState === "function" ? Cal.audio.getState() : null;
+    const m = typeof Cal.audio.getMusicState === "function" ? Cal.audio.getMusicState() : (a && a.music) || null;
+    const musicPlaying = Boolean(m && (m.enabled || m.playing));
+    const ch = (a && a.channels) || {};
+    const ambientPlaying = Boolean(
+      a && a.masterEnabled && ((ch.rain || 0) > 0 || (ch.campfire || 0) > 0 || (ch.brown || 0) > 0)
+    );
+    if (!musicPlaying && !ambientPlaying) return null;
+    let label;
+    if (musicPlaying && ambientPlaying) {
+      label = (m.title || "Nhạc nền") + " + Âm thanh nền";
+    } else if (musicPlaying) {
+      label = m.title || "Nhạc nền đang phát";
+    } else {
+      label = "Âm thanh nền đang phát";
+    }
+    return { musicPlaying: musicPlaying, ambientPlaying: ambientPlaying, label: label };
+  }
+
+  function ensureAudioPill() {
+    if (audioPillEl) return audioPillEl;
+    audioPillEl = createEl("div", "focus-audio-pill hidden", "focus-audio-pill");
+    audioPillEl.setAttribute("role", "region");
+    audioPillEl.setAttribute("aria-label", "Điều khiển nhạc và âm thanh nền");
+    audioPillEl.setAttribute("aria-hidden", "true");
+    audioPillEl.style.position = "fixed";
+    audioPillEl.style.right = "16px";
+    audioPillEl.style.bottom = "40px";
+    audioPillEl.style.zIndex = "45";
+    audioPillEl.style.display = "none";
+    audioPillEl.style.alignItems = "center";
+    audioPillEl.style.gap = "8px";
+    audioPillEl.style.padding = "6px 10px";
+    audioPillEl.style.borderRadius = "999px";
+    audioPillEl.style.background = "var(--surface-elevated, rgba(20, 24, 34, 0.92))";
+    audioPillEl.style.color = "var(--text, #eef2ff)";
+    audioPillEl.style.border = "1px solid var(--border, rgba(255, 255, 255, 0.16))";
+    audioPillEl.style.boxShadow = "0 8px 24px rgba(0, 0, 0, 0.35)";
+    audioPillEl.style.fontSize = "12px";
+    audioPillEl.style.maxWidth = "calc(100vw - 32px)";
+
+    const iconEl = createEl("span", "focus-audio-pill-icon");
+    iconEl.setAttribute("aria-hidden", "true");
+    renderIcon(iconEl, "volume", "♪");
+
+    audioPillLabelEl = createEl("span", "focus-audio-pill-label", "focus-audio-pill-label");
+    audioPillLabelEl.style.maxWidth = "180px";
+    audioPillLabelEl.style.overflow = "hidden";
+    audioPillLabelEl.style.textOverflow = "ellipsis";
+    audioPillLabelEl.style.whiteSpace = "nowrap";
+
+    const openBtn = createEl("button", "btn btn-xs focus-audio-pill-open", "focus-audio-pill-open");
+    openBtn.type = "button";
+    openBtn.textContent = "Tập trung";
+    openBtn.setAttribute("aria-label", "Mở lại chế độ Tập trung");
+    openBtn.addEventListener("click", function () {
+      open();
+    });
+
+    const stopBtn = createEl("button", "btn btn-xs focus-audio-pill-stop", "focus-audio-pill-stop");
+    stopBtn.type = "button";
+    stopBtn.textContent = "Dừng";
+    stopBtn.setAttribute("aria-label", "Dừng nhạc và âm thanh nền");
+    stopBtn.addEventListener("click", function () {
+      if (Cal.audio) {
+        if (typeof Cal.audio.setMusicEnabled === "function") Cal.audio.setMusicEnabled(false);
+        if (typeof Cal.audio.setMasterEnabled === "function") Cal.audio.setMasterEnabled(false);
+      }
+      audioPillActive = false;
+      syncAudioUI();
+      syncAudioPill();
+    });
+
+    audioPillEl.appendChild(iconEl);
+    audioPillEl.appendChild(audioPillLabelEl);
+    audioPillEl.appendChild(openBtn);
+    audioPillEl.appendChild(stopBtn);
+
+    if (document.body && typeof document.body.appendChild === "function") {
+      document.body.appendChild(audioPillEl);
+    }
+    return audioPillEl;
+  }
+
+  function detachAudioSubscription() {
+    if (unsubscribeAudio) {
+      unsubscribeAudio();
+      unsubscribeAudio = null;
+    }
+  }
+
+  function syncAudioPill() {
+    const summary = (!opened && audioPillActive) ? getPlayingAudioSummary() : null;
+    if (summary) {
+      const pill = ensureAudioPill();
+      if (audioPillLabelEl) audioPillLabelEl.textContent = summary.label;
+      setHiddenState(pill, false);
+      pill.style.display = "inline-flex";
+      if (!unsubscribeAudio && Cal.audio && typeof Cal.audio.subscribe === "function") {
+        unsubscribeAudio = Cal.audio.subscribe(function () {
+          syncAudioPill();
+        });
+      }
+    } else {
+      audioPillActive = false;
+      detachAudioSubscription();
+      if (audioPillEl) {
+        setHiddenState(audioPillEl, true);
+        audioPillEl.style.display = "none";
+      }
+    }
+  }
+
   function open(opts) {
+    audioPillActive = false;
+    syncAudioPill();
     ensureOverlay();
     setHiddenState(overlayEl, false);
     if (!opened) releaseTrap = Cal.dialog.trap(overlayEl); // trước onFocusChange: lúc đó nút mở còn đang giữ focus
@@ -1016,19 +1137,31 @@
       keydownHandler = function (e) {
         if (!opened) return;
         if (e.key === "Escape") {
-          if (Cal.cmdk && typeof Cal.cmdk.isOpen === "function" && Cal.cmdk.isOpen()) return;
+          if (hooks && typeof hooks.isOtherDialogOpen === "function" && hooks.isOtherDialogOpen()) return;
+          if (hooks && typeof hooks.isCommandPaletteOpen === "function" && hooks.isCommandPaletteOpen()) return;
           // Focus đang ở trong lớp này thì nó là lớp trên cùng, kể cả khi mở chồng lên một modal.
           const onTop = overlayEl.contains(document.activeElement);
-          if (!onTop && typeof document.querySelector === "function") {
-            if (document.querySelector("#cmdk-overlay:not(.hidden)") || document.querySelector("#modal-root:not(.hidden)")) {
-              return;
+          if (!onTop) {
+            if (typeof document.querySelectorAll === "function") {
+              const modals = document.querySelectorAll('[aria-modal="true"]');
+              for (let i = 0; i < modals.length; i++) {
+                const m = modals[i];
+                if (m && m !== overlayEl && m.parentNode && (!m.classList || !m.classList.contains("hidden"))) {
+                  return;
+                }
+              }
             }
-          } else if (!onTop && typeof document.getElementById === "function") {
-            const cmdkEl = document.getElementById("cmdk-overlay");
-            const modalEl = document.getElementById("modal-root");
-            if ((cmdkEl && cmdkEl.parentNode && cmdkEl.classList && !cmdkEl.classList.contains("hidden")) ||
-                (modalEl && modalEl.parentNode && modalEl.classList && !modalEl.classList.contains("hidden"))) {
-              return;
+            if (typeof document.querySelector === "function") {
+              if (document.querySelector("#cmdk-overlay:not(.hidden)") || document.querySelector("#modal-root:not(.hidden)")) {
+                return;
+              }
+            } else if (typeof document.getElementById === "function") {
+              const cmdkEl = document.getElementById("cmdk-overlay");
+              const modalEl = document.getElementById("modal-root");
+              if ((cmdkEl && cmdkEl.parentNode && cmdkEl.classList && !cmdkEl.classList.contains("hidden")) ||
+                  (modalEl && modalEl.parentNode && modalEl.classList && !modalEl.classList.contains("hidden"))) {
+                return;
+              }
             }
           }
           if (typeof e.preventDefault === "function") e.preventDefault();
@@ -1087,6 +1220,9 @@
     // Sau onFocusChange(false): lịch phải hiện lại rồi nút mở mới nhận focus được.
     if (releaseTrap) releaseTrap();
     releaseTrap = null;
+
+    audioPillActive = Boolean(getPlayingAudioSummary());
+    syncAudioPill();
   }
 
   function isOpen() {
