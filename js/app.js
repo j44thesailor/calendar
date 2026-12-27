@@ -1360,6 +1360,24 @@
       });
     }
 
+    if (Cal.views && typeof Cal.views.setHooks === "function") {
+      Cal.views.setHooks({
+        onSfx: function (name) {
+          if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx(name);
+        }
+      });
+    }
+    if (Cal.modal && typeof Cal.modal.setHooks === "function") {
+      Cal.modal.setHooks({
+        onSfx: function (name) {
+          if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx(name);
+        },
+        onCancelGhost: function () {
+          if (Cal.interactions && typeof Cal.interactions.cancelGhost === "function") Cal.interactions.cancelGhost();
+        }
+      });
+    }
+
     Cal.interactions.init({
       onZoomChange: function () {
         renderAll();

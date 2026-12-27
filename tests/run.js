@@ -1273,8 +1273,9 @@ test("store: settings persistence", function () {
   assertEqual(settings.sidebarCollapsed, true);
   // Verify saved to localStorage
   const stored = JSON.parse(data["calendar.v1"]);
+  const prefs = JSON.parse(data["calendar.v1.prefs"]);
   assertEqual(stored.settings.hiddenCategories[0], "work");
-  assertEqual(stored.settings.sidebarCollapsed, true);
+  assertEqual(prefs.sidebarCollapsed, true);
 });
 
 test("store: subscribe/notifiy works", function () {
@@ -2306,8 +2307,8 @@ test("store 7.1: setSettings lưu view; normalizeSettings mặc định 'month' 
   const { Cal, data } = fresh(EMPTY);
   Cal.store.setSettings({ view: "day" });
   assertEqual(Cal.store.getSettings().view, "day", "view lưu trong settings");
-  const stored = JSON.parse(data["calendar.v1"]);
-  assertEqual(stored.settings.view, "day", "view ghi xuống localStorage");
+  const prefs = JSON.parse(data["calendar.v1.prefs"]);
+  assertEqual(prefs.view, "day", "view ghi xuống localStorage (calendar.v1.prefs)");
   // dữ liệu cũ thiếu view -> mặc định month
   const f2 = fresh(JSON.stringify({ schemaVersion: 1, events: [], settings: { hiddenCategories: [], sidebarCollapsed: false } }));
   assertEqual(f2.Cal.store.getSettings().view, "month", "thiếu view -> month");
@@ -2860,7 +2861,7 @@ test("Sync: đổi view/sidebar (không phải dữ liệu đồng bộ) không 
 });
 
 test("Sync: chế độ chỉ đọc (schemaVersion mới hơn) không bao giờ đồng bộ", function () {
-  const env = syncSetup(rawState([sevt("l1", "local", 1)], { schemaVersion: 2 }));
+  const env = syncSetup(rawState([sevt("l1", "local", 1)], { schemaVersion: 3 }));
   const { Cal, backend, clock } = env;
   assert(Cal.store.isReadOnly(), "đang chỉ đọc");
   backend.authCb(U1);
@@ -3102,7 +3103,7 @@ test("Store: applyRemoteState kiểm tra như importEvents (cắt độ dài, b�
   assertEqual(Cal.store.getSettings().sidebarCollapsed, false, "không nhận cài đặt riêng thiết bị");
   assertEqual(JSON.parse(data["calendar.v1"]).events.length, 2, "đã lưu localStorage");
   assertEqual(Cal.store.applyRemoteState({ events: "x" }).reason, "invalid", "không phải list");
-  assertEqual(Cal.store.applyRemoteState({ events: [], schemaVersion: 2 }).reason, "too_new", "schema mới hơn");
+  assertEqual(Cal.store.applyRemoteState({ events: [], schemaVersion: 3 }).reason, "too_new", "schema mới hơn");
   assertEqual(Cal.store.applyRemoteState({ events: [{ id: "bad" }] }).applied, false, "toàn bản ghi hỏng bị từ chối");
   assertEqual(Cal.store.allEvents().length, 2, "dữ liệu không đổi sau các lần từ chối");
 });
@@ -3955,15 +3956,14 @@ test("Stage 2: renderDay enforces min-height >= 20px on short events and renders
   assert(foundTickEnd, "24:00 tick has tg-tick-end class");
 });
 
-test("Stage 2: setSettings rollback on quota error preserves previous settings cleanly", function () {
+test("Stage 2: setSettings rollback on quota error preserves previous synced settings cleanly", function () {
   const { Cal, localStorage } = fresh(EMPTY);
-  assertEqual(Cal.store.getSettings().view, "month");
+  assertEqual(Cal.store.getSettings().hiddenCategories.length, 0);
   const origSet = localStorage.setItem;
   localStorage.setItem = function () { const err = new Error("quota"); err.name = "QuotaExceededError"; throw err; };
-  Cal.store.setSettings({ view: "week", sidebarCollapsed: true });
+  Cal.store.setSettings({ hiddenCategories: ["work"] });
   localStorage.setItem = origSet;
-  assertEqual(Cal.store.getSettings().view, "month", "view rolled back on quota error");
-  assertEqual(Cal.store.getSettings().sidebarCollapsed, false, "sidebarCollapsed rolled back");
+  assertEqual(Cal.store.getSettings().hiddenCategories.length, 0, "hiddenCategories rolled back on quota error");
 });
 
 // ===== Stage 3 (Mức 3) feature tests =====

@@ -57,7 +57,7 @@ module.exports = function (t) {
     assertEqual(env.notified.length, 0, msg + ": không notify");
   }
   function expectReadOnly(env, run, isBad, msg) {
-    assert(env.Cal.store.isReadOnly(), "state schemaVersion 2 phải ở chế độ chỉ đọc");
+    assert(env.Cal.store.isReadOnly(), "state schemaVersion 3 phải ở chế độ chỉ đọc");
     const before = JSON.stringify(env.Cal.store.getState());
     const keys = Object.keys(env.data).sort().join();
     assert(isBad(run()), msg + ": báo thất bại");
@@ -127,7 +127,7 @@ module.exports = function (t) {
   test("0C: detachOccurrence và splitSeries khi chỉ đọc hoặc đầy bộ nhớ", function () {
     ["detachOccurrence", "splitSeries"].forEach(function (fn) {
       const go = function (env, occ) { return function () { return env.Cal.store[fn]("m", occ, { title: "Mới" }); }; };
-      const ro = boot([weekly()], {}, 2);
+      const ro = boot([weekly()], {}, 3);
       expectReadOnly(ro, go(ro, "2026-01-12"), isNull, fn);
       const full = boot([weekly({}, { exdates: ["2026-01-19"], count: 8 })]);
       expectRollback(full, go(full, "2026-01-12"), isNull, fn);
@@ -272,7 +272,7 @@ module.exports = function (t) {
     env.localStorage.quotaExceeded = true;
     assertEqual(env.Cal.store.setSyncBase({ events: { a: 2 } }), false, "báo thất bại");
     assertEqual(env.Cal.store.getSyncBase(), null, "mốc cũ đã bị xóa");
-    const ro = fresh({ "calendar.v1": stateOf([], {}, 2), "calendar.v1.sync.base": '{"uid":"u","events":{"a":1}}' });
+    const ro = fresh({ "calendar.v1": stateOf([], {}, 3), "calendar.v1.sync.base": '{"uid":"u","events":{"a":1}}' });
     assertEqual(ro.Cal.store.getSyncBase().events.a, 1, "chỉ đọc vẫn đọc được");
     eq([ro.Cal.store.setSyncBase({ events: {} }), ro.Cal.store.setSyncBase(null), ro.Cal.store.getSyncBase().events.a], [false, false, 1], "không ghi, không xóa");
   });
@@ -335,12 +335,12 @@ module.exports = function (t) {
     ["merge", "replace"].forEach(function (mode) {
       const env = boot(BACKUP_EVENTS, lifeSettings());
       const before = JSON.stringify(env.Cal.store.getState());
-      [null, "x", {}, { events: {} }, { schemaVersion: 2, events: [] }].forEach(function (bad) {
+      [null, "x", {}, { events: {} }, { schemaVersion: 3, events: [] }].forEach(function (bad) {
         assert(isBad(env.Cal.store.importBackup(bad, { mode: mode })), mode + " " + JSON.stringify(bad));
       });
       assertEqual(JSON.stringify(env.Cal.store.getState()), before, "không đổi");
       expectRollback(env, function () { return env.Cal.store.importBackup(good, { mode: mode }); }, isBad, mode);
-      const ro = boot([], {}, 2);
+      const ro = boot([], {}, 3);
       expectReadOnly(ro, function () { return ro.Cal.store.importBackup(good, { mode: mode }); }, isBad, mode);
     });
     const env = boot(BACKUP_EVENTS, lifeSettings());
@@ -454,7 +454,7 @@ module.exports = function (t) {
   });
 
   test("0C: undoPoint khi chỉ đọc, đầy bộ nhớ, hoặc không có gì để đảo", function () {
-    const ro = boot([ev()], {}, 2);
+    const ro = boot([ev()], {}, 3);
     expectReadOnly(ro, ro.Cal.store.undoPoint(), isFalse, "undo");
     const env = boot([ev()]);
     assertEqual(env.Cal.store.undoPoint()(), false, "không có chênh lệch");

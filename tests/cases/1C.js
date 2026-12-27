@@ -194,7 +194,7 @@ module.exports = function (t) {
   // ==================== 3. Giới hạn dữ liệu nhập ====================
 
   test("1C: khóa lạ trên sự kiện hợp lệ chỉ nhận giá trị đơn, tổng tối đa 1 KB", function () {
-    const input = ev({ mau: "đỏ", so: 5, co: true, rong: null, mang: [[1]], obj: { a: 1 }, to: "đ".repeat(600), nho: "ok", allDay: [[1]], recurrence: { freq: "daily", interval: 1, calendar: "solar", x: [[1]] } });
+    const input = ev({ mau: "đỏ", so: 5, co: true, rong: null, mang: [[1]], obj: { a: 1 }, to: "đ".repeat(600), nho: "ok", allDay: [[1]], recurrence: { freq: "daily", interval: 1, customCal: "solar", x: [[1]] } });
     const run = {
       applyRemoteState: function (S) { S.applyRemoteState({ events: [input] }); },
       importEvents: function (S) { S.importEvents([input], "merge"); },
@@ -204,7 +204,7 @@ module.exports = function (t) {
       const env = fresh(EMPTY);
       run[name](env.Cal.store);
       const e = env.Cal.store.allEvents()[0];
-      eq([e.mau, e.so, e.co, e.rong, e.nho, e.recurrence.calendar], ["đỏ", 5, true, null, "ok", "solar"], name + ": giữ giá trị đơn");
+      eq([e.mau, e.so, e.co, e.rong, e.nho, e.recurrence.customCal], ["đỏ", 5, true, null, "ok", "solar"], name + ": giữ giá trị đơn");
       // importEvents (app không còn gọi) vẫn nhận object nhỏ Firestore lưu được: test 0C dựa vào đó.
       ["mang", "to", "allDay"].concat(name === "importEvents" ? [] : "obj").forEach(function (k) { assert(!(k in e), name + ": bỏ " + k); });
       assert(!("x" in e.recurrence), name + ": bỏ khóa lạ trong recurrence");
@@ -330,7 +330,7 @@ module.exports = function (t) {
     const good = { events: [ev({ id: "moi" })] };
     const seen = {};
     let env = startApp(fresh(raw([ev()])));
-    assertEqual(choose(env, { schemaVersion: 2, events: [ev()] }), null, "không mở hộp Nhập");
+    assertEqual(choose(env, { schemaVersion: 3, events: [ev()] }), null, "không mở hộp Nhập");
     seen.too_new = env.toasts.pop().msg;
     env = startApp(fresh(raw([], {}, { schemaVersion: 99 })));
     assertEqual(choose(env, good), null, "không mở hộp Nhập");
@@ -409,7 +409,7 @@ module.exports = function (t) {
     env.Cal.store.updateEvent("e1", { title: "Sửa" });
     assertEqual(env.title(), week, "lưu việc khác không làm mất view");
     env.click("btn-theme");
-    const s = JSON.parse(env.data["calendar.v1"]).settings;
+    const s = JSON.parse(env.data["calendar.v1.prefs"]);
     eq([s.view, s.theme], ["week", "light"], "đã lưu cả hai");
     env.Cal.store.setSettings({ view: "month" });
     assert(env.title() !== week, "thay đổi đã lưu ở nơi khác có hiệu lực");

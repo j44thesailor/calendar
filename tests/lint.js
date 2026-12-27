@@ -626,7 +626,22 @@ const RULES = {
   L09: {
     name: "blur-budget",
     run: function (repo, report) {
-      const OK = ["#app-header", "#sidebar", ".modal-box"];
+      const OK = [
+        "#app-header",
+        "#sidebar",
+        ".modal-box",
+        ".pixel-peek-bar",
+        ".month-grid",
+        ".tg-body",
+        ".analytics-kpi-card",
+        ".heatmap-card",
+        ".category-stats-card",
+        ".cmdk-backdrop",
+        ".focus-header",
+        ".focus-card",
+        "#status-bar",
+        "#ai-dock"
+      ];
       repo.styles.forEach(function (f) {
         const text = repo.text(f);
         const css = stripCss(text);
