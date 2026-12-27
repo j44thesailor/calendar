@@ -1,0 +1,11 @@
+/* lint-path: css/styles.css */
+/* lint-expect: 3 */
+.agenda-item {
+  background: url(data:image/svg+xml;utf8,x);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+@media (max-width: 640px) {
+  .modal-box .row, .modal-box { backdrop-filter: blur(2px); }
+}
+.dock::before { -webkit-backdrop-filter: blur(1px) }
