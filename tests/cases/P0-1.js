@@ -22,7 +22,7 @@ module.exports = function (t) {
     return ev;
   }
 
-  test.knownFailing("P0-1: sửa 'Chỉ buổi này' của chuỗi lặp lưu được, không đòi sửa Ngày kết thúc", function () {
+  test("P0-1: sửa 'Chỉ buổi này' của chuỗi lặp lưu được, không đòi sửa Ngày kết thúc", function () {
     const env = fresh(EMPTY);
     const ev = openEdit(env, "occurrence");
     assertEqual(env.document.getElementById("modal-enddate-error").textContent, "", "không báo lỗi Ngày kết thúc");
@@ -33,7 +33,7 @@ module.exports = function (t) {
     assertEqual(env.Cal.store.eventsForDate("2026-02-16")[0].title, "Họp nhóm", "buổi khác giữ nguyên");
   });
 
-  test.knownFailing("P0-1: sửa 'Từ buổi này trở đi' của chuỗi lặp lưu được", function () {
+  test("P0-1: sửa 'Từ buổi này trở đi' của chuỗi lặp lưu được", function () {
     const env = fresh(EMPTY);
     openEdit(env, "following");
     const titleOn = function (iso) { return env.Cal.store.eventsForDate(iso).map(function (e) { return e.title; }).join("|"); };
