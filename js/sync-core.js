@@ -4,9 +4,16 @@
 
   // Logic đồng bộ THUẦN (không import Firebase) → test được bằng backend giả.
   // `js/sync.js` (ES module) nạp Firebase từ CDN rồi gọi Cal.sync.attachBackend(...).
-  // Chiến lược: local-first, last-write-wins theo cả tài liệu (xem ARCHITECTURE.md → "Đồng bộ đám mây").
+  //
+  // Chiến lược: local-first, gộp 3 chiều. MỐC (calendar.v1.sync.base) là trạng thái mà máy này và đám mây
+  // đồng ý với nhau lần cuối: khác mốc ở bên nào thì bên đó đã thêm/sửa/xóa. Mọi lần ghi đi qua giao dịch
+  // đọc → gộp → ghi (backend.transactDoc), không bao giờ ghi đè mù.
+  //
+  // Bất biến phải giữ: cặp (state trong RAM, mốc trong RAM) luôn khớp nhau, tức "state − mốc" đúng bằng phần chưa đẩy.
+  // Ghép state cũ với mốc mới (hoặc ngược lại) sẽ hiểu nhầm thành "đã xóa" hay cộng đôi phút Focus.
 
   const DEBOUNCE_MS = 1000;
+  const TAKEOVER_MS = 5000;    // chờ tab vừa sửa tự đẩy; quá hạn (tab đó đã đóng) thì tab này đẩy thay
   const WARN_BYTES = 800000;   // cảnh báo gần giới hạn 1 MiB/tài liệu của Firestore
   const MAX_BYTES = 950000;    // từ chối ghi (chừa biên cho overhead của Firestore)
   const RETRY_MS = [5000, 15000, 60000];
@@ -90,81 +97,215 @@
     return false;
   }
 
-  // Gộp theo id; updatedAt mới hơn thắng; bằng nhau → giữ bản đám mây. Xóa KHÔNG được theo dõi (không tombstone).
-  function mergeEvents(localEvents, remoteEvents) {
-    const map = {};
-    const order = [];
-    (remoteEvents || []).forEach(function (e) {
-      if (!e || typeof e.id !== "string") return;
-      if (!map[e.id]) order.push(e.id);
-      map[e.id] = e;
+  // ==================== Gộp 3 chiều (thuần, không sửa đầu vào) ====================
+  const STAMPED = ["habits", "tasks", "countdowns"];  // các danh sách trong settings có updatedAt
+  const BASE_KEYS = ["events", "habits", "tasks", "countdowns", "customCategories", "habitLogs", "focusMinutesByDate", "hiddenCategories"];
+  const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+  const MAX_FOCUS = 1440;
+
+  function own(map, key) { return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined; }
+  function isMap(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+  function settingsOf(payload) { return payload && isMap(payload.settings) ? payload.settings : {}; }
+  // Trường thiếu (app cũ ghi) hoặc sai kiểu = đám mây "không nói gì" về nó, khác với danh sách rỗng.
+  function says(settings, key) { return (key === "habitLogs" || key === "focusMinutesByDate") ? isMap(settings[key]) : Array.isArray(settings[key]); }
+  function listOf(payload, key) { return key === "events" ? payload.events : settingsOf(payload)[key]; }
+  // "Phiên bản" của một bản ghi: khác với phiên bản trong mốc nghĩa là đã bị sửa. Danh mục không có updatedAt nên dùng cả nội dung.
+  function stampOf(rec) { return (typeof rec.updatedAt === "number" && isFinite(rec.updatedAt)) ? rec.updatedAt : 0; }
+  function versionFn(key) { return key === "customCategories" ? canon : stampOf; }
+  function sameContent(a, b) { return canon(Object.assign({}, a, { updatedAt: 0 })) === canon(Object.assign({}, b, { updatedAt: 0 })); }
+  function idList(arr) { return Array.isArray(arr) ? arr.filter(function (x) { return typeof x === "string"; }) : []; }
+  function minutes(map, date) { const v = own(map, date); return (typeof v === "number" && isFinite(v) && v > 0) ? v : 0; }
+
+  // Bản ghi thô theo id. Không kiểm tra hợp lệ: loại bản ghi app chưa hiểu cũng phải đi qua nguyên vẹn.
+  function indexById(arr) {
+    const map = Object.create(null);
+    const ids = [];
+    (Array.isArray(arr) ? arr : []).forEach(function (rec) {
+      if (!rec || typeof rec.id !== "string" || !rec.id) return;
+      if (!map[rec.id]) ids.push(rec.id);
+      if (!map[rec.id] || stampOf(rec) >= stampOf(map[rec.id])) map[rec.id] = rec;
     });
-    (localEvents || []).forEach(function (e) {
-      if (!e || typeof e.id !== "string") return;
-      const r = map[e.id];
-      if (!r) { map[e.id] = e; order.push(e.id); }
-      else if ((e.updatedAt || 0) > (r.updatedAt || 0)) map[e.id] = e;
-    });
-    return order.map(function (id) { return map[id]; });
+    return { ids: ids, map: map };
+  }
+  // Các ngày hợp lệ có mặt ở ít nhất một bên.
+  function unionDates(a, b) {
+    const seen = Object.create(null);
+    [a, b].forEach(function (m) { if (isMap(m)) Object.keys(m).forEach(function (d) { if (DATE_KEY.test(d)) seen[d] = true; }); });
+    return Object.keys(seen);
   }
 
-  function mergeSettings(localSettings, remoteSettings) {
-    const ls = (localSettings && typeof localSettings === "object") ? localSettings : {};
-    const rs = (remoteSettings && typeof remoteSettings === "object") ? remoteSettings : {};
-
-    // customCategories: union by id (local wins or remote wins if missing)
-    const catMap = {};
-    const catOrder = [];
-    (ls.customCategories || []).forEach(function (c) {
-      if (!c || typeof c.id !== "string") return;
-      if (!catMap[c.id]) catOrder.push(c.id);
-      catMap[c.id] = c;
+  // was = undefined: không có trong mốc (mới thêm, hoặc không có mốc) → không bao giờ suy ra là đã xóa.
+  function mergeList(baseMap, localArr, remoteArr, version) {
+    const L = indexById(localArr), R = indexById(remoteArr);
+    const list = [];
+    let conflicts = 0;
+    R.ids.concat(L.ids.filter(function (id) { return !R.map[id]; })).forEach(function (id) {
+      const l = L.map[id], r = R.map[id], was = own(baseMap, id);
+      if (!l || !r) {
+        const only = l || r;
+        if (was === undefined || version(only) !== was) list.push(only); // bên kia đã xóa, nhưng bên này vừa thêm hoặc đã sửa → giữ
+        return;
+      }
+      const lv = version(l), rv = version(r);
+      if (lv === was) { list.push(r); return; }
+      if (rv === was) { list.push(l); return; }
+      if (!sameContent(l, r)) conflicts++;
+      list.push(lv > rv ? l : r);                                        // bằng nhau → bản đám mây, để mọi máy hội tụ
     });
-    (rs.customCategories || []).forEach(function (c) {
-      if (!c || typeof c.id !== "string") return;
-      if (!catMap[c.id]) { catMap[c.id] = c; catOrder.push(c.id); }
-    });
-    const customCategories = catOrder.map(function (id) { return catMap[id]; });
+    return { list: list, conflicts: conflicts };
+  }
 
-    // habitLogs: union habit IDs per date
-    const habitLogs = {};
-    const lLogs = (ls.habitLogs && typeof ls.habitLogs === "object") ? ls.habitLogs : {};
-    const rLogs = (rs.habitLogs && typeof rs.habitLogs === "object") ? rs.habitLogs : {};
-    const dateSet = {};
-    Object.keys(lLogs).forEach(function (d) { dateSet[d] = true; });
-    Object.keys(rLogs).forEach(function (d) { dateSet[d] = true; });
-    Object.keys(dateSet).forEach(function (d) {
-      const seen = {};
-      const union = [];
-      (Array.isArray(lLogs[d]) ? lLogs[d] : []).concat(Array.isArray(rLogs[d]) ? rLogs[d] : []).forEach(function (id) {
-        if (typeof id === "string" && !seen[id]) { seen[id] = true; union.push(id); }
+  // Nhật ký thói quen: áp phần thêm và phần bỏ của từng bên. Một bên xóa thói quen mà bên kia sửa nó (thói quen sống lại)
+  // thì các ngày đã tick cũng phải sống lại, nên phần "bỏ" do xóa thói quen không được tính.
+  function mergeLogs(base, local, remote, habits, localHabits, remoteHabits) {
+    const alive = indexById(habits).map;
+    const inLocal = indexById(localHabits).map, inRemote = indexById(remoteHabits).map;
+    const out = {};
+    unionDates(local, remote).forEach(function (d) {
+      const l = idList(own(local, d)), r = idList(own(remote, d)), was = idList(own(base, d));
+      const kept = [];
+      r.concat(l).forEach(function (id) {
+        if (!alive[id] || kept.indexOf(id) !== -1) return;
+        const removed = was.indexOf(id) !== -1 && ((l.indexOf(id) === -1 && inLocal[id]) || (r.indexOf(id) === -1 && inRemote[id]));
+        if (!removed) kept.push(id);
       });
-      if (union.length > 0) habitLogs[d] = union;
+      if (kept.length > 0) out[d] = kept;
     });
+    return out;
+  }
 
-    // focusMinutesByDate: max per date
-    const focusMinutesByDate = {};
-    const lFocus = (ls.focusMinutesByDate && typeof ls.focusMinutesByDate === "object") ? ls.focusMinutesByDate : {};
-    const rFocus = (rs.focusMinutesByDate && typeof rs.focusMinutesByDate === "object") ? rs.focusMinutesByDate : {};
-    const fDates = {};
-    Object.keys(lFocus).forEach(function (d) { fDates[d] = true; });
-    Object.keys(rFocus).forEach(function (d) { fDates[d] = true; });
-    Object.keys(fDates).forEach(function (d) {
-      const lv = (typeof lFocus[d] === "number" && isFinite(lFocus[d])) ? lFocus[d] : 0;
-      const rv = (typeof rFocus[d] === "number" && isFinite(rFocus[d])) ? rFocus[d] : 0;
-      const mx = Math.max(lv, rv);
-      if (mx > 0) focusMinutesByDate[d] = mx;
+  // Phút Focus: mốc + phần tăng của máy này + phần tăng của đám mây. Không có mốc thì lấy số lớn hơn (không biết phần nào trùng nhau).
+  function mergeFocus(base, local, remote) {
+    const out = {};
+    unionDates(local, remote).forEach(function (d) {
+      const l = minutes(local, d), r = minutes(remote, d);
+      const sum = Math.min(MAX_FOCUS, base ? l + r - minutes(base, d) : Math.max(l, r));
+      if (sum > 0) out[d] = sum;
     });
+    return out;
+  }
 
+  function sameSet(a, b) { return canon(idList(a).slice().sort()) === canon(idList(b).slice().sort()); }
+
+  // Danh mục bị xóa ở một bên nhưng còn sự kiện/việc dùng tới: giữ lại, nếu không sự kiện đó sẽ bị coi là không hợp lệ.
+  function keepUsedCategories(categories, events, tasks, sources) {
+    const have = indexById(categories).map;
+    const used = Object.create(null);
+    events.concat(tasks).forEach(function (rec) { if (typeof rec.categoryId === "string") used[rec.categoryId] = true; });
+    const out = categories.slice();
+    sources.forEach(function (src) {
+      const S = indexById(src);
+      S.ids.forEach(function (id) { if (used[id] && !have[id]) { have[id] = S.map[id]; out.push(S.map[id]); } });
+    });
+    return out;
+  }
+
+  // base: kết quả buildSyncBase() hoặc null (không có mốc → gộp hợp, không suy ra xóa).
+  // Trường thiếu ở remote.settings nghĩa là app cũ không biết trường đó → giữ bản của máy này.
+  function merge3(base, local, remote) {
+    const ls = settingsOf(local);
+    if (!remote) return { payload: { events: indexToList(local.events), settings: Object.assign({}, ls), schemaVersion: local.schemaVersion }, conflicts: 0 };
+    const rs = settingsOf(remote);
+    let conflicts = 0;
+    function records(key) {
+      if (key !== "events" && !says(rs, key)) return indexToList(ls[key]);
+      const m = mergeList(base && base[key], listOf(local, key), listOf(remote, key), versionFn(key));
+      conflicts += m.conflicts;
+      return m.list;
+    }
+    const events = records("events");
+    const s = Object.assign({}, rs);                 // khóa lạ do bản app mới hơn ghi được giữ nguyên
+    STAMPED.forEach(function (key) { s[key] = records(key); });
+    s.customCategories = keepUsedCategories(records("customCategories"), events, s.tasks, [rs.customCategories, ls.customCategories]);
+    s.habitLogs = mergeLogs(base && base.habitLogs, ls.habitLogs, says(rs, "habitLogs") ? rs.habitLogs : ls.habitLogs,
+      s.habits, ls.habits, says(rs, "habits") ? rs.habits : s.habits);
+    s.focusMinutesByDate = !says(rs, "focusMinutesByDate")
+      ? Object.assign({}, ls.focusMinutesByDate)
+      : mergeFocus(base && base.focusMinutesByDate, ls.focusMinutesByDate, rs.focusMinutesByDate);
+    const takeRemoteHidden = says(rs, "hiddenCategories") && base && base.hiddenCategories && sameSet(ls.hiddenCategories, base.hiddenCategories);
+    s.hiddenCategories = idList(takeRemoteHidden ? rs.hiddenCategories : ls.hiddenCategories);
     return {
-      hiddenCategories: Array.isArray(ls.hiddenCategories) ? ls.hiddenCategories.slice() : [],
-      customCategories: customCategories,
-      habits: mergeEvents(ls.habits, rs.habits),
-      habitLogs: habitLogs,
-      tasks: mergeEvents(ls.tasks, rs.tasks),
-      countdowns: mergeEvents(ls.countdowns, rs.countdowns),
-      focusMinutesByDate: focusMinutesByDate
+      payload: { events: events, settings: s, schemaVersion: Math.max(local.schemaVersion || 1, remote.schemaVersion || 1) },
+      conflicts: conflicts
     };
+  }
+  function indexToList(arr) { const x = indexById(arr); return x.ids.map(function (id) { return x.map[id]; }); }
+
+  function mergeEvents(localEvents, remoteEvents) { return mergeList(null, localEvents, remoteEvents, stampOf).list; }
+  function mergeSettings(localSettings, remoteSettings) {
+    return merge3(null, { events: [], settings: localSettings }, { events: [], settings: remoteSettings || {} }).payload.settings;
+  }
+
+  // ==================== Mốc ====================
+  function buildSyncBase(uid, payload) {
+    const s = settingsOf(payload);
+    const base = { uid: uid, habitLogs: Object.create(null), focusMinutesByDate: Object.create(null) };
+    ["events"].concat(STAMPED, "customCategories").forEach(function (key) {
+      const list = indexById(listOf(payload, key)), version = versionFn(key);
+      base[key] = Object.create(null);
+      list.ids.forEach(function (id) { base[key][id] = version(list.map[id]); });
+    });
+    unionDates(s.habitLogs).forEach(function (d) { const ids = idList(s.habitLogs[d]).sort(); if (ids.length > 0) base.habitLogs[d] = ids; });
+    unionDates(s.focusMinutesByDate).forEach(function (d) { const m = minutes(s.focusMinutesByDate, d); if (m > 0) base.focusMinutesByDate[d] = m; });
+    base.hiddenCategories = Array.isArray(s.hiddenCategories) ? idList(s.hiddenCategories).sort() : undefined;
+    return base;
+  }
+
+  // Mốc sau khi áp bản gộp. cloud = nội dung đang ở đám mây, next = bản gộp định áp, now = state thật sau khi áp.
+  // store có thể chuẩn hóa hoặc bỏ bớt thứ nó không hiểu (next ≠ now); phần chênh đó không phải người dùng xóa/sửa
+  // nên phải trừ khỏi mốc, nếu không lần đẩy sau sẽ xóa nó khỏi đám mây.
+  function agreeBase(uid, cloud, next, now, prev) {
+    const base = buildSyncBase(uid, cloud);
+    const cs = settingsOf(cloud), ns = settingsOf(next), ws = settingsOf(now);
+    ["events"].concat(STAMPED, "customCategories").forEach(function (key) {
+      const wanted = indexById(listOf(next, key)).map, got = indexById(listOf(now, key)).map;
+      Object.keys(base[key]).forEach(function (id) {
+        if (!wanted[id]) return;
+        if (!got[id]) delete base[key][id];
+        else if (key === "customCategories" && canon(wanted[id]) === base[key][id]) base[key][id] = canon(got[id]);
+      });
+    });
+    Object.keys(base.habitLogs).forEach(function (d) {
+      const wanted = idList(own(ns.habitLogs, d)), got = idList(own(ws.habitLogs, d));
+      base.habitLogs[d] = base.habitLogs[d].filter(function (id) { return wanted.indexOf(id) === -1 || got.indexOf(id) !== -1; });
+      if (base.habitLogs[d].length === 0) delete base.habitLogs[d];
+    });
+    Object.keys(base.focusMinutesByDate).forEach(function (d) {
+      const m = base.focusMinutesByDate[d] + minutes(ws.focusMinutesByDate, d) - minutes(ns.focusMinutesByDate, d);
+      if (m > 0) base.focusMinutesByDate[d] = m; else delete base.focusMinutesByDate[d];
+    });
+    if (sameSet(cs.hiddenCategories, ns.hiddenCategories)) base.hiddenCategories = idList(ws.hiddenCategories).sort();
+    // App cũ ghi thiếu trường: đám mây chưa nói gì về trường đó, mốc cũ vẫn còn đúng.
+    if (prev) BASE_KEYS.forEach(function (key) { if (key !== "events" && !says(cs, key)) base[key] = prev[key]; });
+    return base;
+  }
+
+  // Máy này có gì chưa đẩy so với mốc không? (không dựa vào cờ dirty: có thể là bản sửa của một tab đã đóng)
+  function matchesBase(base, payload) {
+    const mine = buildSyncBase(base.uid, payload);
+    return BASE_KEYS.every(function (key) { return base[key] === undefined || canon(base[key]) === canon(mine[key]); });
+  }
+
+  // Chữ ký rút gọn (53 bit) để so và lưu, thay cho chuỗi signature dài bằng cả tài liệu.
+  function hashOf(payload) {
+    const str = signature(payload);
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (b >>> 0).toString(36) + "." + (a >>> 0).toString(36);
+  }
+
+  // Cloud do app cũ ghi có thể thiếu trường; khi đổi tài khoản phải điền rỗng, nếu không store giữ dữ liệu của người trước.
+  function withAllFields(remote) {
+    const s = { hiddenCategories: [], customCategories: [], habits: [], habitLogs: {}, tasks: [], countdowns: [], focusMinutesByDate: {} };
+    const rs = settingsOf(remote);
+    Object.keys(rs).forEach(function (k) { if (!own(s, k) || says(rs, k)) s[k] = rs[k]; });
+    return { events: remote.events, settings: s, schemaVersion: remote.schemaVersion };
   }
 
   function makeErr(code, message) { const e = new Error(message || code); e.code = code; return e; }
@@ -196,14 +337,22 @@
     let writeErr = null;
     let online = deps.isOnline ? !!deps.isOnline() : true;
 
-    let dirty = false;               // có thay đổi cục bộ chưa đẩy (đồng bộ với meta trong store)
-    let localVersion = 0;
+    let dirty = false;               // có thay đổi cục bộ chưa đẩy (cờ bền nằm ở meta trong store)
     let timer = null;
-    let inFlight = false;
-    let again = false;
+    let inFlight = null;             // lần đẩy đang chờ máy chủ, xem flush()
     let retryTimer = null;
     let retryIdx = 0;
-    let lastSyncedSig = null;        // chữ ký của trạng thái mà đám mây (theo hiểu biết của ta) đang giữ
+
+    // Cặp (state trong RAM, mốc trong RAM). Tab khác cũng ghi mốc vào store, nhưng chỉ được dùng bản trong store
+    // khi state mà nó đi kèm nằm trên đường state của tab này đã đi qua (chain).
+    let base = null;                 // { maps: buildSyncBase(), at: hash của state đi kèm mốc, sent: lần ghi chưa rõ kết quả | null }
+    let chain = [];                  // hash các state mà RAM đã đi qua kể từ mốc; phần tử cuối là state hiện tại
+    let owner = null;                // uid mà state trong RAM thuộc về
+    let syncedHash = null;           // hash của state không còn gì để đẩy
+    let cloudHash = null;            // hash của nội dung đám mây đã gộp vào state
+    let floorMs = 0;                 // snapshot cũ hơn mức này đã bị lần ghi của chính mình thay thế
+    let deferred = null;             // snapshot tới giữa lúc đang đẩy
+    let lastRemote = null;           // chỉ dùng cho backend không có transactDoc
     let warnedSize = false;
     let lastWarn = "";
     let schemaCache = null;
@@ -257,69 +406,174 @@
       say(msg, { type: "error", timeout: 0 });
     }
 
+    // ---------- mốc ----------
+    function loadBase() {
+      const maps = store.getSyncBase();
+      if (!maps || !user || maps.uid !== user.uid) return null;
+      let note = null;
+      try { note = JSON.parse(maps.pending); } catch (e) {}
+      const sent = note && note.sent;
+      return {
+        maps: maps,
+        at: note && typeof note.at === "string" ? note.at : "",
+        sent: sent && sent.maps && typeof sent.maps === "object" ? sent : null
+      };
+    }
+    function saveBase(b) {
+      store.setSyncBase(Object.assign({}, b.maps, { pending: JSON.stringify({ at: b.at, sent: b.sent }) }));
+    }
+    // Nạp cặp (state, mốc) từ store: lúc bắt đầu phiên, hoặc vừa nạp lại state do tab khác ghi.
+    function loadPair(now) {
+      const s = loadBase();
+      chain = [now];
+      if (!s) return;
+      if (s.sent && s.sent.cloud === now && s.sent.at !== now) {
+        // Tab bị đóng sau khi áp bản đã ghi nhưng trước khi lưu mốc mới: state này chính là bản trên đám mây.
+        base = { maps: buildSyncBase(user.uid, store.getSyncPayload()), at: now, sent: null };
+        return;
+      }
+      base = s;
+      chain = [s.at, s.sent ? s.sent.at : "", now].filter(Boolean);
+    }
+    // Mốc đúng để gộp một state đã đi qua `path` với nội dung đám mây có hash `cloud`.
+    function resolveBase(path, mine, cloud) {
+      const s = loadBase();
+      // Ghi thành công nhưng mất phản hồi: đám mây đang giữ đúng bản mình gửi, nên phần đã gửi không còn là "chưa đẩy".
+      const hit = [s, mine].filter(function (b) { return b && b.sent && b.sent.cloud === cloud && path.indexOf(b.sent.at) !== -1; })[0];
+      if (hit) return { maps: hit.sent.maps, at: hit.sent.at, sent: null };
+      return s && path.indexOf(s.at) !== -1 ? s : mine;
+    }
+    // Tab khác có thể đã đẩy hộ: nhận mốc mới của nó rồi tính lại xem còn gì chưa đẩy.
+    function refreshDirty() {
+      base = resolveBase(chain, base, null);
+      if (!base) return;
+      dirty = !matchesBase(base.maps, store.getSyncPayload());
+      if (!dirty) { syncedHash = chain[chain.length - 1]; store.setSyncMeta({ dirty: false }); }
+    }
+
     // ---------- đẩy lên (debounce, gộp nhiều thay đổi thành 1 lần ghi) ----------
-    function canPush() { return !!(user && backend && initialDone && !blocked && !store.isReadOnly()); }
+    // Tab khác vừa chuyển sang tài khoản khác thì state trong localStorage không còn là của user này.
+    function ownsLocal() { const uid = store.getSyncMeta().uid; return !uid || uid === user.uid; }
+    function canPush() { return !!(user && backend && initialDone && !blocked && !store.isReadOnly() && ownsLocal()); }
 
-    function markDirty() {
-      dirty = true;
-      localVersion++;
-      store.setSyncMeta({ dirty: true });
-    }
-
-    function schedulePush(immediate) {
+    function clearPush() { if (timer) { timers.clearTimeout(timer); timer = null; } }
+    function schedulePush(delay) {
       if (!canPush()) return;
-      if (timer) { timers.clearTimeout(timer); timer = null; }
-      if (immediate) { flush(); return; }
-      timer = timers.setTimeout(function () { timer = null; flush(); emit(); }, DEBOUNCE_MS);
+      clearPush();
+      if (!delay) { flush(); return; }
+      timer = timers.setTimeout(function () { timer = null; flush(); emit(); }, delay);
     }
-
-    function queuePush() { dirty = true; localVersion++; store.setSyncMeta({ uid: user.uid, dirty: true }); schedulePush(true); }
 
     function scheduleRetry() {
       if (retryTimer) timers.clearTimeout(retryTimer);
       const delay = RETRY_MS[Math.min(retryIdx++, RETRY_MS.length - 1)];
-      retryTimer = timers.setTimeout(function () { retryTimer = null; if (dirty) schedulePush(true); }, delay);
+      retryTimer = timers.setTimeout(function () { retryTimer = null; if (dirty) schedulePush(0); }, delay);
+    }
+
+    // Tab khác có bản sửa chưa đẩy mà RAM của tab này chưa thấy (sự kiện storage chưa tới): nạp lại trước khi ghi đè.
+    function catchUp() { if (!dirty && store.getSyncMeta().dirty) store.reload(); }
+
+    function warnSize(bytes) {
+      if (!(bytes > WARN_BYTES) || bytes > MAX_BYTES || warnedSize) return;
+      warnedSize = true;
+      say("Lịch đang gần giới hạn dung lượng đồng bộ (" + Math.round(bytes / 1024) + " KB / ~1000 KB).", { type: "error", timeout: 0 });
+    }
+
+    // Đọc → gộp → ghi trong một giao dịch. Backend cũ chỉ có writeDoc: gộp với bản đám mây gần nhất đã biết.
+    function writeMerged(uid, mergeFn) {
+      if (backend.transactDoc) return Promise.resolve(backend.transactDoc(uid, mergeFn));
+      const payload = mergeFn(lastRemote);
+      if (!payload) return Promise.resolve({ data: lastRemote, wrote: false });
+      return Promise.resolve(backend.writeDoc(uid, payload)).then(function () { return { data: payload, wrote: true }; });
+    }
+
+    // Hàm gộp cho giao dịch: cùng đầu vào thì cùng kết quả, gọi lại bao nhiêu lần cũng được.
+    // Trước khi trả gói cần ghi, lưu dấu lần ghi vào mốc: nếu mất phản hồi, lần sau vẫn nhận ra bản mình đã ghi.
+    function mergeForWrite(flight, local, remote) {
+      if (flight.session !== session) throw makeErr("cancelled");
+      if (remote) {
+        const chk = checkRemote(remote);
+        if (!chk.ok) throw makeErr(chk.reason, chk.message);
+      }
+      const cloud = remote ? hashOf(remote) : null;
+      const from = flight.wrote[cloud] ? { maps: flight.maps, at: flight.at, sent: null } : resolveBase(flight.path, flight.from, cloud);
+      const m = merge3(from && from.maps, local, remote);
+      const next = hashOf(m.payload);
+      flight.conflicts = m.conflicts;
+      flight.bytes = 0;
+      if (next === cloud) return null;
+      flight.bytes = utf8Length(JSON.stringify(m.payload));
+      if (flight.bytes > MAX_BYTES) throw makeErr("too_large");
+      flight.wrote[next] = true;
+      const stored = loadBase();
+      if (from && (!stored || flight.path.indexOf(stored.at) !== -1)) {
+        const marked = { maps: from.maps, at: from.at, sent: { cloud: next, at: flight.at, maps: flight.maps } };
+        if (!flight.reloaded) base = marked;
+        saveBase(marked);
+      }
+      return m.payload;
     }
 
     function flush() {
-      if (!canPush()) return;
-      if (inFlight) { again = true; return; }
-      const payload = store.getSyncPayload();
-      const bytes = utf8Length(JSON.stringify(payload));
-      if (bytes > MAX_BYTES) {
-        writeErr = { code: "too_large", message: "Dữ liệu quá lớn để đồng bộ (" + Math.round(bytes / 1024) + " KB)" };
-        warnOnce("Lịch quá lớn để đồng bộ lên đám mây (giới hạn ~1 MB). Hãy xóa bớt sự kiện cũ.");
-        emit();
-        return;
-      }
-      if (bytes > WARN_BYTES && !warnedSize) {
-        warnedSize = true;
-        say("Lịch đang gần giới hạn dung lượng đồng bộ (" + Math.round(bytes / 1024) + " KB / ~1000 KB).", { type: "error", timeout: 0 });
-      }
-      const sig = signature(payload);
-      const version = localVersion;
-      const sess = session;
-      const uid = user.uid;
-      inFlight = true;
-      again = false;
+      if (!canPush() || inFlight) return;             // đang đẩy dở: pushDone() tự đẩy tiếp phần còn thiếu
+      catchUp();
+      refreshDirty();
+      if (!dirty) return;
+      clearPush();
+      const local = JSON.parse(JSON.stringify(store.getSyncPayload())); // bỏ khóa undefined: Firestore từ chối
+      const flight = {
+        session: session,
+        at: chain[chain.length - 1], path: chain.slice(), from: base,
+        maps: buildSyncBase(user.uid, local),         // mốc mới một khi phần gửi đi đã nằm trên đám mây
+        wrote: {}, conflicts: 0, bytes: 0, reloaded: false
+      };
+      inFlight = flight;
       let p;
-      try { p = Promise.resolve(backend.writeDoc(uid, payload)); } catch (e) { p = Promise.reject(e); }
-      p.then(function () {
-        if (sess !== session) return;
-        inFlight = false;
-        writeErr = null;
-        retryIdx = 0;
-        lastSyncedSig = sig;
-        if (localVersion === version) { dirty = false; store.setSyncMeta({ uid: uid, dirty: false }); }
-        if (localVersion !== version || again) { again = false; schedulePush(false); }
-        emit();
-      }, function (err) {
-        if (sess !== session) return;
-        inFlight = false;
-        writeErr = { code: err && err.code, message: describeError(err) };
-        if (!(err && String(err.code).indexOf("permission-denied") !== -1)) scheduleRetry();
-        emit();
-      });
+      try { p = writeMerged(user.uid, function (remote) { return mergeForWrite(flight, local, remote); }); }
+      catch (err) { pushFailed(flight, err); return; }
+      warnSize(flight.bytes);
+      p.then(function (res) { if (flight.session === session) pushDone(flight, res); },
+        function (err) { if (flight.session === session) pushFailed(flight, err); });
+    }
+
+    function pushDone(flight, res) {
+      inFlight = null;
+      writeErr = null;
+      retryIdx = 0;
+      warnSize(flight.bytes);
+      if (typeof res.readMs === "number") floorMs = res.readMs + (res.wrote ? 1 : 0);
+      const stored = flight.reloaded ? loadBase() : null;
+      if (flight.reloaded && !(stored && stored.sent && flight.wrote[stored.sent.cloud])) {
+        // Trong lúc chờ, tab khác đã gộp tiếp và lưu cặp (state, mốc) mới hơn; cặp đó đã nằm trong RAM.
+        if (dirty) schedulePush(DEBOUNCE_MS);
+      } else {
+        // Phần đã gửi coi như đã đồng ý với đám mây; chỉ còn những gì sửa thêm trong lúc chờ.
+        settle(res.data, { maps: flight.maps, at: flight.at, sent: null }, { conflicts: flight.conflicts });
+      }
+      takeDeferred();
+      emit();
+    }
+
+    function pushFailed(flight, err) {
+      const code = err && err.code ? String(err.code) : "";
+      inFlight = null;
+      if (code === "too_new" || code === "invalid") rejectRemote(code, err.message);
+      else if (code === "too_large") {
+        writeErr = { code: code, message: "Dữ liệu quá lớn để đồng bộ (" + Math.round(flight.bytes / 1024) + " KB)" };
+        warnOnce("Lịch quá lớn để đồng bộ lên đám mây (giới hạn ~1 MB). Hãy xóa bớt sự kiện cũ.");
+      } else writeErr = { code: err && err.code, message: describeError(err) };
+      // Lỗi do chính nội dung hoặc quyền: thử lại y nguyên cũng vô ích, chờ tới khi dữ liệu thay đổi.
+      const hopeless = ["too_new", "invalid", "too_large"].indexOf(code) !== -1 || /permission-denied|invalid-argument/.test(code);
+      if (!hopeless) scheduleRetry();
+      else if (chain[chain.length - 1] !== flight.at) schedulePush(DEBOUNCE_MS);
+      takeDeferred();
+      emit();
+    }
+
+    function takeDeferred() {
+      const snap = deferred;
+      deferred = null;
+      if (snap) handleSnapshot(snap);
     }
 
     // ---------- kiểm tra dữ liệu từ đám mây ----------
@@ -334,130 +588,134 @@
       if (reason === "too_new") blocked = message;
       warnOnce(message);
     }
-    function remoteOk() { listenErr = null; blocked = null; lastWarn = ""; }
-    function remoteSignature(data) { return signature({ events: data.events, settings: data.settings }); }
+    function acceptRemote(data) {
+      const chk = checkRemote(data);
+      if (!chk.ok) { rejectRemote(chk.reason, chk.message); return false; }
+      listenErr = null; blocked = null; lastWarn = "";
+      return true;
+    }
+
+    // ---------- gộp đám mây vào máy ----------
+    // Gộp nội dung đám mây vào state hiện tại, chốt mốc mới, rồi đẩy phần còn thiếu (nếu có).
+    // from: mốc khớp với state hiện tại, hoặc null. opts: { ms, conflicts, union, now }
+    function settle(cloud, from, opts) {
+      const uid = user.uid;
+      const local = store.getSyncPayload();
+      const m = merge3(from && from.maps, local, cloud);
+      const nextHash = hashOf(m.payload), localHash = hashOf(local);
+      const conflicts = m.conflicts + (opts.conflicts || 0);
+      const changed = nextHash !== localHash;
+      let now = local, undoKey = null;
+      if (changed) {
+        if (conflicts > 0 || opts.union) undoKey = store.backupState();
+        const r = store.applyRemoteState({ events: m.payload.events, settings: m.payload.settings });
+        if (!r.applied) {
+          rejectApply(r.reason);
+          if (from) { base = from; saveBase(from); }
+          dirty = !from || !matchesBase(from.maps, local);
+          if (dirty && !timer) schedulePush(DEBOUNCE_MS);
+          return;
+        }
+        now = store.getSyncPayload();
+        if (r.skipped > 0) warnOnce("Đã bỏ " + r.skipped + " bản ghi không hợp lệ từ đám mây.");
+      }
+      const at = changed ? hashOf(now) : localHash;
+      cloudHash = hashOf(cloud);
+      if (!backend.transactDoc) lastRemote = cloud;
+      markAgreed(agreeBase(uid, cloud, m.payload, now, from && from.maps), at, nextHash !== cloudHash, opts.ms);
+      announceMerge(uid, conflicts, opts.union && changed ? m.payload.events.length : -1, undoKey);
+      if (dirty && (opts.now || !timer)) schedulePush(opts.now ? 0 : DEBOUNCE_MS);
+    }
+
+    function rejectApply(reason) {
+      rejectRemote("invalid", "Không áp dụng được dữ liệu từ đám mây (" + reason + ") — dữ liệu trên máy được giữ nguyên.");
+    }
+
+    // ahead: state còn thứ đám mây chưa có.
+    function markAgreed(maps, at, ahead, ms) {
+      base = { maps: maps, at: at, sent: null };
+      chain = [at];
+      saveBase(base);
+      owner = user.uid;
+      dirty = ahead;
+      syncedHash = ahead ? cloudHash : at;
+      const meta = { uid: user.uid, dirty: ahead };
+      if (ms !== undefined) meta.lastRemoteMs = ms || store.getSyncMeta().lastRemoteMs;
+      store.setSyncMeta(meta);
+      if (!ahead) { clearPush(); writeErr = null; }
+    }
+
+    // Gộp êm thì không làm phiền; chỉ báo khi gộp lần đầu (không có mốc) hoặc có bản sửa bị bản khác thay thế.
+    function announceMerge(uid, conflicts, unionCount, undoKey) {
+      if (unionCount < 0 && conflicts === 0) return;
+      const opts = { type: "success", timeout: 15000 };
+      if (undoKey) {
+        opts.actionLabel = "Hoàn tác";
+        opts.onAction = function () {
+          if ((!user || user.uid === uid) && store.restoreBackup(undoKey)) say("Đã hoàn tác: dữ liệu trên máy về như trước khi gộp (đám mây sẽ được cập nhật theo bản này).", { type: "success" });
+          else say("Không hoàn tác được.", { type: "error" });
+        };
+      }
+      const clash = conflicts > 0 ? conflicts + " mục bị sửa ở cả hai nơi, đã giữ bản mới hơn." : "";
+      if (unionCount >= 0) say("Đã gộp dữ liệu trên máy với đám mây: " + unionCount + " sự kiện." + (clash ? " " + clash : ""), opts);
+      else say("Đồng bộ: " + clash, opts);
+    }
 
     // ---------- đối chiếu ban đầu sau khi đăng nhập ----------
     function reconcileInitial(snap) {
       const uid = user.uid;
-      const meta = store.getSyncMeta();
       const local = store.getSyncPayload();
-      const localSig = signature(local);
-      const remoteMs = snap.updatedAtMs || 0;
-      const sameAccount = meta.uid === uid;
-      const otherAccount = !!meta.uid && meta.uid !== uid;
-      const localEmpty = (local.events.length === 0 || store.isPristineSeed()) && !hasLifeOSData(local);
-
-      function finishSynced(ms) {
-        lastSyncedSig = signature(store.getSyncPayload());
-        dirty = false;
-        store.setSyncMeta({ uid: uid, lastRemoteMs: ms || meta.lastRemoteMs || 0, dirty: false });
-      }
-
-      let remote = null;
-      if (snap.exists) {
-        const chk = checkRemote(snap.data);
-        if (!chk.ok) { rejectRemote(chk.reason, chk.message); initialDone = true; return; }
-        remote = chk.data;
-        remoteOk();
-      }
-
-      function adoptRemote() {
-        const r = store.applyRemoteState(remote);
-        if (!r.applied) { rejectRemote(r.reason === "too_new" ? "too_new" : "invalid", "Không áp dụng được dữ liệu từ đám mây (" + r.reason + ") — dữ liệu trên máy được giữ nguyên."); return false; }
-        finishSynced(remoteMs);
-        return true;
-      }
-
-      function mergeAndPush() {
-        const key = store.backupState();
-        const merged = mergeEvents(local.events, remote.events);
-        const mergedSettings = mergeSettings(local.settings, remote.settings);
-        const r = store.applyRemoteState({ events: merged, settings: mergedSettings });
-        if (!r.applied) { rejectRemote("invalid", "Không gộp được dữ liệu từ đám mây (" + r.reason + ") — dữ liệu trên máy được giữ nguyên."); return; }
-        queuePush();
-        const opts = { type: "success", timeout: 15000 };
-        if (key) {
-          opts.actionLabel = "Hoàn tác";
-          opts.onAction = function () {
-            if (store.restoreBackup(key)) say("Đã hoàn tác: dữ liệu trên máy về như trước khi gộp (đám mây sẽ được cập nhật theo bản này).", { type: "success" });
-            else say("Không hoàn tác được.", { type: "error" });
-          };
-        }
-        say("Đã gộp dữ liệu trên máy với đám mây: " + merged.length + " sự kiện.", opts);
-      }
+      const hasData = (local.events.length > 0 && !store.isPristineSeed()) || hasLifeOSData(local);
+      if (snap.exists && !acceptRemote(snap.data)) return; // chưa đối chiếu được thì chưa được đẩy gì
+      const from = owner || store.getSyncMeta().uid;
+      if (from && from !== uid) { switchAccount(snap, hasData); return; }
 
       initialDone = true;
-
-      if (otherAccount) {
-        // Máy này từng gắn với tài khoản khác: KHÔNG gộp (tránh rò dữ liệu giữa hai tài khoản) → thay bằng dữ liệu của tài khoản mới.
-        const hadData = (local.events.length > 0 && !store.isPristineSeed()) || hasLifeOSData(local);
-        if (hadData) store.backupState();
-        if (remote) { if (!adoptRemote()) return; }
-        else if (hadData) {
-          store.applyRemoteState({
-            events: [],
-            settings: {
-              hiddenCategories: [],
-              customCategories: [],
-              habits: [],
-              habitLogs: {},
-              tasks: [],
-              countdowns: [],
-              focusMinutesByDate: {}
-            }
-          });
-          finishSynced(0);
-        }
-        else finishSynced(0);
-        if (hadData) say("Đã đổi sang tài khoản khác: dữ liệu trên máy được thay bằng dữ liệu của tài khoản này.", { type: "success", timeout: 10000 });
+      const here = chain[chain.length - 1];
+      if (!snap.exists) {
+        if (!hasData && !dirty) { markAgreed(buildSyncBase(uid, local), here, false, 0); return; }
+        base = null;                                  // tài liệu chưa có hoặc đã bị xóa: đẩy lại toàn bộ
+        store.setSyncBase(null);
+        dirty = true;
+        store.setSyncMeta({ uid: uid, dirty: true });
+        schedulePush(0);
         return;
       }
+      // Chưa có mốc nhưng máy này chắc chắn không có gì riêng → state hiện tại chính là mốc, tức là nhận bản đám mây.
+      if (!base && (from ? !dirty : !hasData)) base = { maps: buildSyncBase(uid, local), at: here, sent: null };
+      settle(snap.data, resolveBase(chain, base, hashOf(snap.data)), { ms: snap.updatedAtMs || 0, union: !base, now: true });
+    }
 
-      if (!remote) {
-        if (localEmpty && !meta.dirty) { finishSynced(0); return; }
-        queuePush();
-        return;
+    // Máy này từng gắn với tài khoản khác: KHÔNG gộp (tránh rò dữ liệu giữa hai tài khoản) → thay bằng dữ liệu của tài khoản mới.
+    function switchAccount(snap, hadData) {
+      const next = withAllFields(snap.exists ? snap.data : { events: [], settings: {} });
+      if (hadData) store.backupState();
+      if (snap.exists || hadData) {
+        const r = store.applyRemoteState({ events: next.events, settings: next.settings });
+        if (!r.applied) { rejectApply(r.reason); return; } // initialDone vẫn false: dữ liệu của người trước không được đẩy lên
       }
-
-      const remoteSig = remoteSignature(remote);
-      if (sameAccount) {
-        if (!meta.dirty) {
-          if (remoteSig === localSig) { finishSynced(remoteMs); return; }
-          adoptRemote();
-          return;
-        }
-        if (remoteSig === localSig) { finishSynced(remoteMs); return; }
-        if (meta.lastRemoteMs > 0 && remoteMs <= meta.lastRemoteMs) { queuePush(); return; } // đám mây chưa đổi từ lần sync cuối
-        mergeAndPush();                                                                       // cả hai phía cùng đổi
-        return;
-      }
-
-      // Lần đăng nhập đầu tiên trên thiết bị này
-      if (localEmpty) { adoptRemote(); return; }
-      if (remote.events.length === 0 && !hasLifeOSData(remote)) { queuePush(); return; }
-      if (remoteSig === localSig) { finishSynced(remoteMs); return; }
-      mergeAndPush();
+      initialDone = true;
+      const now = store.getSyncPayload();
+      cloudHash = snap.exists ? hashOf(snap.data) : null;
+      if (snap.exists && !backend.transactDoc) lastRemote = snap.data;
+      markAgreed(snap.exists ? agreeBase(user.uid, next, next, now, null) : buildSyncBase(user.uid, now), hashOf(now), false, snap.updatedAtMs || 0);
+      if (hadData) say("Đã đổi sang tài khoản khác: dữ liệu trên máy được thay bằng dữ liệu của tài khoản này.", { type: "success", timeout: 10000 });
     }
 
     // ---------- nhận thay đổi từ xa sau đối chiếu ban đầu ----------
     function applyLive(snap) {
-      if (!snap.exists) return;                       // tài liệu bị xóa từ xa: giữ bản local, lần sửa tới sẽ ghi lại
-      const chk = checkRemote(snap.data);
-      if (!chk.ok) { rejectRemote(chk.reason, chk.message); return; }
-      remoteOk();
-      const meta = store.getSyncMeta();
+      if (!snap.exists) { cloudHash = null; lastRemote = null; return; } // tài liệu bị xóa từ xa: giữ bản local, lần sửa tới sẽ ghi lại
+      if (!acceptRemote(snap.data) || !ownsLocal()) return;
       const remoteMs = snap.updatedAtMs || 0;
-      if (remoteMs && meta.lastRemoteMs && remoteMs < meta.lastRemoteMs) return; // cũ hơn trạng thái đã biết
-      const remoteSig = remoteSignature(chk.data);
-      if (remoteSig === lastSyncedSig) { if (remoteMs) store.setSyncMeta({ lastRemoteMs: remoteMs }); return; } // chính là bản mình đẩy/nhận
-      if (dirty || inFlight || timer) return;         // LWW: thay đổi cục bộ chưa đẩy sẽ ghi đè
-      if (remoteSig === signature(store.getSyncPayload())) { lastSyncedSig = remoteSig; if (remoteMs) store.setSyncMeta({ lastRemoteMs: remoteMs }); return; }
-      const r = store.applyRemoteState(chk.data);
-      if (!r.applied) { rejectRemote(r.reason === "too_new" ? "too_new" : "invalid", "Không áp dụng được dữ liệu từ đám mây (" + r.reason + ")."); return; }
-      lastSyncedSig = signature(store.getSyncPayload());
-      store.setSyncMeta({ uid: user.uid, lastRemoteMs: remoteMs || meta.lastRemoteMs || 0 });
-      if (r.skipped > 0) warnOnce("Đã bỏ " + r.skipped + " bản ghi không hợp lệ từ đám mây.");
+      if (remoteMs && remoteMs < Math.max(store.getSyncMeta().lastRemoteMs, floorMs)) return; // cũ hơn trạng thái đã biết
+      const hash = hashOf(snap.data);
+      if (hash === cloudHash) {                       // chính là bản mình đẩy/nhận
+        if (remoteMs) store.setSyncMeta({ lastRemoteMs: remoteMs });
+        if (dirty && !timer) schedulePush(DEBOUNCE_MS);
+        return;
+      }
+      catchUp();
+      settle(snap.data, resolveBase(chain, base, hash), { ms: remoteMs });
     }
 
     function handleSnapshot(snap) {
@@ -466,7 +724,9 @@
       if (snap.hasPendingWrites) return;              // echo của chính lần ghi cục bộ (chưa được server xác nhận)
       if (snap.fromCache) return;                     // chưa phải dữ liệu máy chủ
       if (listenErr && listenErr.code !== "invalid" && listenErr.code !== "too_new") listenErr = null;
-      if (!initialDone) reconcileInitial(snap); else applyLive(snap);
+      if (inFlight) deferred = snap;                  // giao dịch đang chạy tự đọc bản mới nhất; gộp sau khi nó xong
+      else if (!initialDone) reconcileInitial(snap);
+      else applyLive(snap);
       emit();
     }
 
@@ -477,16 +737,34 @@
 
     // ---------- thay đổi từ store ----------
     function onStoreChange(_state, source) {
-      if (source === "remote" || source === "storage") return; // không echo; tab khác tự xử lý việc đẩy của nó
+      if (source === "remote") return;                // do chính settle()/switchAccount() áp vào
+      if (source === "storage") { onOtherTab(); return; }
       if (!user) {
-        if (!store.isReadOnly() && store.getSyncMeta().uid && signature(store.getSyncPayload()) !== lastSyncedSig) store.setSyncMeta({ dirty: true });
+        if (!store.isReadOnly() && store.getSyncMeta().uid && hashOf(store.getSyncPayload()) !== syncedHash) store.setSyncMeta({ dirty: true });
         return;
       }
       if (store.isReadOnly()) return;
-      const sigNow = signature(store.getSyncPayload());
-      if (sigNow === lastSyncedSig) return;           // vd đổi view/sidebar: không phải dữ liệu đồng bộ
-      markDirty();
-      if (initialDone && !blocked) schedulePush(false);
+      const now = hashOf(store.getSyncPayload());
+      if (now === chain[chain.length - 1]) return;    // vd đổi view/sidebar: không phải dữ liệu đồng bộ
+      chain.push(now);
+      dirty = true;
+      store.setSyncMeta({ dirty: true });
+      schedulePush(DEBOUNCE_MS);
+      emit();
+    }
+
+    // Tab khác vừa ghi và store đã nạp lại state: nạp luôn mốc đi kèm. Tab đó thường tự đẩy; nếu nó đã đóng thì tab này đẩy thay.
+    function onOtherTab() {
+      owner = store.getSyncMeta().uid;
+      if (!user || store.isReadOnly()) return;
+      const now = hashOf(store.getSyncPayload());
+      if (now === chain[chain.length - 1]) return;    // không có gì mới: cặp trong RAM vẫn khớp
+      loadPair(now);
+      cloudHash = null;
+      if (inFlight) inFlight.reloaded = true;
+      dirty = !base || !matchesBase(base.maps, store.getSyncPayload());
+      syncedHash = dirty ? null : now;
+      if (dirty) schedulePush(TAKEOVER_MS); else clearPush();
       emit();
     }
 
@@ -496,7 +774,8 @@
       if (timer) { timers.clearTimeout(timer); timer = null; }
       if (retryTimer) { timers.clearTimeout(retryTimer); retryTimer = null; }
       if (unsubDoc) { try { unsubDoc(); } catch (e) {} unsubDoc = null; }
-      user = null; initialDone = false; inFlight = false; again = false;
+      user = null; initialDone = false; inFlight = null;
+      base = null; chain = []; cloudHash = null; deferred = null; lastRemote = null; floorMs = 0;
       blocked = null; listenErr = null; writeErr = null; retryIdx = 0; lastWarn = "";
     }
 
@@ -504,8 +783,9 @@
       if (user && user.uid === u.uid) { user = u; emit(); return; }
       endSession();
       user = u;
-      lastSyncedSig = null;
+      syncedHash = null;
       dirty = store.getSyncMeta().dirty === true;
+      loadPair(hashOf(store.getSyncPayload()));
       if (store.isReadOnly()) { emit(); return; }    // chế độ chỉ đọc: không đăng ký lắng nghe, không ghi
       unsubDoc = backend.subscribeDoc(u.uid, handleSnapshot, handleSnapError);
       emit();
@@ -516,7 +796,11 @@
       else { endSession(); emit(); }
     }
 
-    function subscribeStore() { if (!storeUnsub) storeUnsub = store.subscribe(onStoreChange); }
+    function subscribeStore() {
+      if (storeUnsub) return;
+      owner = store.getSyncMeta().uid;
+      storeUnsub = store.subscribe(onStoreChange);
+    }
 
     function start() {
       if (started || !backend) return;
@@ -554,7 +838,7 @@
 
     function setOnline(v) {
       online = !!v;
-      if (online && dirty && canPush() && !inFlight) schedulePush(true);
+      if (online && dirty && canPush() && !inFlight) schedulePush(0);
       emit();
     }
 
@@ -574,11 +858,14 @@
   const controller = createController({ store: Cal.store });
   Cal.sync = Object.assign(controller, {
     createController: createController,
+    merge3: merge3,
+    buildSyncBase: buildSyncBase,
     mergeEvents: mergeEvents,
     mergeSettings: mergeSettings,
     signature: signature,
     utf8Length: utf8Length,
     DEBOUNCE_MS: DEBOUNCE_MS,
+    TAKEOVER_MS: TAKEOVER_MS,
     WARN_BYTES: WARN_BYTES,
     MAX_BYTES: MAX_BYTES
   });

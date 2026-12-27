@@ -2986,7 +2986,7 @@ test("Sync: ghi đang treo (Firestore xếp hàng khi offline) → không ghi ch
   });
 });
 
-test("Sync: snapshot sau khi tự đẩy (cùng nội dung) không gây ghi lại; thay đổi từ xa khi đang chờ đẩy không ghi đè bản cục bộ (LWW)", function () {
+test("Sync: snapshot sau khi tự đẩy (cùng nội dung) không gây ghi lại; gộp 3 chiều khi đang chờ đẩy", function () {
   const env = syncSetup(rawState([sevt("l1", "local", 1)]));
   const { Cal, backend, clock } = env;
   backend.authCb(U1);
@@ -3000,9 +3000,13 @@ test("Sync: snapshot sau khi tự đẩy (cùng nội dung) không gây ghi lạ
     assertEqual(Cal.store.getSyncMeta().lastRemoteMs, 5000, "cập nhật mốc");
     Cal.store.createEvent(evData("mine-2"));   // đang chờ debounce
     backend.snapCb(snapOf([sevt("remote-only", "máy khác", 1)], 6000));
-    assert(idsOf(Cal).indexOf("remote-only") === -1, "bản từ xa bị bỏ qua khi có thay đổi chưa đẩy");
     clock.advance(1000);
-    assertEqual(backend.writes.length, 2, "bản cục bộ được đẩy (LWW)");
+    assertEqual(backend.writes.length, 2, "đẩy bản gộp một lần");
+    const titles = events => events.map(e => e.title).sort().join(",");
+    assertEqual(titles(backend.writes[1].payload.events), "mine-2,máy khác", "giữ cả hai phần thêm, tôn trọng xóa từ xa");
+    return tick().then(function () {
+      assertEqual(titles(Cal.store.allEvents()), "mine-2,máy khác", "máy nhận bản gộp");
+    });
   });
 });
 
