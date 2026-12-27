@@ -13,6 +13,7 @@
 
   const AI_STORAGE_KEY = "calendar.v1.ai";
   const SYNC_META_KEY = "calendar.v1.sync"; // metadata đồng bộ (uid, lastRemoteMs, dirty, pristineSeed) — KHÔNG chứa dữ liệu lịch
+  const SYNC_BASE_KEY = "calendar.v1.sync.base"; // mốc chung của lần đồng bộ gần nhất (chỉ id + updatedAt), dùng để gộp 3 chiều
   const BACKUP_PREFIX = "calendar.v1.backup.";
 let readOnly = false;
 let saveError = false;
@@ -677,6 +678,173 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     markUserModified();
     notify();
     return true;
+  }
+
+  // ===== Sửa một phần chuỗi lặp =====
+  // Ghi một lần, hỏng thì trả lại nguyên trạng. Mọi hàm mới bên dưới đều chốt thay đổi qua đây.
+  function commitOrRollback(snap) {
+    if (!save()) { restoreState(snap); return false; }
+    bumpSyncRevision();
+    markUserModified();
+    notify();
+    return true;
+  }
+  // updatedAt mới luôn lớn hơn bản cũ (kể cả sửa trong cùng 1 mili giây hoặc đồng hồ lệch) để sync nhận ra thay đổi.
+  function nextStamp(prev) {
+    return Math.max(Date.now(), (typeof prev === "number" && isFinite(prev)) ? prev + 1 : 0);
+  }
+  function shiftISO(iso, days) {
+    const d = Cal.date.parseISODate(iso);
+    return d ? Cal.date.toISODate(Cal.date.addDays(d, days)) : iso;
+  }
+  function daysBetweenISO(a, b) {
+    const da = Cal.date.parseISODate(a), db = Cal.date.parseISODate(b);
+    return da && db ? Cal.date.daysBetween(da, db) : 0;
+  }
+  function usesWeekdays(r) {
+    return !!r && r.freq === "weekly" && Array.isArray(r.byWeekdays) && r.byWeekdays.length > 0;
+  }
+
+  // Số buổi chuỗi đã sinh TRƯỚC occDate (tính cả buổi bị loại trừ); -1 nếu occDate không phải buổi thật.
+  // Cùng quy tắc với expandEventInRange nhưng tính thẳng, so ngày bằng chuỗi ISO nên không lệch ở vùng đổi giờ lúc nửa đêm.
+  function occurrenceIndex(master, occDate) {
+    const r = master && master.recurrence;
+    if (!r) return -1;
+    const base = Cal.date.parseISODate(master.date);
+    const occ = Cal.date.parseISODate(occDate);
+    if (!base || !occ || occDate < master.date) return -1;
+    if (r.until && occDate > r.until) return -1;
+    if (Array.isArray(r.exdates) && r.exdates.indexOf(occDate) !== -1) return -1;
+    let index;
+    if (usesWeekdays(r)) {
+      const weeks = Cal.date.daysBetween(Cal.date.startOfWeek(base), Cal.date.startOfWeek(occ)) / 7;
+      if (weeks % r.interval !== 0) return -1;
+      const toPos = function (wd) { return wd === 0 ? 6 : wd - 1; };
+      const positions = r.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; }).map(toPos);
+      const occPos = toPos(occ.getDay()), basePos = toPos(base.getDay());
+      if (positions.indexOf(occPos) === -1) return -1;
+      const countBefore = function (pos) { return positions.filter(function (p) { return p < pos; }).length; };
+      // Tuần đầu có thể thiếu các thứ đứng trước ngày gốc → trừ ra.
+      index = (weeks / r.interval) * positions.length + countBefore(occPos) - countBefore(basePos);
+    } else if (r.freq === "monthly" || r.freq === "yearly") {
+      const years = occ.getFullYear() - base.getFullYear();
+      const units = r.freq === "yearly" ? years : years * 12 + (occ.getMonth() - base.getMonth());
+      if (units % r.interval !== 0) return -1;
+      const expected = r.freq === "yearly" ? Cal.date.addYears(base, units) : Cal.date.addMonths(base, units);
+      if (Cal.date.toISODate(expected) !== occDate) return -1;
+      index = units / r.interval;
+    } else {
+      const stepDays = r.freq === "daily" ? r.interval : r.interval * 7;
+      const diff = Cal.date.daysBetween(base, occ);
+      if (diff % stepDays !== 0) return -1;
+      index = diff / stepDays;
+    }
+    if (Number.isInteger(r.count) && r.count > 0 && index >= r.count) return -1;
+    return index;
+  }
+
+  // Bản sao của master (kể cả trường lạ) đặt tại occDate rồi áp patch. KHÔNG đụng recurrence, id, createdAt, updatedAt.
+  function copyAtOccurrence(master, occDate, patch) {
+    const copy = cloneDeep(master);
+    const spanDays = master.endDate ? daysBetweenISO(master.date, master.endDate) : 0;
+    copy.date = patch.date !== undefined ? patch.date : occDate;
+    const endDate = patch.endDate !== undefined ? patch.endDate : (spanDays > 0 ? shiftISO(copy.date, spanDays) : null);
+    if (endDate && endDate !== copy.date) copy.endDate = endDate;
+    else delete copy.endDate;
+    if (patch.allDay !== undefined) {
+      if (patch.allDay) copy.allDay = true;
+      else delete copy.allDay;
+    }
+    if (patch.title !== undefined) copy.title = String(patch.title).trim();
+    if (patch.start !== undefined) copy.start = patch.start;
+    if (patch.end !== undefined) copy.end = patch.end;
+    if (patch.categoryId !== undefined) copy.categoryId = patch.categoryId;
+    if (patch.description !== undefined) copy.description = String(patch.description);
+    if (patch.completed !== undefined) copy.completed = patch.completed;
+    if (patch.taskId !== undefined) {
+      if (patch.taskId === null || patch.taskId === "") delete copy.taskId;
+      else copy.taskId = typeof patch.taskId === "string" ? patch.taskId.trim() : patch.taskId;
+    }
+    return copy;
+  }
+
+  // Tách 1 buổi khỏi chuỗi thành sự kiện đơn. Trả về sự kiện mới, hoặc null nếu không có gì thay đổi.
+  function detachOccurrence(masterId, occDate, patch) {
+    if (readOnly) { saveError = true; lastReason = "readonly"; return null; }
+    const idx = state.events.findIndex(function (e) { return e.id === masterId; });
+    if (idx === -1) return null;
+    const master = state.events[idx];
+    if (occurrenceIndex(master, occDate) === -1) return null;
+    const single = copyAtOccurrence(master, occDate, (patch && typeof patch === "object") ? patch : {});
+    const now = Date.now();
+    single.id = genId("ev");
+    single.recurrence = null;
+    single.createdAt = now;
+    single.updatedAt = now;
+    if (!validateEvent(single)) return null;
+    const nextMaster = cloneDeep(master);
+    nextMaster.recurrence.exdates = (Array.isArray(nextMaster.recurrence.exdates) ? nextMaster.recurrence.exdates : []).concat(occDate);
+    nextMaster.updatedAt = nextStamp(master.updatedAt);
+    const snap = snapshotState();
+    state.events[idx] = nextMaster;
+    state.events.push(single);
+    return commitOrRollback(snap) ? cloneDeep(single) : null;
+  }
+
+  // Quy tắc lặp cho phần sau của chuỗi. generated = số buổi đã sinh trước occDate.
+  function recurrenceAfterSplit(master, occDate, newDate, generated, patchRec) {
+    if (patchRec === null) return null;
+    const old = master.recurrence;
+    const rec = cloneDeep(patchRec !== undefined ? patchRec : old);
+    if (!rec || typeof rec !== "object") return rec;
+    if (Array.isArray(rec.byWeekdays)) rec.byWeekdays = rec.byWeekdays.filter(function (v, i, a) { return a.indexOf(v) === i; });
+    // Form gửi lại đúng số buổi cũ nghĩa là người dùng chưa đụng tới → vẫn trừ phần đã qua.
+    if (Number.isInteger(old.count) && rec.count === old.count) rec.count = old.count - generated;
+    delete rec.exdates;
+    if (Array.isArray(old.exdates)) {
+      const shift = usesWeekdays(rec) ? 0 : daysBetweenISO(occDate, newDate);
+      rec.exdates = old.exdates.filter(function (d) { return d >= occDate; })
+        .map(function (d) { return shift ? shiftISO(d, shift) : d; });
+    }
+    return rec;
+  }
+
+  // "Từ buổi này trở đi". before = chuỗi cũ đã cắt (null nếu occDate là buổi đầu), after = phần sau.
+  function splitSeries(masterId, occDate, patch) {
+    if (readOnly) { saveError = true; lastReason = "readonly"; return null; }
+    const idx = state.events.findIndex(function (e) { return e.id === masterId; });
+    if (idx === -1) return null;
+    const master = state.events[idx];
+    const generated = occurrenceIndex(master, occDate);
+    if (generated === -1) return null;
+    const p = (patch && typeof patch === "object") ? patch : {};
+    const now = Date.now();
+    const after = copyAtOccurrence(master, occDate, p);
+    after.recurrence = recurrenceAfterSplit(master, occDate, after.date, generated, p.recurrence);
+    let before = null;
+    if (generated === 0) {
+      after.updatedAt = nextStamp(master.updatedAt); // buổi đầu: sửa thẳng chuỗi gốc, giữ id
+    } else {
+      after.id = genId("ev");
+      after.createdAt = now;
+      after.updatedAt = now;
+      before = cloneDeep(master);
+      before.recurrence.until = shiftISO(occDate, -1);
+      delete before.recurrence.count;
+      if (Array.isArray(before.recurrence.exdates)) before.recurrence.exdates = before.recurrence.exdates.filter(function (d) { return d < occDate; });
+      before.updatedAt = nextStamp(master.updatedAt);
+      if (!validateEvent(before)) return null;
+    }
+    if (!validateEvent(after)) return null;
+    const snap = snapshotState();
+    if (before) {
+      state.events[idx] = before;
+      state.events.push(after);
+    } else {
+      state.events[idx] = after;
+    }
+    if (!commitOrRollback(snap)) return null;
+    return { before: before ? cloneDeep(before) : null, after: cloneDeep(after) };
   }
 
   function setHiddenCategories(arr) {
@@ -1605,6 +1773,61 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   }
   function isPristineSeed() { return pristineSeed; }
 
+  // ===== Mốc chung cho gộp 3 chiều =====
+  // Các bảng tra dùng Object.create(null): id lấy từ dữ liệu ngoài, không được dính "__proto__" hay "constructor".
+  function cleanMap(obj, pick) {
+    const out = Object.create(null);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+    Object.keys(obj).forEach(function (k) {
+      const v = pick(obj[k], k);
+      if (v !== undefined) out[k] = v;
+    });
+    return out;
+  }
+  function cleanSyncBase(b) {
+    const stamp = function (v) { return (typeof v === "number" && isFinite(v)) ? v : undefined; };
+    const strings = function (arr) { return arr.filter(function (x, i) { return typeof x === "string" && arr.indexOf(x) === i; }); };
+    const out = {
+      uid: (typeof b.uid === "string" && b.uid) ? b.uid : null,
+      events: cleanMap(b.events, stamp),
+      habits: cleanMap(b.habits, stamp),
+      tasks: cleanMap(b.tasks, stamp),
+      countdowns: cleanMap(b.countdowns, stamp),
+      customCategories: cleanMap(b.customCategories, function (v) { return typeof v === "string" ? v : undefined; }),
+      habitLogs: cleanMap(b.habitLogs, function (v, iso) {
+        if (!isValidISODate(iso) || !Array.isArray(v)) return undefined;
+        const ids = strings(v);
+        return ids.length > 0 ? ids : undefined;
+      }),
+      focusMinutesByDate: cleanMap(b.focusMinutesByDate, function (v, iso) {
+        return (isValidISODate(iso) && typeof v === "number" && isFinite(v) && v >= 0) ? v : undefined;
+      }),
+      hiddenCategories: Array.isArray(b.hiddenCategories) ? strings(b.hiddenCategories) : undefined,
+      pending: typeof b.pending === "string" ? b.pending : undefined
+    };
+    return out;
+  }
+  function getSyncBase() {
+    try {
+      const p = JSON.parse(localStorage.getItem(SYNC_BASE_KEY));
+      if (!p || typeof p !== "object" || !p.events || typeof p.events !== "object" || Array.isArray(p.events)) return null;
+      return cleanSyncBase(p);
+    } catch (e) { return null; }
+  }
+  // Ghi hỏng thì xóa luôn mốc cũ: mốc sai làm gộp nhầm thành "đã xóa", còn không có mốc thì chỉ gộp dư.
+  function setSyncBase(base) {
+    if (readOnly) return false;
+    const clearing = base === null || base === undefined;
+    try {
+      if (!clearing && typeof base === "object" && !Array.isArray(base)) {
+        localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(cleanSyncBase(base)));
+        return true;
+      }
+    } catch (e) {}
+    try { localStorage.removeItem(SYNC_BASE_KEY); } catch (e) { return false; }
+    return clearing;
+  }
+
   // Kiểm tra + chuẩn hóa danh sách sự kiện từ nguồn ngoài (cùng quy tắc importEvents: cắt title/description, bù trường thiếu, validateEvent, khử trùng id).
   function sanitizeRecords(records) {
     const byId = {};
@@ -1696,6 +1919,220 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     return true;
   }
 
+  // ===== Nhập lại file sao lưu =====
+  function indexById(list) {
+    const map = Object.create(null);
+    list.forEach(function (x, i) { map[x.id] = i; });
+    return map;
+  }
+  // Gộp theo id, giữ thứ tự bản trên máy. fileWins(cur, rec) quyết định khi trùng id. accepted = số bản lấy từ file.
+  function mergeFromFile(localList, fileList, fileWins) {
+    const list = localList.slice();
+    const pos = indexById(list);
+    let accepted = 0;
+    fileList.forEach(function (rec) {
+      if (pos[rec.id] === undefined) { pos[rec.id] = list.length; list.push(rec); accepted++; }
+      else if (fileWins(list[pos[rec.id]], rec)) { list[pos[rec.id]] = rec; accepted++; }
+    });
+    return { list: list, accepted: accepted };
+  }
+
+  // obj: nội dung exportJSON(), file cũ { events }, hoặc mảng sự kiện. Trường nào file không có thì giữ bản trên máy.
+  // reason (khi saved = false): "readonly" | "invalid" | "too_new" | "backup" | "quota" | "other".
+  function importBackup(obj, opts) {
+    const result = { events: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: null };
+    const fail = function (reason) {
+      return { events: 0, habits: 0, tasks: 0, countdowns: 0, categories: 0, skipped: 0, backupKey: null, saved: false, reason: reason };
+    };
+    if (readOnly) { saveError = true; lastReason = "readonly"; return fail("readonly"); }
+    const file = Array.isArray(obj) ? { events: obj } : obj;
+    if (!file || typeof file !== "object" || !Array.isArray(file.events)) return fail("invalid");
+    if (typeof file.schemaVersion === "number" && file.schemaVersion > SCHEMA_VERSION) return fail("too_new");
+    const replace = !!opts && opts.mode === "replace";
+    const fs = (file.settings && typeof file.settings === "object") ? file.settings : {};
+    const isMap = function (v) { return !!v && typeof v === "object" && !Array.isArray(v); };
+
+    result.backupKey = backupState();
+    if (replace && !result.backupKey) { saveError = true; lastReason = "quota"; return fail("backup"); }
+    const snap = snapshotState();
+    const abort = function (reason) {
+      restoreState(snap);
+      // Dữ liệu không đổi nên bản sao lưu vừa tạo là thừa, bỏ đi cho đỡ chật bộ nhớ.
+      if (result.backupKey) { try { localStorage.removeItem(result.backupKey); } catch (e) {} }
+      return fail(reason);
+    };
+    const s = state.settings;
+    const always = function () { return true; };
+    const newerOrEqual = function (cur, rec) { return rec.updatedAt >= cur.updatedAt; };
+    function take(localList, rawList, cleanList, fileWins) {
+      const merged = replace ? { list: cleanList, accepted: cleanList.length } : mergeFromFile(localList, cleanList, fileWins);
+      result.skipped += rawList.length - merged.accepted;
+      return merged;
+    }
+
+    // Danh mục phải vào trước, nếu không sự kiện thuộc danh mục tùy chỉnh sẽ trượt validateEvent.
+    if (Array.isArray(fs.customCategories)) {
+      const cats = take(s.customCategories || [], fs.customCategories, normalizeCustomCategories(fs.customCategories), always);
+      s.customCategories = cats.list;
+      result.categories = cats.accepted;
+      cachedCustomCatRef = null;
+    }
+    const clean = sanitizeRecords(file.events).events;
+    if (replace && file.events.length > 0 && clean.length === 0) return abort("invalid");
+    const events = take(state.events, file.events, clean, always);
+    state.events = events.list;
+    result.events = events.accepted;
+    if (replace && Array.isArray(fs.hiddenCategories)) {
+      s.hiddenCategories = fs.hiddenCategories.filter(function (x) { return typeof x === "string"; });
+    }
+    if (Array.isArray(fs.habits)) {
+      const habits = take(s.habits || [], fs.habits, normalizeHabits(fs.habits), newerOrEqual);
+      s.habits = habits.list;
+      result.habits = habits.accepted;
+    }
+    let logs = s.habitLogs || {};
+    if (isMap(fs.habitLogs)) {
+      if (replace) logs = fs.habitLogs;
+      else {
+        const union = Object.assign({}, logs);
+        Object.keys(fs.habitLogs).forEach(function (iso) {
+          if (isValidISODate(iso) && Array.isArray(fs.habitLogs[iso])) union[iso] = (union[iso] || []).concat(fs.habitLogs[iso]);
+        });
+        logs = union;
+      }
+    }
+    s.habitLogs = normalizeHabitLogs(logs, s.habits); // khử trùng + bỏ nhật ký của thói quen không còn
+    if (Array.isArray(fs.tasks)) {
+      const tasks = take(s.tasks || [], fs.tasks, normalizeTasks(fs.tasks, getCategories()), newerOrEqual);
+      s.tasks = tasks.list;
+      result.tasks = tasks.accepted;
+    }
+    s.tasks = normalizeTasks(s.tasks, getCategories()); // danh mục có thể vừa bị thay
+    if (Array.isArray(fs.countdowns)) {
+      const countdowns = take(s.countdowns || [], fs.countdowns, normalizeCountdowns(fs.countdowns), newerOrEqual);
+      s.countdowns = countdowns.list;
+      result.countdowns = countdowns.accepted;
+    }
+    if (isMap(fs.focusMinutesByDate)) {
+      const mins = normalizeFocusMinutes(fs.focusMinutesByDate);
+      if (!replace) {
+        const cur = s.focusMinutesByDate || {};
+        Object.keys(cur).forEach(function (iso) { mins[iso] = Math.max(cur[iso], mins[iso] || 0); });
+      }
+      s.focusMinutesByDate = mins;
+    }
+    if (!save()) return abort(lastReason || "other");
+    bumpSyncRevision();
+    markUserModified();
+    notify();
+    result.saved = true;
+    return result;
+  }
+
+  // ===== Hoàn tác theo phần chênh =====
+  const UNDO_LISTS = ["customCategories", "events", "habits", "tasks", "countdowns"];
+  function captureUndoState() {
+    const s = state.settings;
+    return cloneDeep({
+      events: state.events,
+      customCategories: s.customCategories || [],
+      habits: s.habits || [],
+      tasks: s.tasks || [],
+      countdowns: s.countdowns || [],
+      hiddenCategories: s.hiddenCategories || [],
+      habitLogs: s.habitLogs || {},
+      focusMinutesByDate: s.focusMinutesByDate || {}
+    });
+  }
+  // Chỉ giữ phần khác nhau, để nút Hoàn tác không ôm hai bản sao của cả lịch.
+  function diffUndoState(before, after) {
+    const d = { records: {}, hidden: { added: [], removed: [] }, logs: [], focus: [], empty: true };
+    UNDO_LISTS.forEach(function (key) {
+      const rows = [];
+      const a = indexById(after[key]), b = indexById(before[key]);
+      before[key].forEach(function (rec, i) {
+        const now = a[rec.id] === undefined ? null : after[key][a[rec.id]];
+        if (!now || JSON.stringify(now) !== JSON.stringify(rec)) rows.push({ id: rec.id, index: i, before: rec, stamp: now ? now.updatedAt : 0 });
+      });
+      after[key].forEach(function (rec) { if (b[rec.id] === undefined) rows.push({ id: rec.id, before: null }); });
+      d.records[key] = rows;
+      if (rows.length > 0) d.empty = false;
+    });
+    d.hidden.added = after.hiddenCategories.filter(function (x) { return before.hiddenCategories.indexOf(x) === -1; });
+    d.hidden.removed = before.hiddenCategories.filter(function (x) { return after.hiddenCategories.indexOf(x) === -1; });
+    Object.keys(Object.assign({}, before.habitLogs, after.habitLogs)).forEach(function (iso) {
+      const b = before.habitLogs[iso] || [], a = after.habitLogs[iso] || [];
+      b.forEach(function (id) { if (a.indexOf(id) === -1) d.logs.push({ iso: iso, id: id, had: true }); });
+      a.forEach(function (id) { if (b.indexOf(id) === -1) d.logs.push({ iso: iso, id: id, had: false }); });
+    });
+    Object.keys(Object.assign({}, before.focusMinutesByDate, after.focusMinutesByDate)).forEach(function (iso) {
+      const delta = (after.focusMinutesByDate[iso] || 0) - (before.focusMinutesByDate[iso] || 0);
+      if (delta !== 0) d.focus.push({ iso: iso, delta: delta });
+    });
+    if (d.hidden.added.length || d.hidden.removed.length || d.logs.length || d.focus.length) d.empty = false;
+    return d;
+  }
+  // Bản ghi có trong phần chênh → về bản before; bản ghi được thêm → bỏ; còn lại giữ nguyên.
+  function revertRecords(list, rows, stamped) {
+    const added = Object.create(null);
+    rows.forEach(function (row) { if (!row.before) added[row.id] = true; });
+    const out = list.filter(function (x) { return !added[x.id]; });
+    rows.forEach(function (row) {
+      if (!row.before) return;
+      const rec = cloneDeep(row.before);
+      const at = out.findIndex(function (x) { return x.id === row.id; });
+      if (stamped) rec.updatedAt = Math.max(nextStamp(rec.updatedAt), nextStamp(row.stamp), nextStamp(at === -1 ? 0 : out[at].updatedAt));
+      if (at !== -1) out[at] = rec;
+      else out.splice(Math.min(row.index, out.length), 0, rec); // trả về đúng chỗ cũ trong danh sách
+    });
+    return out;
+  }
+  function applyUndoDiff(d) {
+    const s = state.settings;
+    s.customCategories = revertRecords(s.customCategories || [], d.records.customCategories, false);
+    cachedCustomCatRef = null;
+    state.events = revertRecords(state.events, d.records.events, true);
+    ["habits", "tasks", "countdowns"].forEach(function (key) { s[key] = revertRecords(s[key] || [], d.records[key], true); });
+    // Danh mục có thể đã mất (hoàn tác việc thêm danh mục, hoặc máy khác xóa): đưa về "personal" như deleteCategory.
+    state.events.concat(s.tasks).forEach(function (x) {
+      if (!hasCategoryId(x.categoryId)) { x.categoryId = "personal"; x.updatedAt = nextStamp(x.updatedAt); }
+    });
+    s.hiddenCategories = (s.hiddenCategories || []).filter(function (x) { return d.hidden.added.indexOf(x) === -1; });
+    d.hidden.removed.forEach(function (x) { if (s.hiddenCategories.indexOf(x) === -1) s.hiddenCategories.push(x); });
+    const logs = Object.assign({}, s.habitLogs);
+    d.logs.forEach(function (row) {
+      const rest = (logs[row.iso] || []).filter(function (id) { return id !== row.id; });
+      logs[row.iso] = row.had ? rest.concat(row.id) : rest;
+    });
+    s.habitLogs = normalizeHabitLogs(logs, s.habits);
+    const focus = Object.assign({}, s.focusMinutesByDate);
+    d.focus.forEach(function (row) { focus[row.iso] = (focus[row.iso] || 0) - row.delta; });
+    s.focusMinutesByDate = normalizeFocusMinutes(focus);
+  }
+  // Gọi NGAY TRƯỚC một thay đổi đồng bộ (cùng lượt chạy): const undo = undoPoint(); deleteHabit(id); toast({ onAction: undo }).
+  function undoPoint() {
+    let before = captureUndoState();
+    let diff = null;
+    let used = false;
+    function settle() {
+      if (diff) return;
+      diff = diffUndoState(before, captureUndoState());
+      before = null;
+    }
+    Promise.resolve().then(settle);
+    return function undo() {
+      if (readOnly) { saveError = true; lastReason = "readonly"; return false; }
+      if (used) return false;
+      settle();
+      if (diff.empty) return false;
+      const snap = snapshotState();
+      applyUndoDiff(diff);
+      if (!commitOrRollback(snap)) return false; // chưa dùng: còn thử lại được
+      used = true;
+      return true;
+    };
+  }
+
   init();
 
   Cal.store = {
@@ -1716,6 +2153,8 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     excludeOccurrence: excludeOccurrence,
     unexcludeOccurrence: unexcludeOccurrence,
     restoreEvent: restoreEvent,
+    detachOccurrence: detachOccurrence,
+    splitSeries: splitSeries,
     setHiddenCategories: setHiddenCategories,
     setSidebarCollapsed: setSidebarCollapsed,
     setSettings: setSettings,
@@ -1742,6 +2181,8 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     subscribe: subscribe,
     exportJSON: exportJSON,
     importEvents: importEvents,
+    importBackup: importBackup,
+    undoPoint: undoPoint,
     validateEvent: validateEvent,
     migrate: migrate,
     reload: reload,
@@ -1753,6 +2194,8 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     purgeBefore: purgeBefore,
     getSyncMeta: getSyncMeta,
     setSyncMeta: setSyncMeta,
+    getSyncBase: getSyncBase,
+    setSyncBase: setSyncBase,
     isPristineSeed: isPristineSeed,
     backupState: backupState,
     restoreBackup: restoreBackup,
