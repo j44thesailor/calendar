@@ -1,24 +1,54 @@
-const { fresh } = require("./helpers.js");
+// Chạy: node tests/run.js [--tz=all] [--only=<chuỗi>] [--jobs=N] — cách chia phần và múi giờ nằm ở tests/runner.js.
+if (!process.env.CAL_TEST_WORKER) { require("./runner.js").main(); return; }
+
+const runner = require("./runner.js");
+const helpers = require("./helpers.js");
+const { fresh } = helpers;
 const EMPTY = JSON.stringify({ schemaVersion: 1, events: [], settings: { hiddenCategories: [], sidebarCollapsed: false } });
 
 const KNOWN_FAILING = new Set([
 ]);
 
+// Test cần file nhị phân có thể vắng trong bản zip: thiếu thì báo bỏ qua, không báo hỏng.
+const AUDIO_FILES = ["rain.mp3", "campfire.mp3", "brown-noise.wav", "lofi-lamplight.mp3", "lofi-pixel.mp3", "lofi-rain.mp3"];
+const SKIP_IF = {
+  "Audio Music: CC0 presets, parseYouTubeId, YouTube/local file/volume controls & bundled audio files exist": function () {
+    const dir = require("path").join(__dirname, "..", "assets", "audio");
+    const missing = AUDIO_FILES.filter(function (n) { return !require("fs").existsSync(require("path").join(dir, n)); });
+    return missing.length ? "thiếu file âm thanh: " + missing.join(", ") : "";
+  }
+};
+
 const results = [];
 const pendingAsync = [];
-function test(name, fn) {
-  const fail = function (e) { return { name: name, pass: false, err: e && e.message ? e.message : String(e) }; };
+const shardParts = String(process.env.CAL_TEST_SHARD || "0/1").split("/");
+const inShard = runner.makeSharder(parseInt(shardParts[0], 10), parseInt(shardParts[1], 10));
+const onlyText = process.env.CAL_TEST_ONLY || "";
+let registered = 0;
+
+function runTest(name, fn, known) {
+  if (onlyText && name.indexOf(onlyText) === -1) return;
+  const index = registered++;
+  if (!inShard(name)) return;
+  const base = { index: index, name: name, known: !!known || KNOWN_FAILING.has(name) };
+  const done = function (extra) { return Object.assign({}, base, extra); };
+  const fail = function (e) { return done({ pass: false, err: e && e.message ? e.message : String(e) }); };
+  const skipWhy = SKIP_IF[name] ? SKIP_IF[name]() : "";
+  if (skipWhy) { results.push(done({ pass: false, skipped: skipWhy })); return; }
   let out;
   try { out = fn(); } catch (e) { results.push(fail(e)); return; }
   if (out && typeof out.then === "function") {
     // test bất đồng bộ: giữ đúng thứ tự kết quả bằng cách đặt chỗ trước
     const slot = results.length;
     results.push(null);
-    pendingAsync.push(out.then(function () { results[slot] = { name: name, pass: true }; }, function (e) { results[slot] = fail(e); }));
+    pendingAsync.push(out.then(function () { results[slot] = done({ pass: true }); }, function (e) { results[slot] = fail(e); }));
   } else {
-    results.push({ name: name, pass: true });
+    results.push(done({ pass: true }));
   }
 }
+function test(name, fn) { runTest(name, fn, false); }
+// Lỗi đã biết, chưa sửa: hỏng là đúng dự kiến; tự nhiên đạt thì cả lượt chạy báo lỗi để buộc đổi về test().
+test.knownFailing = function (name, fn) { runTest(name, fn, true); };
 function assert(cond, msg) { if (!cond) throw new Error(msg || "assertion failed"); }
 function assertEqual(actual, expected, msg) { if (actual !== expected) throw new Error(msg + ": expected " + expected + ", got " + actual); }
 
@@ -5268,19 +5298,13 @@ test("Perf: PixelWorld pauses rAF on visibilitychange hidden, resumes when visib
   assertEqual((listeners.visibilitychange || []).length, 0, "removes visibilitychange listener on destroy");
 });
 
-Promise.all(pendingAsync).then(function () {
-let pass = 0, fail = 0, knownFail = 0, knownPass = 0;
-for (const r of results) {
-  const isKnown = KNOWN_FAILING.has(r.name);
-  if (r.pass) {
-    if (isKnown) { knownPass++; console.log("KNOWN-FAILING PASSED (unexpected): " + r.name); }
-    else { pass++; console.log("PASS: " + r.name); }
-  } else {
-    if (isKnown) { knownFail++; console.log("KNOWN-FAILING (expected): " + r.name + " -> " + r.err); }
-    else { fail++; console.log("FAIL: " + r.name + " -> " + r.err); }
-  }
-}
-console.log("");
-console.log("pass=" + pass + " fail=" + fail + " known-failing=" + knownFail + " known-passed=" + knownPass);
-process.exit(fail === 0 && knownPass === 0 ? 0 : 1);
+// ==================== tests/cases/*.js (mỗi task một file) ====================
+fs.readdirSync(nodePath.join(__dirname, "cases")).filter(function (f) { return /\.js$/.test(f); }).sort().forEach(function (f) {
+  require("./cases/" + f)(Object.assign({}, helpers, { test: test, assert: assert, assertEqual: assertEqual, EMPTY: EMPTY, runner: runner }));
 });
+
+function finish(msg) { process.send(msg, function () { process.exit(0); }); }
+Promise.all(pendingAsync).then(function () {
+  if (process.env.CAL_TEST_TZ) runner.assertTimeZone(process.env.CAL_TEST_TZ);
+  finish({ registered: registered, results: results });
+}).catch(function (e) { finish({ error: e && e.message ? e.message : String(e), registered: registered, results: [] }); });

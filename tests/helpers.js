@@ -51,8 +51,15 @@ function makeCanvas2DContext() {
 }
 
 function makeElement(tag, doc) {
+  let html = "";
   const el = {
-    innerHTML: "",
+    // Như trình duyệt: gán innerHTML là bỏ hết phần tử con cũ.
+    get innerHTML() { return html; },
+    set innerHTML(v) {
+      html = String(v);
+      this.children.forEach(function (c) { if (c) c.parentNode = null; });
+      this.children = [];
+    },
     textContent: "",
     style: makeStyle(),
     dataset: {},
@@ -84,6 +91,8 @@ function makeElement(tag, doc) {
       return child;
     },
     remove: function () { if (this.parentNode) this.parentNode.removeChild(this); },
+    contains: function (other) { for (let n = other; n; n = n.parentNode) if (n === this) return true; return false; },
+    get isConnected() { for (let n = this; n; n = n.parentNode) if (doc && (n === doc.body || n === doc.documentElement)) return true; return false; },
     getBoundingClientRect: function () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; },
     classList: null,
     setAttribute: function (name, value) {
@@ -118,7 +127,7 @@ function makeElement(tag, doc) {
     dispatchEvent: function (ev) {
       const t = ev && ev.type;
       if (ev && typeof ev === "object" && !ev.target) ev.target = this;
-      if (t && this._listeners[t]) this._listeners[t].slice().forEach(function (cb) { try { cb(ev); } catch (e) {} });
+      if (t && this._listeners[t]) this._listeners[t].slice().forEach(function (cb) { try { cb(ev); } catch (e) { if (doc) doc._listenerErrors.push(e); } });
       if (typeof this.onkeydown === "function" && t === "keydown") this.onkeydown(ev);
       if (typeof this.onclick === "function" && t === "click") this.onclick(ev);
       if (typeof this.onsubmit === "function" && t === "submit") this.onsubmit(ev);
@@ -288,20 +297,50 @@ function matches(node, sel) {
   return matchesSingle(node, sel);
 }
 
+// Mỗi file js/ chỉ đọc và biên dịch một lần cho cả tiến trình; mỗi fresh() vẫn chạy lại mã trong context riêng.
+const scriptCache = {};
+function runModule(sandbox, file) {
+  if (!scriptCache[file]) {
+    const full = path.join(__dirname, "..", "js", file);
+    scriptCache[file] = new vm.Script(fs.readFileSync(full, "utf8"), { filename: full });
+  }
+  scriptCache[file].runInContext(sandbox);
+}
+
+// options:
+//   matchMedia, reducedMotion   như cũ
+//   data                        object lưu trữ dùng chung (hai tab cùng trình duyệt), xem freshTabs()
+//   quotaChars                  giới hạn tổng số ký tự (khóa + giá trị) của localStorage, giống trình duyệt thật
+//   Date                        lớp Date giả, xem fakeDate()
 function fresh(seed, options) {
   const opts = options && typeof options === "object" ? options : {};
-  const data = {};
+  const DateCtor = opts.Date || Date;
+  const data = opts.data || {};
   if (typeof seed === "string") data["calendar.v1"] = seed;
   else if (seed && typeof seed === "object") Object.assign(data, seed);
 
   const localStorage = {
     quotaExceeded: false,
+    quotaChars: typeof opts.quotaChars === "number" ? opts.quotaChars : Infinity,
+    onChange: null, // freshTabs() gắn vào để phát sự kiện "storage" cho tab khác
+    usedChars: function () { let n = 0; for (const k in data) n += k.length + data[k].length; return n; },
     getItem: function (k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
     setItem: function (k, v) {
       if (this.quotaExceeded) { const err = new Error("Quota exceeded"); err.name = "QuotaExceededError"; throw err; }
-      data[k] = String(v);
+      const next = String(v);
+      const old = Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null;
+      if (this.quotaChars !== Infinity) {
+        const after = this.usedChars() - (old === null ? 0 : k.length + old.length) + k.length + next.length;
+        if (after > this.quotaChars) { const err = new Error("Quota exceeded"); err.name = "QuotaExceededError"; throw err; }
+      }
+      data[k] = next;
+      if (this.onChange && old !== next) this.onChange(k, next);
     },
-    removeItem: function (k) { delete data[k]; },
+    removeItem: function (k) {
+      const had = Object.prototype.hasOwnProperty.call(data, k);
+      delete data[k];
+      if (this.onChange && had) this.onChange(k, null);
+    },
     clear: function () { for (const k in data) delete data[k]; },
     key: function (i) { return Object.keys(data)[i] || null; },
     get length() { return Object.keys(data).length; },
@@ -310,6 +349,7 @@ function fresh(seed, options) {
 
   const doc = {
     _byId: {},
+    _listenerErrors: [], // lỗi ném ra trong listener: trình duyệt chỉ ghi console, test phải kiểm tra danh sách này
     activeElement: null,
     createElement: function (tag) { return makeElement(tag, this); },
     createElementNS: function (ns, tag) { 
@@ -354,7 +394,7 @@ function fresh(seed, options) {
     innerWidth: 1024,
     innerHeight: 768,
     Intl: Intl,
-    Date: Date,
+    Date: DateCtor,
     HTMLCanvasElement: HTMLCanvasElementCtor,
     matchMedia: opts.matchMedia || function (query) {
       const reduced = Boolean(opts.reducedMotion) && String(query).indexOf("prefers-reduced-motion") !== -1;
@@ -391,7 +431,7 @@ function fresh(seed, options) {
     console: console,
     document: doc,
     Intl: Intl,
-    Date: Date,
+    Date: DateCtor,
     HTMLCanvasElement: HTMLCanvasElementCtor,
     Event: window.Event,
     KeyboardEvent: window.KeyboardEvent,
@@ -426,15 +466,250 @@ function fresh(seed, options) {
     "sync-core.js"
   ];
   for (let i = 0; i < moduleFiles.length; i++) {
-    const code = fs.readFileSync(path.join(__dirname, "..", "js", moduleFiles[i]), "utf8");
-    vm.runInContext(code, sandbox);
+    runModule(sandbox, moduleFiles[i]);
   }
 
   return { sandbox: sandbox, data: data, localStorage: localStorage, Cal: sandbox.window.Cal, document: doc, window: window };
 }
 
-module.exports = { fresh };
+// ==================== Đồng hồ giả ====================
+function mkClock() {
+  let now = 0, seq = 0;
+  const q = [];
+  return {
+    now: function () { return now; },
+    setTimeout: function (fn, ms) { const id = ++seq; q.push({ id: id, at: now + ms, fn: fn }); return id; },
+    clearTimeout: function (id) { const i = q.findIndex(function (t) { return t.id === id; }); if (i !== -1) q.splice(i, 1); },
+    advance: function (ms) {
+      const target = now + ms;
+      for (;;) {
+        q.sort(function (a, b) { return a.at - b.at || a.id - b.id; });
+        const t = q[0];
+        if (!t || t.at > target) break;
+        q.shift(); now = t.at; t.fn();
+      }
+      now = target;
+    },
+    pending: function () { return q.length; }
+  };
+}
 
-// fix localStorage.length getter issue: define as property already
-// helper collect for doc-level search not needed
-function collectWrapper() {}
+// Lớp Date có Date.now() điều khiển được: const D = fakeDate(ms); D.tick(1000); fresh(seed, { Date: D }).
+function fakeDate(startMs) {
+  let now = startMs;
+  class FakeDate extends Date {
+    constructor(...args) { if (args.length === 0) super(now); else super(...args); }
+    static now() { return now; }
+    static tick(ms) { now += ms; }
+    static set(ms) { now = ms; }
+  }
+  return FakeDate;
+}
+
+const tick = function () { return new Promise(function (r) { setImmediate(r); }); };
+const clone = function (v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); };
+
+// ==================== Hai tab chung localStorage ====================
+// Ghi ở một tab → sự kiện "storage" xếp hàng cho các tab khác; deliver() mới giao (giống trình duyệt: không đồng bộ).
+// app.js xử lý sự kiện này bằng Cal.store.reload() khi key là "calendar.v1"; ở đây làm đúng như vậy.
+function freshTabs(count, seed, options) {
+  const data = {};
+  const tabs = [];
+  const queue = [];
+  for (let i = 0; i < count; i++) {
+    const env = fresh(i === 0 ? seed : undefined, Object.assign({}, options, { data: data }));
+    env.closed = false;
+    env.closeTab = function () { env.closed = true; env.localStorage.onChange = null; };
+    env.localStorage.onChange = function (key, value) {
+      tabs.forEach(function (t) { if (t !== env && !t.closed) queue.push({ tab: t, key: key, newValue: value }); });
+    };
+    tabs.push(env);
+  }
+  return {
+    tabs: tabs,
+    data: data,
+    pending: function () { return queue.length; },
+    deliver: function () {
+      while (queue.length) {
+        const m = queue.shift();
+        if (!m.tab.closed && m.key === "calendar.v1") m.tab.Cal.store.reload();
+      }
+    }
+  };
+}
+
+// ==================== Cloud giả nhiều máy ====================
+// Hợp đồng backend mà js/sync.js và cloud giả cùng theo:
+//   transactDoc(uid, mergeFn) → Promise<{ data, wrote }>
+//     mergeFn(remote) nhận { events, settings, schemaVersion } hoặc null (chưa có tài liệu), trả gói cần ghi, hoặc null để không ghi.
+//     mergeFn PHẢI thuần: có thể bị gọi lại nhiều lần khi tài liệu đổi giữa chừng. Ném lỗi → promise reject, không ghi gì.
+//     data là nội dung đang nằm trên cloud sau giao dịch (bản vừa ghi, hoặc bản đọc được nếu không ghi).
+//     Mất mạng → reject { code: "unavailable" }. Quá 5 lần xung đột → reject { code: "aborted" }.
+//   subscribeDoc(uid, onSnap, onErr) → unsubscribe; writeDoc(uid, payload) là setDoc mù (kiểu cũ).
+//
+// createCloud({ manual: true }): mọi bước mạng nằm trong hàng đợi cloud.jobs, test tự chọn thứ tự bằng cloud.run(i).
+// Mặc định: mỗi bước tự chạy ở setImmediate. await cloud.settle() chờ tới khi hết việc.
+const MAX_ATTEMPTS = 5;
+function backendError(code) { return Object.assign(new Error(code), { code: code }); }
+function createCloud(options) {
+  const opts = options || {};
+  let serverMs = 1000;
+  const conflicts = [];
+  const cloud = {
+    docs: {},
+    jobs: [],
+    backends: [],
+    stats: { transactions: 0, attempts: 0, commits: 0, blindWrites: 0 },
+    get: function (uid) { const d = cloud.docs[uid]; return d ? clone(d.data) : null; },
+    // Ghi thẳng lên cloud như một máy khác vừa ghi (vd app bản cũ).
+    put: function (uid, payload) {
+      const prev = cloud.docs[uid];
+      serverMs += 10;
+      cloud.docs[uid] = { data: checkPayload(payload), version: (prev ? prev.version : 0) + 1, updatedAtMs: serverMs };
+      cloud.backends.forEach(function (b) { b._notify(uid); });
+    },
+    // Chen fn() vào giữa lúc đọc và lúc ghi của giao dịch kế tiếp → ép xung đột thật. times lần liên tiếp.
+    conflictNext: function (fn, times) { for (let i = 0; i < (times || 1); i++) conflicts.push(fn); },
+    run: function (i) { const j = cloud.jobs.splice(i || 0, 1)[0]; if (j) j(); return !!j; },
+    settle: async function () {
+      for (let idle = 0, guard = 0; idle < 3; guard++) {
+        if (guard > 10000) throw new Error("cloud giả không lắng xuống");
+        if (cloud.jobs.length) { idle = 0; if (opts.manual) cloud.run(0); } else idle++;
+        await tick();
+      }
+    },
+    backend: makeBackend
+  };
+  function later(fn) {
+    cloud.jobs.push(fn);
+    if (!opts.manual) setImmediate(function () { const i = cloud.jobs.indexOf(fn); if (i !== -1) cloud.run(i); });
+  }
+  // Mô phỏng Firestore + firestore.rules: từ chối khóa lạ ở cấp cao, undefined, mảng lồng mảng.
+  function checkPayload(payload) {
+    const bad = function (why) { return Object.assign(backendError("invalid-argument"), { message: "invalid-argument: " + why }); };
+    if (!payload || !Array.isArray(payload.events)) throw bad("events phải là mảng");
+    Object.keys(payload).forEach(function (k) { if (["events", "settings", "schemaVersion"].indexOf(k) === -1) throw backendError("permission-denied"); });
+    (function walk(v, inArray, at) {
+      if (v === undefined) throw bad("undefined ở " + at);
+      if (Array.isArray(v)) { if (inArray) throw bad("mảng lồng mảng ở " + at); v.forEach(function (x, i) { walk(x, true, at + "[" + i + "]"); }); }
+      else if (v && typeof v === "object") Object.keys(v).forEach(function (k) { walk(v[k], false, at + "." + k); });
+    })(payload, false, "payload");
+    return clone(payload);
+  }
+  function makeBackend() {
+    const subs = [];
+    const b = {
+      online: true, authCb: null, writes: [], errors: [],
+      onAuthChanged: function (cb) { b.authCb = cb; return function () {}; },
+      signIn: function () { return Promise.resolve(); },
+      signOut: function () { if (b.authCb) b.authCb(null); return Promise.resolve(); },
+      login: function (user) { b.authCb(user); },
+      setOnline: function (v) { b.online = v; if (v) subs.forEach(function (s) { queueSnap(s); }); },
+      subscribeDoc: function (uid, onSnap, onErr) {
+        const s = { uid: uid, onSnap: onSnap, onErr: onErr, active: true, seen: -1 };
+        subs.push(s);
+        queueSnap(s);
+        return function () { s.active = false; const i = subs.indexOf(s); if (i !== -1) subs.splice(i, 1); };
+      },
+      writeDoc: function (uid, payload) {
+        cloud.stats.blindWrites++;
+        return new Promise(function (resolve, reject) {
+          later(function () {
+            if (!b.online) { reject(backendError("unavailable")); return; }
+            try { commit(uid, payload); resolve(); } catch (e) { b.errors.push(e); reject(e); }
+          });
+        });
+      },
+      transactDoc: function (uid, mergeFn) {
+        cloud.stats.transactions++;
+        return new Promise(function (resolve, reject) {
+          let attempt = 0;
+          (function read() {
+            later(function () {
+              if (!b.online) { reject(backendError("unavailable")); return; }
+              if (++attempt > MAX_ATTEMPTS) { reject(backendError("aborted")); return; }
+              cloud.stats.attempts++;
+              const doc = cloud.docs[uid];
+              const version = doc ? doc.version : 0;
+              let payload;
+              try { payload = mergeFn(doc ? clone(doc.data) : null); if (payload) payload = checkPayload(payload); }
+              catch (e) { b.errors.push(e); reject(e); return; }
+              later(function () {
+                if (!b.online) { reject(backendError("unavailable")); return; }
+                const inject = conflicts.shift();
+                if (inject) inject();
+                const cur = cloud.docs[uid];
+                if ((cur ? cur.version : 0) !== version) { read(); return; }
+                if (!payload) { resolve({ data: doc ? clone(doc.data) : null, wrote: false }); return; }
+                commit(uid, payload);
+                resolve({ data: clone(payload), wrote: true });
+              });
+            });
+          })();
+        });
+      },
+      _notify: function (uid) { subs.forEach(function (s) { if (s.uid === uid) queueSnap(s); }); }
+    };
+    function commit(uid, payload) {
+      cloud.stats.commits++;
+      b.writes.push({ uid: uid, payload: clone(payload) });
+      cloud.put(uid, payload);
+    }
+    function queueSnap(s) {
+      later(function () {
+        if (!s.active || !b.online) return;
+        const doc = cloud.docs[s.uid];
+        const version = doc ? doc.version : 0;
+        if (version === s.seen) return; // Firestore gộp các bản trung gian, chỉ giao bản mới nhất
+        s.seen = version;
+        s.onSnap({ exists: !!doc, data: doc ? clone(doc.data) : null, updatedAtMs: doc ? doc.updatedAtMs : null, hasPendingWrites: false, fromCache: false });
+      });
+    }
+    cloud.backends.push(b);
+    return b;
+  }
+  return cloud;
+}
+
+// Một "máy" hoàn chỉnh: store + controller riêng nối vào cloud. opts.env để dùng lại một tab của freshTabs().
+function syncDevice(cloud, seed, options) {
+  const opts = options || {};
+  const env = opts.env || fresh(seed, opts);
+  const clock = mkClock();
+  const toasts = [];
+  const toast = { show: function (msg, o) { toasts.push({ msg: msg, o: o || {} }); return { dismiss: function () {} }; } };
+  const ctl = env.Cal.sync.createController({ store: env.Cal.store, toast: toast, timers: clock });
+  const backend = cloud.backend();
+  ctl.attachBackend(backend);
+  ctl.init();
+  return Object.assign(env, {
+    ctl: ctl, backend: backend, clock: clock, toasts: toasts,
+    login: function (user) { backend.login(user); },
+    offline: function () { backend.setOnline(false); ctl.setOnline(false); },
+    online: function () { backend.setOnline(true); ctl.setOnline(true); }
+  });
+}
+
+// ==================== Nạp js/app.js vào DOM giả ====================
+// app.js không nằm trong danh sách module của fresh() vì nó tự khởi động ở DOMContentLoaded.
+// startApp(env) chạy đúng luồng đó, kèm FileReader/Blob giả → test được Xuất/Nhập JSON như người dùng bấm.
+function startApp(env) {
+  const handlers = {};
+  const doc = env.document;
+  doc.addEventListener = function (t, fn) { (handlers[t] = handlers[t] || []).push(fn); };
+  env.toasts = [];
+  env.Cal.toast.show = function (msg, o) { env.toasts.push({ msg: msg, o: o || {} }); return { dismiss: function () {} }; };
+  env.exported = [];
+  env.sandbox.Blob = function (parts) { this.text = parts.join(""); };
+  env.sandbox.URL = { createObjectURL: function (b) { env.exported.push(b.text); return "blob:test"; }, revokeObjectURL: function () {} };
+  env.sandbox.FileReader = function () { this.readAsText = function (file) { this.result = file.text; this.onload(); }; };
+  runModule(env.sandbox, "app.js");
+  (handlers.DOMContentLoaded || []).forEach(function (fn) { fn(); });
+  env.docHandlers = handlers;
+  return env;
+}
+
+module.exports = {
+  fresh: fresh, freshTabs: freshTabs, fakeDate: fakeDate, mkClock: mkClock, tick: tick,
+  createCloud: createCloud, syncDevice: syncDevice, startApp: startApp, runModule: runModule
+};
