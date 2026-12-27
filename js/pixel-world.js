@@ -6,55 +6,20 @@
   const VIRTUAL_W = 480;
   const VIRTUAL_H = 270;
   const PIXEL_COUNT = VIRTUAL_W * VIRTUAL_H;
-  const HORIZON_Y = 162;
   const TRANSITION_MS = 1600;
   const FRAME_INTERVAL_MS = 34; // ~30fps crisp studio pixel cadence
 
-  const VALID_SCENES = ["lakeside", "lighthouse", "rain", "island"];
+  const VALID_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple"];
   const SCENES = [
     { id: "lakeside", name: "Hồ rừng 4 mùa", shortName: "Hồ rừng", supportsSeasons: true },
-    { id: "lighthouse", name: "Hải đăng gió biển", shortName: "Hải đăng", supportsSeasons: false },
-    { id: "rain", name: "Trạm chờ mưa", shortName: "Trạm mưa", supportsSeasons: false },
-    { id: "island", name: "Đảo nổi thiên văn", shortName: "Đảo nổi", supportsSeasons: false }
+    { id: "lighthouse", name: "Hải đăng gió biển", shortName: "Hải đăng", supportsSeasons: true },
+    { id: "rain", name: "Trạm chờ mưa", shortName: "Trạm mưa", supportsSeasons: true },
+    { id: "island", name: "Đảo nổi thiên văn", shortName: "Đảo nổi", supportsSeasons: true },
+    { id: "temple", name: "Chùa Nhật 4 mùa", shortName: "Chùa Nhật", supportsSeasons: true }
   ];
 
   function normalizeSceneId(id) {
     return VALID_SCENES.indexOf(id) !== -1 ? id : "lakeside";
-  }
-
-  // Layer IDs (Lakeside 4-Season World)
-  const L_SKY = 0;
-  const L_MTN_FAR = 1;
-  const L_MTN_MID = 2;
-  const L_DIST_PINE = 3;
-  const L_LAKE = 4;
-  const L_BANK = 5;
-  const L_ROCK = 6;
-  const L_PIER = 7;
-  const L_TRUNK = 8;
-  const L_BIRCH = 9;
-  const L_FOLIAGE = 10;
-  const L_PINE = 11;
-  const L_CABIN_WALL = 12;
-  const L_CABIN_ROOF = 13;
-  const L_CABIN_CHIMNEY = 14;
-  const L_CABIN_WIN = 15;
-  const L_FIRE_STONE = 16;
-  const L_FIRE_WOOD = 17;
-  const L_LANTERN = 18;
-  const L_REED = 19;
-  const L_FG_SILH = 20;
-
-  // 4x4 Bayer ordered dither matrix normalized to [-0.5, 0.5)
-  const BAYER4 = new Float32Array([
-    0 / 16 - 0.5,  8 / 16 - 0.5,  2 / 16 - 0.5, 10 / 16 - 0.5,
-   12 / 16 - 0.5,  4 / 16 - 0.5, 14 / 16 - 0.5,  6 / 16 - 0.5,
-    3 / 16 - 0.5, 11 / 16 - 0.5,  1 / 16 - 0.5,  9 / 16 - 0.5,
-   15 / 16 - 0.5,  7 / 16 - 0.5, 13 / 16 - 0.5,  5 / 16 - 0.5
-  ]);
-
-  function bayerAt(x, y) {
-    return BAYER4[((y & 3) << 2) | (x & 3)];
   }
 
   function hash01(x, y, seed) {
@@ -70,26 +35,6 @@
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
-  }
-
-  function packRGB(r, g, b) {
-    return ((clamp(r | 0, 0, 255)) << 16) | ((clamp(g | 0, 0, 255)) << 8) | clamp(b | 0, 0, 255);
-  }
-
-  function mixRGB(c1, c2, t) {
-    const r = Math.round(((c1 >> 16) & 255) + (((c2 >> 16) & 255) - ((c1 >> 16) & 255)) * t);
-    const g = Math.round(((c1 >> 8) & 255) + (((c2 >> 8) & 255) - ((c1 >> 8) & 255)) * t);
-    const b = Math.round((c1 & 255) + ((c2 & 255) - (c1 & 255)) * t);
-    return packRGB(r, g, b);
-  }
-
-  function ditherBand(stops, t, x, y) {
-    const scaled = clamp(t, 0, 0.9999) * (stops.length - 1);
-    const i0 = Math.floor(scaled);
-    const i1 = Math.min(stops.length - 1, i0 + 1);
-    const frac = scaled - i0;
-    const seam = clamp((frac - 0.70) / 0.30, 0, 1);
-    return seam > dfBay(x, y) ? stops[i1] : stops[i0];
   }
 
   // --- Pure Exported Helpers ---
@@ -170,945 +115,6 @@
     return (shoreDist + noise) <= winterProgress;
   }
 
-  // =========================================================================
-  // SCENE 1: LAKESIDE FOREST CABIN (4 SEASONS + RICH LIVING ANIMATION)
-  // =========================================================================
-
-  const SKY_RAMPS = {
-    night: [
-      packRGB(8, 12, 26),
-      packRGB(13, 21, 44),
-      packRGB(21, 34, 66),
-      packRGB(31, 50, 88),
-      packRGB(46, 70, 108)
-    ],
-    dusk: [
-      packRGB(20, 18, 46),
-      packRGB(52, 34, 72),
-      packRGB(118, 52, 82),
-      packRGB(196, 94, 72),
-      packRGB(246, 174, 96)
-    ],
-    dawn: [
-      packRGB(26, 36, 68),
-      packRGB(64, 82, 126),
-      packRGB(142, 114, 146),
-      packRGB(220, 152, 134),
-      packRGB(248, 206, 152)
-    ],
-    daySpring: [
-      packRGB(66, 134, 198),
-      packRGB(106, 172, 224),
-      packRGB(154, 206, 238),
-      packRGB(198, 230, 246),
-      packRGB(228, 244, 250)
-    ],
-    daySummer: [
-      packRGB(46, 114, 188),
-      packRGB(86, 154, 218),
-      packRGB(134, 194, 236),
-      packRGB(184, 222, 246),
-      packRGB(218, 240, 252)
-    ],
-    dayAutumn: [
-      packRGB(78, 114, 158),
-      packRGB(124, 152, 182),
-      packRGB(178, 186, 198),
-      packRGB(222, 204, 184),
-      packRGB(242, 222, 194)
-    ],
-    dayWinter: [
-      packRGB(70, 96, 134),
-      packRGB(106, 134, 168),
-      packRGB(148, 174, 202),
-      packRGB(192, 212, 232),
-      packRGB(224, 236, 248)
-    ]
-  };
-
-  const FOLIAGE_RAMP = {
-    spring: [packRGB(20, 46, 38), packRGB(38, 80, 54), packRGB(74, 128, 72), packRGB(122, 176, 98), packRGB(244, 172, 196)],
-    summer: [packRGB(14, 38, 34), packRGB(28, 68, 48), packRGB(52, 108, 62), packRGB(94, 154, 78), packRGB(132, 186, 96)],
-    autumn: [packRGB(42, 24, 30), packRGB(106, 42, 38), packRGB(184, 74, 46), packRGB(224, 138, 54), packRGB(244, 196, 86)],
-    winter: [packRGB(18, 30, 48), packRGB(38, 56, 80), packRGB(112, 138, 172), packRGB(176, 200, 228), packRGB(242, 248, 255)]
-  };
-
-  const PINE_RAMP = {
-    spring: [packRGB(14, 34, 34), packRGB(26, 58, 50), packRGB(46, 90, 68), packRGB(78, 128, 86)],
-    summer: [packRGB(12, 30, 32), packRGB(22, 52, 46), packRGB(38, 82, 62), packRGB(64, 114, 78)],
-    autumn: [packRGB(16, 34, 34), packRGB(30, 56, 48), packRGB(52, 82, 62), packRGB(84, 110, 74)],
-    winter: [packRGB(14, 24, 40), packRGB(30, 46, 68), packRGB(154, 180, 214), packRGB(242, 248, 255)]
-  };
-
-  const BANK_RAMP = {
-    spring: [packRGB(24, 52, 40), packRGB(48, 92, 54), packRGB(82, 134, 68), packRGB(118, 168, 84)],
-    summer: [packRGB(20, 44, 36), packRGB(38, 78, 48), packRGB(66, 114, 60), packRGB(98, 148, 74)],
-    autumn: [packRGB(38, 36, 30), packRGB(76, 68, 42), packRGB(122, 98, 50), packRGB(162, 124, 62)],
-    winter: [packRGB(64, 82, 114), packRGB(126, 152, 188), packRGB(192, 212, 236), packRGB(244, 248, 255)]
-  };
-
-  const ICE_PALETTE = [
-    packRGB(132, 170, 202),
-    packRGB(168, 204, 228),
-    packRGB(206, 230, 244),
-    packRGB(238, 248, 255)
-  ];
-
-  // Crisp pixel moored wooden rowboat sprite (22x8)
-  const ROWBOAT_ART = [
-    "......................",
-    "....OO.........OO.....",
-    "..OOwwOOOOOOOOOwwOO...",
-    ".OwwwwBBBBBBBBBwwwwO..",
-    ".OdddBBBBBBBBBBBdddO..",
-    "..OdddddddddddddddO...",
-    "...OkkkkkkkkkkkkkO....",
-    "....OOOOOOOOOOOOO....."
-  ];
-
-  const ALPINE_BIRD_FRAMES = [
-    ["O.....O", ".OO.OO.", "...O..."],
-    [".......", "OO...OO", "..OOO.."]
-  ];
-
-  function buildStaticWorld() {
-    const layer = new Uint8Array(PIXEL_COUNT);
-    const springCol = new Uint32Array(PIXEL_COUNT);
-    const summerCol = new Uint32Array(PIXEL_COUNT);
-    const autumnCol = new Uint32Array(PIXEL_COUNT);
-    const winterCol = new Uint32Array(PIXEL_COUNT);
-    const stageThreshold = new Float32Array(PIXEL_COUNT);
-    const shoreDist = new Float32Array(PIXEL_COUNT);
-    const noise = new Float32Array(PIXEL_COUNT);
-    const rimLight = new Float32Array(PIXEL_COUNT);
-    const pondMask = new Uint8Array(PIXEL_COUNT);
-    const bankMask = new Uint8Array(PIXEL_COUNT);
-    const mtnFarHeight = new Int16Array(VIRTUAL_W);
-    const mtnMidHeight = new Int16Array(VIRTUAL_W);
-
-    function idxOf(x, y) {
-      return y * VIRTUAL_W + x;
-    }
-
-    function setPx(x, y, lyr, cSp, cSu, cAu, cWi, thr, rim) {
-      if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) return;
-      const i = y * VIRTUAL_W + x;
-      layer[i] = lyr;
-      springCol[i] = cSp;
-      summerCol[i] = cSu;
-      autumnCol[i] = cAu;
-      winterCol[i] = cWi;
-      stageThreshold[i] = clamp(thr, 0.02, 0.98);
-      if (rim !== undefined) rimLight[i] = rim;
-    }
-
-    for (let y = 0; y < VIRTUAL_H; y++) {
-      for (let x = 0; x < VIRTUAL_W; x++) {
-        noise[idxOf(x, y)] = (hash01(x, y, 17) - 0.5) * 0.22;
-      }
-    }
-
-    // 1. Multi-plane jagged Alpine Mountain ridges (with dramatic V-notch at x=204)
-    function ridgeWave(x, seed, scale, amp) {
-      const s = x * scale + seed;
-      const a = 1 - Math.abs(Math.sin(s));
-      const b = 1 - Math.abs(Math.sin(s * 2.13 + 1.1));
-      const c = 1 - Math.abs(Math.sin(s * 4.47 + 2.6));
-      return (a * 0.62 + b * 0.26 + c * 0.12) * amp;
-    }
-
-    const PASS_X = 204;
-    for (let x = 0; x < VIRTUAL_W; x++) {
-      const distFromPass = Math.abs(x - PASS_X);
-      const notchFactor = clamp((distFromPass - 10) / 118, 0.14, 1.0);
-      const farPeak = 138 - ridgeWave(x, 0.65, 0.011, 74) * notchFactor - Math.sin(x * 0.007) * 8;
-      mtnFarHeight[x] = Math.round(clamp(farPeak, 52, 146));
-
-      const midNotch = clamp((Math.abs(x - 198) - 22) / 145, 0.24, 1.0);
-      const midPeak = 151 - ridgeWave(x, 2.85, 0.0145, 42) * midNotch;
-      mtnMidHeight[x] = Math.round(clamp(midPeak, 98, 154));
-    }
-
-    // Far Alpine Mountain Plane
-    for (let x = 0; x < VIRTUAL_W; x++) {
-      const topY = mtnFarHeight[x];
-      const slopeL = (x > 2 ? mtnFarHeight[x - 2] : topY) - topY;
-      const slopeR = (x < VIRTUAL_W - 3 ? mtnFarHeight[x + 2] : topY) - topY;
-      const facingPass = x < PASS_X ? slopeR : slopeL;
-      for (let y = topY; y < HORIZON_Y; y++) {
-        const depthFromRidge = y - topY;
-        const h = hash01(x, y, 29);
-        const facet = Math.sin((x + (x < PASS_X ? y * 0.65 : -y * 0.65)) * 0.055);
-        const isLitSlope = facingPass > 0 || (depthFromRidge < 12 && facet > 0.22);
-        const rim = (depthFromRidge <= 2 && facingPass >= 0) ? clamp(1.0 - depthFromRidge * 0.28, 0, 1)
-          : ((depthFromRidge <= 7 && facingPass > 1) ? 0.52 : 0);
-        const snowLine = 98 + Math.sin(x * 0.07) * 7 + (h - 0.5) * 3;
-        const snowCap = (y < snowLine && depthFromRidge < 24 && (isLitSlope || depthFromRidge < 6));
-        const cSp = snowCap ? packRGB(198, 216, 236) : (isLitSlope ? packRGB(74, 96, 128) : packRGB(40, 56, 84));
-        const cSu = snowCap ? packRGB(182, 202, 224) : (isLitSlope ? packRGB(66, 88, 122) : packRGB(34, 50, 78));
-        const cAu = snowCap ? packRGB(206, 202, 212) : (isLitSlope ? packRGB(88, 88, 114) : packRGB(46, 52, 76));
-        const cWi = (depthFromRidge < 18 || (isLitSlope && y < 122)) ? packRGB(216, 232, 248) : packRGB(66, 86, 118);
-        const thr = clamp((depthFromRidge / 36) * 0.65 + h * 0.3, 0.05, 0.95);
-        setPx(x, y, L_MTN_FAR, cSp, cSu, cAu, cWi, thr, rim);
-      }
-    }
-
-    // Mid Alpine Ridge Plane
-    for (let x = 0; x < VIRTUAL_W; x++) {
-      const topY = mtnMidHeight[x];
-      const slopeL = (x > 2 ? mtnMidHeight[x - 2] : topY) - topY;
-      const slopeR = (x < VIRTUAL_W - 3 ? mtnMidHeight[x + 2] : topY) - topY;
-      const facingPass = x < PASS_X ? slopeR : slopeL;
-      for (let y = topY; y < HORIZON_Y; y++) {
-        const depthFromRidge = y - topY;
-        const h = hash01(x, y, 41);
-        const isLit = facingPass > 0 && depthFromRidge < 14;
-        const rim = (depthFromRidge <= 2 && facingPass >= 0) ? 0.85 : ((depthFromRidge <= 5 && isLit) ? 0.42 : 0);
-        const cSp = isLit ? packRGB(42, 64, 86) : packRGB(22, 36, 56);
-        const cSu = isLit ? packRGB(36, 58, 78) : packRGB(18, 32, 52);
-        const cAu = isLit ? packRGB(64, 60, 76) : packRGB(32, 34, 52);
-        const cWi = (depthFromRidge < 6 && isLit) ? packRGB(178, 202, 230) : (isLit ? packRGB(58, 78, 108) : packRGB(32, 46, 72));
-        const thr = clamp((depthFromRidge / 24) * 0.65 + h * 0.3, 0.08, 0.94);
-        setPx(x, y, L_MTN_MID, cSp, cSu, cAu, cWi, thr, rim);
-      }
-    }
-
-    // 2. Distant Far-Shore Conifer Treeline
-    for (let tx = 1; tx < VIRTUAL_W; tx += 3) {
-      const hRand = hash01(tx, 1, 57);
-      const jitterX = Math.round((hash01(tx, 5, 59) - 0.5) * 2);
-      const cx = clamp(tx + jitterX, 0, VIRTUAL_W - 1);
-      const treeH = 7 + Math.floor(hRand * 13);
-      const baseY = HORIZON_Y - 1;
-      const topY = baseY - treeH;
-      for (let dy = 0; dy <= treeH; dy++) {
-        const y = topY + dy;
-        const frac = dy / Math.max(1, treeH);
-        const halfW = Math.max(0, Math.floor(frac * 2.6 + (dy % 3 === 2 ? 0.6 : 0)));
-        for (let dx = -halfW; dx <= halfW; dx++) {
-          const px = cx + dx;
-          if (px < 0 || px >= VIRTUAL_W) continue;
-          const h = hash01(px, y, 63);
-          const isCrownTip = dy <= 2 && Math.abs(dx) === 0;
-          const cSp = isCrownTip ? packRGB(30, 56, 58) : packRGB(16, 32, 44);
-          const cSu = isCrownTip ? packRGB(24, 50, 52) : packRGB(13, 28, 40);
-          const cAu = isCrownTip ? packRGB(68, 54, 52) : packRGB(28, 30, 44);
-          const cWi = (dy <= 3 && h > 0.35) ? packRGB(142, 168, 200) : packRGB(22, 34, 56);
-          setPx(px, y, L_DIST_PINE, cSp, cSu, cAu, cWi, clamp(frac * 0.68 + h * 0.25, 0.12, 0.94), isCrownTip ? 0.35 : 0);
-        }
-      }
-    }
-
-    // 3. Expansive Mirror Lake
-    for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
-      for (let x = 0; x < VIRTUAL_W; x++) {
-        const i = idxOf(x, y);
-        layer[i] = L_LAKE;
-        pondMask[i] = 1;
-        stageThreshold[i] = 0.5;
-      }
-    }
-
-    // 4. Sculpted Lakeside Banks
-    function bankTopAt(x) {
-      if (x < 148) {
-        const t = x / 148;
-        const curve = 152 + Math.pow(t, 1.85) * 44 + Math.sin(x * 0.09) * 2.5 + Math.cos(x * 0.21) * 1.4;
-        return Math.round(curve);
-      }
-      if (x > 252) {
-        const t = clamp((360 - x) / 108, 0, 1);
-        const curve = 150 + Math.pow(t, 1.75) * 38 + Math.sin(x * 0.08 + 1.2) * 2.0;
-        return Math.round(curve);
-      }
-      return VIRTUAL_H + 10;
-    }
-
-    function bankBottomAt(x) {
-      if (x < 148) {
-        const t = x / 148;
-        return Math.round(212 - Math.pow(t, 1.35) * 20 + Math.sin(x * 0.11) * 2.2);
-      }
-      if (x > 252) {
-        const t = clamp((360 - x) / 108, 0, 1);
-        return Math.round(206 - Math.pow(t, 1.4) * 20 + Math.cos(x * 0.11) * 2.0);
-      }
-      return -1;
-    }
-
-    const shoreEdgePixels = [];
-    for (let x = 0; x < VIRTUAL_W; x++) {
-      const top = bankTopAt(x);
-      const bot = bankBottomAt(x);
-      if (bot > top) {
-        for (let y = top; y <= bot && y < VIRTUAL_H; y++) {
-          const i = idxOf(x, y);
-          pondMask[i] = 0;
-          bankMask[i] = 1;
-          const relY = (y - top) / Math.max(1, bot - top);
-          const h = hash01(x, y, 73);
-          const grassPatch = Math.sin(x * 0.11 + y * 0.17) + Math.cos(x * 0.05 - y * 0.13);
-          const isShoreCliff = relY > 0.78;
-          let sh = 2;
-          if (isShoreCliff) sh = 0;
-          else if (grassPatch < -0.45 || relY > 0.62) sh = 1;
-          else if (grassPatch > 0.55 && relY < 0.45) sh = 3;
-          const thr = clamp(relY * 0.55 + (1 - (grassPatch + 2) / 4) * 0.25 + h * 0.22, 0.04, 0.95);
-          if (isShoreCliff) {
-            const isRim = relY > 0.90;
-            setPx(
-              x, y, L_BANK,
-              isRim ? packRGB(20, 26, 30) : packRGB(58, 50, 44),
-              isRim ? packRGB(18, 24, 28) : packRGB(54, 46, 40),
-              isRim ? packRGB(22, 24, 28) : packRGB(62, 50, 42),
-              isRim ? packRGB(34, 46, 66) : packRGB(96, 114, 144),
-              0.55 + h * 0.35, 0
-            );
-          } else {
-            setPx(
-              x, y, L_BANK,
-              BANK_RAMP.spring[sh],
-              BANK_RAMP.summer[sh],
-              BANK_RAMP.autumn[sh],
-              BANK_RAMP.winter[sh],
-              thr, relY < 0.12 ? 0.2 : 0
-            );
-          }
-        }
-        if (bot + 1 < VIRTUAL_H && (x < 147 || x > 253)) {
-          shoreEdgePixels.push({ x: x, y: bot + 1 });
-        }
-      }
-    }
-
-    // 5. Winding Pebble Path
-    for (let x = 256; x <= 304; x++) {
-      const t = (x - 256) / 48;
-      const cy = 176 - Math.sin(t * Math.PI * 0.65) * 5;
-      for (let dy = -3; dy <= 3; dy++) {
-        const y = Math.round(cy + dy);
-        if (!bankMask[idxOf(x, y)]) continue;
-        const h = hash01(x, y, 89);
-        const edge = Math.abs(dy) === 3;
-        const cPath = edge ? packRGB(76, 64, 52) : (h > 0.6 ? packRGB(134, 114, 92) : packRGB(108, 90, 72));
-        const cWi = edge ? packRGB(188, 208, 232) : packRGB(138, 154, 180);
-        setPx(x, y, L_BANK, cPath, cPath, cPath, cWi, edge ? 0.25 + h * 0.3 : 0.62 + h * 0.32, 0);
-      }
-    }
-
-    // 6. Weathered Wooden Pier
-    const pilings = [194, 212, 230, 248, 262];
-    for (let p = 0; p < pilings.length; p++) {
-      const px = pilings[p];
-      for (let y = 172; y <= 194; y++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const i = idxOf(px + dx, y);
-          const isWaterSub = y > 184;
-          if (!isWaterSub) pondMask[i] = 0;
-          const isLit = dx === -1;
-          const cWood = isWaterSub
-            ? packRGB(28, 32, 42)
-            : (isLit ? packRGB(108, 76, 54) : (dx === 0 ? packRGB(78, 54, 38) : packRGB(46, 32, 26)));
-          const cWi = (y === 172) ? packRGB(240, 246, 255) : cWood;
-          setPx(px + dx, y, L_PIER, cWood, cWood, cWood, cWi, y <= 173 ? 0.18 : 0.85, 0);
-        }
-      }
-    }
-    for (let y = 174; y <= 182; y++) {
-      for (let x = 190; x <= 266; x++) {
-        const i = idxOf(x, y);
-        pondMask[i] = 0;
-        const plankGap = (x % 5 === 0) && y >= 175 && y <= 180;
-        const isTopEdge = y === 174;
-        const isFrontBeam = y >= 181;
-        const h = hash01(x, y, 97);
-        const cDeck = plankGap
-          ? packRGB(42, 30, 24)
-          : (isFrontBeam
-            ? packRGB(64, 44, 32)
-            : (isTopEdge ? packRGB(142, 106, 76) : (h > 0.5 ? packRGB(118, 86, 60) : packRGB(102, 74, 52))));
-        const cWi = isFrontBeam ? packRGB(58, 52, 62) : (y <= 178 ? packRGB(230, 240, 252) : packRGB(158, 178, 208));
-        setPx(x, y, L_PIER, cDeck, cDeck, cDeck, cWi, isTopEdge ? 0.14 + h * 0.2 : 0.42 + h * 0.42, isTopEdge ? 0.35 : 0);
-      }
-    }
-    // Wrought-Iron Pier Lantern Post & Arm (hanging lantern body animates dynamically with breeze!)
-    for (let y = 150; y <= 174; y++) {
-      setPx(197, y, L_LANTERN, packRGB(38, 42, 54), packRGB(38, 42, 54), packRGB(38, 42, 54), packRGB(46, 54, 72), 0.9, 0);
-    }
-    for (let x = 193; x <= 198; x++) {
-      setPx(x, 150, L_LANTERN, packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(42, 46, 60), packRGB(232, 242, 255), 0.2, 0);
-    }
-
-    // 7. Compute Exact BFS Shore Distance on Lake for @asynkimo Inward Freezing
-    const bfsDist = new Int16Array(PIXEL_COUNT);
-    bfsDist.fill(-1);
-    const queue = [];
-    for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
-      for (let x = 0; x < VIRTUAL_W; x++) {
-        const i = idxOf(x, y);
-        if (!pondMask[i]) continue;
-        const isEdge =
-          y === HORIZON_Y ||
-          y === VIRTUAL_H - 1 ||
-          x === 0 ||
-          x === VIRTUAL_W - 1 ||
-          !pondMask[idxOf(x - 1, y)] ||
-          !pondMask[idxOf(x + 1, y)] ||
-          !pondMask[idxOf(x, y - 1)] ||
-          !pondMask[idxOf(x, y + 1)];
-        if (isEdge) {
-          bfsDist[i] = 0;
-          queue.push(i);
-        }
-      }
-    }
-    let maxDist = 1;
-    let head = 0;
-    const dirs = [-1, 1, -VIRTUAL_W, VIRTUAL_W];
-    while (head < queue.length) {
-      const cur = queue[head++];
-      const d = bfsDist[cur];
-      if (d > maxDist) maxDist = d;
-      for (let k = 0; k < 4; k++) {
-        const nb = cur + dirs[k];
-        if (nb >= HORIZON_Y * VIRTUAL_W && nb < PIXEL_COUNT && pondMask[nb] && bfsDist[nb] === -1) {
-          bfsDist[nb] = d + 1;
-          queue.push(nb);
-        }
-      }
-    }
-    for (let i = HORIZON_Y * VIRTUAL_W; i < PIXEL_COUNT; i++) {
-      if (pondMask[i]) {
-        shoreDist[i] = clamp(bfsDist[i] / maxDist, 0, 1);
-        const px = i % VIRTUAL_W;
-        const py = (i / VIRTUAL_W) | 0;
-        const wave = Math.sin(px * 0.15 + py * 0.22) * 0.065;
-        noise[i] = (hash01(px, py, 109) - 0.5) * 0.15 + wave;
-      }
-    }
-
-    // 8. Hero Cozy Lakeside Timber Cabin
-    const cabOff = -72;
-    for (let y = 100; y <= 136; y++) {
-      for (let x = 406 + cabOff; x <= 414 + cabOff; x++) {
-        const isCap = y <= 102;
-        const isEdge = x === 406 + cabOff || x === 414 + cabOff;
-        const brick = ((Math.floor(y / 3) + Math.floor(x / 3)) % 2 === 0);
-        const cS = isEdge
-          ? packRGB(46, 52, 66)
-          : (brick ? packRGB(98, 106, 122) : packRGB(76, 84, 98));
-        const cWi = isCap ? packRGB(244, 248, 255) : cS;
-        setPx(x, y, L_CABIN_CHIMNEY, cS, cS, cS, cWi, isCap ? 0.10 : 0.80, isCap ? 0.5 : 0);
-      }
-    }
-
-    for (let y = 136; y <= 170; y++) {
-      for (let x = 356 + cabOff; x <= 418 + cabOff; x++) {
-        const underEave = y <= 139;
-        const isCorner = x <= 358 + cabOff || x >= 416 + cabOff || y === 170;
-        const isLogSeam = (y % 4 === 0);
-        const h = hash01(x, y, 121);
-        let cWall;
-        if (underEave) cWall = packRGB(42, 28, 22);
-        else if (isCorner) cWall = packRGB(58, 38, 28);
-        else if (isLogSeam) cWall = packRGB(74, 48, 34);
-        else cWall = (h > 0.65 ? packRGB(128, 86, 58) : packRGB(112, 74, 50));
-        const cWi = isCorner ? packRGB(48, 40, 46) : cWall;
-        setPx(x, y, L_CABIN_WALL, cWall, cWall, cWall, cWi, 0.88, 0);
-      }
-    }
-
-    for (let y = 166; y <= 172; y++) {
-      for (let x = 344 + cabOff; x <= 358 + cabOff; x++) {
-        const cP = (y === 166) ? packRGB(132, 96, 68) : packRGB(78, 54, 38);
-        setPx(x, y, L_CABIN_WALL, cP, cP, cP, y === 166 ? packRGB(224, 236, 250) : cP, y === 166 ? 0.25 : 0.9, 0);
-      }
-    }
-    for (let y = 148; y <= 166; y++) {
-      setPx(346 + cabOff, y, L_CABIN_WALL, packRGB(84, 56, 40), packRGB(84, 56, 40), packRGB(84, 56, 40), packRGB(84, 56, 40), 0.9, 0);
-      setPx(347 + cabOff, y, L_CABIN_WALL, packRGB(56, 36, 26), packRGB(56, 36, 26), packRGB(56, 36, 26), packRGB(56, 36, 26), 0.9, 0);
-    }
-
-    for (let y = 150; y <= 170; y++) {
-      for (let x = 363 + cabOff; x <= 373 + cabOff; x++) {
-        const frame = x === 363 + cabOff || x === 373 + cabOff || y === 150;
-        const pane = y >= 153 && y <= 158 && x >= 366 + cabOff && x <= 370 + cabOff;
-        if (pane) {
-          setPx(x, y, L_CABIN_WIN, packRGB(128, 174, 206), packRGB(136, 186, 218), packRGB(142, 168, 192), packRGB(118, 152, 184), 0.95, 0);
-        } else {
-          const cD = frame ? packRGB(44, 28, 20) : ((x % 3 === 0) ? packRGB(76, 48, 32) : packRGB(94, 60, 40));
-          setPx(x, y, L_CABIN_WALL, cD, cD, cD, cD, 0.92, 0);
-        }
-      }
-    }
-    setPx(371 + cabOff, 161, L_CABIN_WALL, packRGB(232, 196, 102), packRGB(232, 196, 102), packRGB(232, 196, 102), packRGB(232, 196, 102), 0.95, 0);
-
-    for (let y = 146; y <= 160; y++) {
-      for (let x = 382 + cabOff; x <= 408 + cabOff; x++) {
-        const frame = x === 382 + cabOff || x === 408 + cabOff || y === 146 || y === 160 || x === 395 + cabOff || y === 153;
-        const sill = y === 160;
-        if (frame) {
-          const cF = sill ? packRGB(142, 102, 72) : packRGB(46, 30, 22);
-          setPx(x, y, L_CABIN_WALL, cF, cF, cF, sill ? packRGB(232, 242, 255) : cF, sill ? 0.22 : 0.95, 0);
-        } else {
-          setPx(x, y, L_CABIN_WIN, packRGB(122, 172, 206), packRGB(134, 186, 220), packRGB(138, 164, 190), packRGB(112, 148, 182), 0.95, 0);
-        }
-      }
-    }
-
-    for (let y = 112; y <= 138; y++) {
-      const span = y - 112;
-      const leftX = Math.max(344 + cabOff, (386 + cabOff) - Math.round(span * 1.65));
-      const rightX = Math.min(428 + cabOff, (388 + cabOff) + Math.round(span * 1.65));
-      for (let x = leftX; x <= rightX; x++) {
-        const relY = span / 26;
-        const h = hash01(x, y, 131);
-        const isRidge = y <= 114;
-        const isEave = y >= 137 || x <= leftX + 1 || x >= rightX - 1;
-        const shingleRow = (y % 3 === 0);
-        const shingleCol = ((x + (Math.floor(y / 3) * 2)) % 5 === 0);
-        let cSp, cSu, cAu;
-        if (isEave) {
-          cSp = cSu = cAu = packRGB(40, 28, 28);
-        } else if (shingleRow || shingleCol) {
-          cSp = packRGB(78, 44, 40);
-          cSu = packRGB(72, 42, 38);
-          cAu = packRGB(88, 48, 38);
-        } else {
-          cSp = packRGB(112, 62, 52);
-          cSu = packRGB(104, 58, 48);
-          cAu = packRGB(124, 68, 50);
-        }
-        const cWi = isEave
-          ? packRGB(96, 118, 150)
-          : (relY < 0.72 ? packRGB(242, 248, 255) : packRGB(168, 192, 224));
-        const thr = isRidge ? 0.06 + h * 0.12 : clamp(relY * 0.60 + h * 0.30, 0.05, 0.92);
-        setPx(x, y, L_CABIN_ROOF, cSp, cSu, cAu, cWi, thr, isRidge ? 0.7 : (x < 386 + cabOff ? 0.35 : 0));
-      }
-    }
-    for (let y = 122; y <= 128; y++) {
-      for (let x = 384 + cabOff; x <= 390 + cabOff; x++) {
-        const frame = x === 384 + cabOff || x === 390 + cabOff || y === 122 || y === 128 || x === 387 + cabOff;
-        if (frame) setPx(x, y, L_CABIN_WALL, packRGB(44, 28, 22), packRGB(44, 28, 22), packRGB(44, 28, 22), packRGB(52, 46, 56), 0.9, 0);
-        else setPx(x, y, L_CABIN_WIN, packRGB(130, 178, 210), packRGB(142, 190, 222), packRGB(146, 172, 194), packRGB(120, 156, 188), 0.95, 0);
-      }
-    }
-
-    // 9. Painterly Multi-Cluster Foliage & Conifer Engine
-    function drawDetailedPine(cx, topY, height, maxHalfW, seed) {
-      for (let y = topY + Math.floor(height * 0.25); y <= topY + height + 3; y++) {
-        setPx(cx, y, L_TRUNK, packRGB(52, 34, 26), packRGB(52, 34, 26), packRGB(52, 34, 26), packRGB(42, 36, 44), 0.85, 0);
-        if (y > topY + height * 0.7) {
-          setPx(cx + 1, y, L_TRUNK, packRGB(34, 22, 18), packRGB(34, 22, 18), packRGB(34, 22, 18), packRGB(30, 26, 36), 0.9, 0);
-        }
-      }
-      const tiers = Math.max(5, Math.floor(height / 7));
-      for (let t = 0; t < tiers; t++) {
-        const tierTop = topY + Math.floor((t / tiers) * height * 0.84);
-        const tierH = Math.max(6, Math.floor(height / tiers) + 4);
-        const tierW = Math.max(2, Math.round((0.28 + (t / tiers) * 0.78) * maxHalfW));
-        for (let dy = 0; dy <= tierH; dy++) {
-          const y = tierTop + dy;
-          if (y < 0 || y >= VIRTUAL_H) continue;
-          const frac = dy / tierH;
-          const w = Math.max(1, Math.round(frac * tierW));
-          for (let dx = -w; dx <= w; dx++) {
-            const x = cx + dx;
-            if (x < 0 || x >= VIRTUAL_W) continue;
-            const h = hash01(x, y, seed + t * 23);
-            if (dy >= tierH - 1 && (Math.abs(dx) % 2 === 1) && h < 0.55) continue;
-            if (Math.abs(dx) === w && h < 0.35) continue;
-            const relX = dx / Math.max(1, w);
-            const isRim = (dx === w && cx < PASS_X) || (dx === -w && cx > PASS_X);
-            let sh = 1;
-            if (frac > 0.72 || (relX < -0.35 && cx > PASS_X) || (relX > 0.35 && cx < PASS_X)) sh = 0;
-            if (frac < 0.42 && ((cx < PASS_X && relX > 0) || (cx >= PASS_X && relX < 0))) sh = 3;
-            else if (frac < 0.62 && h > 0.42) sh = 2;
-
-            let wiSh = sh === 0 ? 0 : (frac < 0.40 ? 3 : (frac < 0.64 ? 2 : 1));
-            const thr = clamp(frac * 0.62 + h * 0.32, 0.04, 0.94);
-            setPx(
-              x, y, L_PINE,
-              PINE_RAMP.spring[sh],
-              PINE_RAMP.summer[sh],
-              PINE_RAMP.autumn[sh],
-              PINE_RAMP.winter[wiSh],
-              thr, isRim ? 0.55 : 0
-            );
-          }
-        }
-      }
-    }
-
-    function drawGnarledTrunk(cx, topY, baseY, baseHalfW, lean) {
-      for (let y = topY; y <= baseY; y++) {
-        const t = (y - topY) / Math.max(1, baseY - topY);
-        const flare = t > 0.8 ? (t - 0.8) * 10 : 0;
-        const w = Math.max(1.2, baseHalfW * (0.48 + t * 0.52) + flare);
-        const bend = Math.sin(t * Math.PI * 1.1) * lean;
-        for (let x = Math.floor(cx + bend - w); x <= Math.ceil(cx + bend + w); x++) {
-          const h = hash01(x, y, 149);
-          const relX = (x - (cx + bend)) / Math.max(1, w);
-          const isEdge = Math.abs(relX) > 0.75;
-          const isLit = relX > 0.15;
-          const cBark = isEdge
-            ? packRGB(30, 22, 22)
-            : (isLit ? (h > 0.5 ? packRGB(96, 66, 48) : packRGB(78, 52, 38)) : packRGB(52, 36, 28));
-          const cWi = isLit ? packRGB(108, 96, 98) : packRGB(38, 34, 44);
-          setPx(x, y, L_TRUNK, cBark, cBark, cBark, cWi, 0.78 + h * 0.18, isLit && isEdge ? 0.35 : 0);
-        }
-      }
-    }
-
-    function drawBirchTrunk(cx, topY, baseY, halfW, lean) {
-      for (let y = topY; y <= baseY; y++) {
-        const t = (y - topY) / Math.max(1, baseY - topY);
-        const bend = Math.sin(t * Math.PI) * lean;
-        const left = Math.floor(cx + bend - halfW);
-        const right = Math.ceil(cx + bend + halfW);
-        for (let x = left; x <= right; x++) {
-          const isRightShadow = x === right;
-          const isDash = ((y * 7 + x * 3) % 13 === 0) || ((y % 7 === 0) && x === left);
-          const c = isDash
-            ? packRGB(42, 46, 58)
-            : (isRightShadow ? packRGB(168, 178, 192) : packRGB(228, 234, 242));
-          setPx(x, y, L_BIRCH, c, c, c, c, 0.82, 0);
-        }
-      }
-    }
-
-    function drawPainterlyCanopy(subClusters, seed, isBirch) {
-      for (let b = 0; b < subClusters.length; b++) {
-        const [cx, cy, rx, ry] = subClusters[b];
-        for (let y = Math.floor(cy - ry - 2); y <= Math.ceil(cy + ry + 2); y++) {
-          for (let x = Math.floor(cx - rx - 2); x <= Math.ceil(cx + rx + 2); x++) {
-            if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) continue;
-            const dx = (x - cx) / rx;
-            const dy = (y - cy) / ry;
-            const ang = Math.atan2(dy, dx);
-            const scallop = 1.0 + 0.16 * Math.sin(ang * 5 + seed + b) + 0.10 * Math.cos(ang * 9 - b * 2);
-            const h = hash01(x, y, seed + b * 31);
-            const tuft = hash01(x >> 1, y >> 1, seed + 503);
-            const r = Math.sqrt(dx * dx + dy * dy) / scallop;
-            if (r <= 0.98 + (tuft - 0.5) * 0.22) {
-              const isOutline = r > 0.88 && dy > 0.05;
-              const lightDot = -dy * 0.72 + (cx < PASS_X ? dx * 0.45 : -dx * 0.45) + (tuft - 0.5) * 0.35;
-              let sh = 2;
-              if (isOutline || lightDot < -0.35) sh = 0;
-              else if (lightDot < 0.02) sh = 1;
-              else if (lightDot > 0.38) sh = 3;
-
-              const spIdx = (!isBirch && sh === 3 && tuft > 0.52) ? 4 : sh;
-              const auWave = Math.sin(x * 0.11 + y * 0.13 + seed) + (tuft - 0.5) * 0.6;
-              let auIdx = sh;
-              if (sh === 0) auIdx = 0;
-              else if (sh === 1) auIdx = 1;
-              else if (auWave > 0.45) auIdx = 4;
-              else if (auWave < -0.25) auIdx = 2;
-              else auIdx = 3;
-
-              let wiIdx = sh === 0 ? 0 : (lightDot > 0.32 ? 4 : (lightDot > 0.08 ? 3 : (sh === 1 ? 1 : 2)));
-              const thr = clamp((1 - (lightDot + 1) * 0.5) * 0.65 + h * 0.30, 0.03, 0.96);
-
-              const cSp = isBirch && spIdx === 3 ? packRGB(154, 206, 114) : FOLIAGE_RAMP.spring[spIdx];
-              const cSu = isBirch ? FOLIAGE_RAMP.summer[Math.min(4, sh + 1)] : FOLIAGE_RAMP.summer[sh];
-              const rim = (r > 0.74 && lightDot > 0.3) ? 0.55 : 0;
-
-              setPx(x, y, L_FOLIAGE, cSp, cSu, FOLIAGE_RAMP.autumn[auIdx], FOLIAGE_RAMP.winter[wiIdx], thr, rim);
-            }
-          }
-        }
-      }
-    }
-
-    drawDetailedPine(16, 68, 96, 20, 201);
-    drawDetailedPine(42, 86, 78, 17, 211);
-    drawDetailedPine(128, 116, 52, 12, 223);
-
-    drawGnarledTrunk(74, 108, 174, 5.2, -4.5);
-    for (let s = 0; s <= 22; s++) {
-      const bx = 74 + s;
-      const by = Math.round(120 - s * 0.45 + Math.sin(s * 0.25) * 1.4);
-      setPx(bx, by, L_TRUNK, packRGB(64, 42, 32), packRGB(64, 42, 32), packRGB(64, 42, 32), packRGB(52, 46, 54), 0.85, 0);
-      setPx(bx, by + 1, L_TRUNK, packRGB(38, 26, 22), packRGB(38, 26, 22), packRGB(38, 26, 22), packRGB(34, 30, 40), 0.9, 0);
-    }
-    drawPainterlyCanopy([
-      [48, 112, 24, 15],
-      [98, 114, 24, 14],
-      [66, 98, 26, 16],
-      [88, 96, 24, 15],
-      [74, 84, 22, 14],
-      [34, 120, 18, 12],
-      [114, 120, 16, 11]
-    ], 301, false);
-
-    drawDetailedPine(448, 60, 106, 22, 241);
-    drawDetailedPine(404, 78, 86, 18, 251);
-    drawDetailedPine(362, 92, 74, 15, 263);
-
-    drawBirchTrunk(262, 118, 174, 1.5, -2.0);
-    drawPainterlyCanopy([
-      [255, 118, 12, 8],
-      [268, 120, 11, 8],
-      [262, 108, 12, 8]
-    ], 351, true);
-
-    drawBirchTrunk(374, 102, 182, 2.0, 2.5);
-    drawPainterlyCanopy([
-      [365, 102, 15, 10],
-      [384, 104, 16, 10],
-      [374, 90, 15, 10],
-      [392, 116, 14, 9]
-    ], 371, true);
-
-    drawPainterlyCanopy([[26, 178, 14, 8], [40, 180, 11, 7]], 401, false);
-    drawPainterlyCanopy([[122, 176, 11, 7], [134, 180, 9, 6]], 411, false);
-    drawPainterlyCanopy([[264, 172, 10, 6]], 421, false);
-    drawPainterlyCanopy([[354, 172, 15, 9], [372, 176, 12, 7]], 431, false);
-
-    function drawBoulder(cx, cy, rx, ry) {
-      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
-        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-          const dx = (x - cx) / rx;
-          const dy = (y - cy) / ry;
-          if (dx * dx + dy * dy <= 1.0) {
-            const h = hash01(x, y, 451);
-            const isTop = dy < -0.15;
-            const isBase = dy > 0.45;
-            const cSp = isBase ? packRGB(34, 42, 52) : (isTop ? packRGB(122, 136, 148) : packRGB(78, 90, 104));
-            const cWi = isBase ? packRGB(46, 58, 78) : (isTop ? packRGB(242, 248, 255) : packRGB(164, 186, 218));
-            setPx(x, y, L_ROCK, cSp, cSp, cSp, cWi, isTop ? 0.14 + h * 0.22 : 0.65 + h * 0.28, isTop ? 0.4 : 0);
-          }
-        }
-      }
-    }
-    drawBoulder(138, 186, 8, 4.5);
-    drawBoulder(118, 182, 5.5, 3.2);
-    drawBoulder(258, 184, 6.5, 3.5);
-    drawBoulder(286, 178, 4.8, 2.8);
-
-    // 10. Stone Campfire Pit
-    const fireCx = 92;
-    const fireCy = 177;
-    for (let y = fireCy - 4; y <= fireCy + 4; y++) {
-      for (let x = fireCx - 7; x <= fireCx + 7; x++) {
-        const dx = (x - fireCx) / 6.5;
-        const dy = (y - fireCy) / 3.6;
-        const d = dx * dx + dy * dy;
-        if (d >= 0.42 && d <= 1.05) {
-          const cS = ((x + y) % 2 === 0) ? packRGB(96, 104, 118) : packRGB(64, 72, 86);
-          const cWi = dy < 0 ? packRGB(218, 232, 248) : cS;
-          setPx(x, y, L_FIRE_STONE, cS, cS, cS, cWi, dy < 0 ? 0.35 : 0.85, 0);
-        } else if (d < 0.42) {
-          const isLog = Math.abs(x - fireCx) <= 3 && Math.abs(y - fireCy) <= 1;
-          const cL = isLog ? packRGB(84, 52, 34) : packRGB(28, 28, 36);
-          setPx(x, y, L_FIRE_WOOD, cL, cL, cL, cL, 0.94, 0);
-        }
-      }
-    }
-
-    // 11. Habit-Reactive Shore Lanterns
-    const lanterns = [
-      { x: 128, y: 179 },
-      { x: 266, y: 174 },
-      { x: 288, y: 172 }
-    ];
-    for (let k = 0; k < lanterns.length; k++) {
-      const lx = lanterns[k].x;
-      const ly = lanterns[k].y;
-      for (let dy = 0; dy <= 5; dy++) {
-        setPx(lx, ly - dy, L_LANTERN, packRGB(52, 42, 36), packRGB(52, 42, 36), packRGB(52, 42, 36), packRGB(58, 56, 68), 0.9, 0);
-      }
-      setPx(lx, ly - 6, L_LANTERN, packRGB(110, 124, 138), packRGB(110, 124, 138), packRGB(110, 124, 138), packRGB(130, 152, 178), 0.9, 0);
-      setPx(lx, ly - 7, L_LANTERN, packRGB(44, 48, 60), packRGB(44, 48, 60), packRGB(44, 48, 60), packRGB(240, 246, 255), 0.2, 0);
-    }
-
-    const flowerSpots = [
-      { x: 58, y: 180, color: packRGB(246, 132, 168) },
-      { x: 76, y: 184, color: packRGB(252, 214, 92) },
-      { x: 112, y: 183, color: packRGB(190, 152, 248) },
-      { x: 274, y: 179, color: packRGB(252, 146, 114) },
-      { x: 306, y: 176, color: packRGB(134, 216, 248) },
-      { x: 342, y: 178, color: packRGB(252, 244, 224) }
-    ];
-
-    // Dynamic swaying lakeside reed clusters
-    const reedClusters = [
-      { x: 112, y: 194, stalks: [[-3, 11, true], [0, 14, false], [3, 10, true]], phase: 0.4 },
-      { x: 125, y: 192, stalks: [[-2, 12, false], [1, 15, true], [4, 9, false]], phase: 1.7 },
-      { x: 141, y: 191, stalks: [[-2, 10, true], [1, 12, false]], phase: 2.9 },
-      { x: 254, y: 189, stalks: [[-2, 11, false], [1, 13, true], [4, 10, false]], phase: 0.9 },
-      { x: 268, y: 187, stalks: [[-2, 12, true], [1, 14, false], [3, 11, true]], phase: 2.1 },
-      { x: 284, y: 185, stalks: [[-1, 11, false], [2, 13, true]], phase: 3.4 }
-    ];
-
-    // 12. Foreground Bottom-Corner Rocky Mounds (grass blades animate dynamically!)
-    const fgGrassBlades = [];
-    function drawFgCornerMound(isRight) {
-      const xStart = isRight ? 396 : 0;
-      const xEnd = isRight ? VIRTUAL_W - 1 : 84;
-      for (let x = xStart; x <= xEnd; x++) {
-        const edgeDist = isRight ? (VIRTUAL_W - 1 - x) : x;
-        const frac = clamp(1 - edgeDist / 84, 0, 1);
-        const h = hash01(x, 265, isRight ? 541 : 533);
-        const moundH = Math.round(frac * frac * 18 + Math.sin(x * 0.16) * 2.5 + h * 2.5);
-        for (let dy = 0; dy < moundH; dy++) {
-          const y = VIRTUAL_H - 1 - dy;
-          const isRim = dy >= moundH - 2;
-          const cSil = isRim ? packRGB(22, 32, 48) : packRGB(11, 16, 28);
-          const cWi = isRim ? packRGB(96, 118, 152) : packRGB(18, 28, 46);
-          setPx(x, y, L_FG_SILH, cSil, cSil, cSil, cWi, isRim ? 0.35 : 0.88, 0);
-        }
-        if ((x % 6 === 0) && frac > 0.22) {
-          fgGrassBlades.push({
-            x: x,
-            baseY: VIRTUAL_H - 1 - moundH,
-            h: 5 + Math.floor(h * 8),
-            dir: isRight ? -1 : 1,
-            phase: h * Math.PI * 2
-          });
-        }
-      }
-    }
-    drawFgCornerMound(false);
-    drawFgCornerMound(true);
-
-    // Precompute deterministic starfield
-    const stars = [];
-    for (let s = 0; s < 115; s++) {
-      const sx = Math.floor(hash01(s, 3, 601) * VIRTUAL_W);
-      const sy = Math.floor(hash01(s, 7, 607) * (HORIZON_Y - 26));
-      if (layer[idxOf(sx, sy)] !== L_SKY) continue;
-      stars.push({
-        x: sx,
-        y: sy,
-        big: (s % 9 === 0),
-        phase: hash01(s, 11, 613) * Math.PI * 2,
-        speed: 0.7 + hash01(s, 13, 617) * 1.4,
-        warm: (s % 5 === 0)
-      });
-    }
-
-    // Sculpted billowing cumulus clouds (faster noticeable serene drift)
-    const clouds = [
-      { x: 34,  y: 28, speed: 2.2, puffs: [[0,1,20,7],[12,-4,16,9],[26,-2,15,7],[-14,2,14,5],[38,2,12,4]] },
-      { x: 174, y: 22, speed: 1.5, puffs: [[0,1,22,7],[14,-6,18,10],[30,-2,16,7],[-16,2,15,5],[44,2,13,4]] },
-      { x: 326, y: 30, speed: 2.6, puffs: [[0,1,19,7],[13,-5,16,9],[27,-1,15,7],[-14,2,13,5]] },
-      { x: 430, y: 20, speed: 1.8, puffs: [[0,1,16,6],[11,-4,14,8],[24,0,12,5],[-11,2,11,4]] },
-      { x: 102, y: 52, speed: 1.1, puffs: [[0,0,15,5],[11,-3,13,6],[22,0,11,4]] },
-      { x: 266, y: 56, speed: 1.0, puffs: [[0,0,17,5],[13,-3,14,6],[25,0,12,4]] }
-    ];
-
-    return {
-      layer,
-      springCol,
-      summerCol,
-      autumnCol,
-      winterCol,
-      stageThreshold,
-      shoreDist,
-      noise,
-      rimLight,
-      pondMask,
-      bankMask,
-      stars,
-      clouds,
-      lanterns,
-      flowerSpots,
-      reedClusters,
-      fgGrassBlades,
-      shoreEdgePixels,
-      pilings,
-      fireCx,
-      fireCy,
-      chimneyX: 410 + cabOff,
-      chimneyY: 99,
-      pierLanternX: 193,
-      pierLanternY: 153,
-      cabinWinX: 395 + cabOff,
-      cabinDoorX: 368 + cabOff
-    };
-  }
-
-  let STATIC_WORLD = null;
-  function getStaticWorld() {
-    if (!STATIC_WORLD) STATIC_WORLD = buildStaticWorld();
-    return STATIC_WORLD;
-  }
-
-  function createParticles(seedOffset) {
-    const snow = [];
-    for (let i = 0; i < 150; i++) {
-      const tier = i % 3;
-      snow.push({
-        x: hash01(i, 1, seedOffset + 11) * VIRTUAL_W,
-        y: hash01(i, 2, seedOffset + 13) * VIRTUAL_H,
-        speed: tier === 0 ? 11 + hash01(i, 3, 17) * 5 : (tier === 1 ? 19 + hash01(i, 3, 19) * 7 : 29 + hash01(i, 3, 23) * 9),
-        tier: tier,
-        sway: hash01(i, 4, 29) * Math.PI * 2,
-        drift: -4.5 - tier * 2.5
-      });
-    }
-
-    const petals = [];
-    for (let i = 0; i < 65; i++) {
-      petals.push({
-        x: hash01(i, 5, seedOffset + 31) * VIRTUAL_W,
-        y: hash01(i, 6, seedOffset + 37) * VIRTUAL_H,
-        vx: -8 - hash01(i, 7, 41) * 9,
-        vy: 6 + hash01(i, 8, 43) * 7,
-        phase: hash01(i, 9, 47) * Math.PI * 2,
-        colorIdx: i % 3,
-        size: (i % 4 === 0) ? 2 : 1
-      });
-    }
-
-    const leaves = [];
-    for (let i = 0; i < 60; i++) {
-      leaves.push({
-        x: hash01(i, 10, seedOffset + 53) * VIRTUAL_W,
-        y: hash01(i, 11, seedOffset + 59) * VIRTUAL_H,
-        vx: -7 - hash01(i, 12, 61) * 10,
-        vy: 8 + hash01(i, 13, 67) * 8,
-        phase: hash01(i, 14, 71) * Math.PI * 2,
-        colorIdx: i % 3
-      });
-    }
-
-    const fireflies = [];
-    for (let i = 0; i < 34; i++) {
-      fireflies.push({
-        baseX: 24 + hash01(i, 15, seedOffset + 73) * (VIRTUAL_W - 48),
-        baseY: 132 + hash01(i, 16, seedOffset + 79) * 108,
-        rx: 12 + hash01(i, 17, 83) * 20,
-        ry: 6 + hash01(i, 18, 89) * 12,
-        speed: 0.45 + hash01(i, 19, 97) * 0.65,
-        phase: hash01(i, 20, 101) * Math.PI * 2
-      });
-    }
-
-    const smoke = [];
-    for (let i = 0; i < 20; i++) {
-      smoke.push({
-        age: hash01(i, 21, 103) * 3.6,
-        maxAge: 2.8 + hash01(i, 22, 107) * 1.4,
-        drift: (hash01(i, 23, 109) - 0.35) * 9
-      });
-    }
-
-    const sparks = [];
-    for (let i = 0; i < 16; i++) {
-      sparks.push({
-        age: hash01(i, 24, 113) * 1.8,
-        maxAge: 1.0 + hash01(i, 25, 127) * 0.9,
-        vx: (hash01(i, 26, 131) - 0.5) * 12,
-        vy: -13 - hash01(i, 27, 137) * 10
-      });
-    }
-
-    return { snow, petals, leaves, fireflies, smoke, sparks };
-  }
-
   function isReducedMotion() {
     try {
       if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
@@ -1118,15 +124,8 @@
     return false;
   }
 
-  function seasonColorArray(world, season) {
-    if (season === "spring") return world.springCol;
-    if (season === "summer") return world.summerCol;
-    if (season === "autumn") return world.autumnCol;
-    return world.winterCol;
-  }
-
   // =========================================================================
-  // CPU DEFERRED 2D PIXEL ART ENGINE (SCENES 2–4: LIGHTHOUSE, RAIN, ISLAND)
+  // CPU DEFERRED 2D PIXEL ART ENGINE (cả 5 cảnh)
   // Zero WebGL shader compile (instant ~30–55ms bake, cached, 0 browser freeze)
   // =========================================================================
 
@@ -1174,18 +173,26 @@
     if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) return;
     const i = y * VIRTUAL_W + x;
     L.col[i] = c; L.nx[i] = dfQn(nx); L.ny[i] = dfQn(ny); L.z[i] = z; L.fl[i] = fl || 0;
+    if (L.sh) L.sh[i] = 0;
   }
-  function dfMerge(dst, src) {
-    for (let i = 0; i < PIXEL_COUNT; i++) {
-      if (src.col[i] === -1) continue;
-      dst.col[i] = src.col[i]; dst.nx[i] = src.nx[i]; dst.ny[i] = src.ny[i]; dst.z[i] = src.z[i]; dst.fl[i] = src.fl[i];
+  // bb (tùy chọn) giới hạn vùng quét; sh (nếu layer có) là key-light occlusion cho dfBakeLight
+  function dfMerge(dst, src, bb) {
+    const x0 = bb ? bb.x0 : 0, x1 = bb ? bb.x1 : VIRTUAL_W - 1, y0 = bb ? bb.y0 : 0, y1 = bb ? bb.y1 : VIRTUAL_H - 1;
+    for (let y = y0; y <= y1; y++) {
+      for (let i = y * VIRTUAL_W + x0, e = y * VIRTUAL_W + x1; i <= e; i++) {
+        if (src.col[i] === -1) continue;
+        dst.col[i] = src.col[i]; dst.nx[i] = src.nx[i]; dst.ny[i] = src.ny[i]; dst.z[i] = src.z[i]; dst.fl[i] = src.fl[i];
+        if (dst.sh) dst.sh[i] = src.sh ? src.sh[i] : 0;
+      }
     }
   }
-  function dfOutline(L, col, z) {
+  function dfOutline(L, col, z, bb) {
     const m = new Uint8Array(PIXEL_COUNT);
-    for (let i = 0; i < PIXEL_COUNT; i++) if (L.col[i] !== -1) m[i] = 1;
-    for (let y = 1; y < VIRTUAL_H - 1; y++) {
-      for (let x = 1; x < VIRTUAL_W - 1; x++) {
+    const x0 = bb ? Math.max(1, bb.x0) : 1, x1 = bb ? Math.min(VIRTUAL_W - 2, bb.x1) : VIRTUAL_W - 2;
+    const y0 = bb ? Math.max(1, bb.y0) : 1, y1 = bb ? Math.min(VIRTUAL_H - 2, bb.y1) : VIRTUAL_H - 2;
+    for (let y = y0 - 1; y <= y1 + 1; y++) for (let i = y * VIRTUAL_W + x0 - 1, e = y * VIRTUAL_W + x1 + 1; i <= e; i++) if (L.col[i] !== -1) m[i] = 1;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const i = y * VIRTUAL_W + x;
         if (m[i]) continue;
         if (m[i - 1] || m[i + 1] || m[i - VIRTUAL_W] || m[i + VIRTUAL_W]) {
@@ -1214,85 +221,12 @@
       }
     }
   }
-  function dfSkyGrad(L, y0, y1, cols, fl, z) {
-    const n = cols.length - 1;
-    for (let y = y0; y <= y1; y++) {
-      const tt = ((y - y0) / Math.max(1, y1 - y0)) * n;
-      const b = Math.min(n - 1, Math.floor(tt));
-      const f = clamp((tt - b - 0.72) / 0.28, 0, 1);
-      for (let x = 0; x < VIRTUAL_W; x++) dfPut(L, x, y, f > dfBay(x, y) ? cols[b + 1] : cols[b], 0, 0, z, fl);
-    }
-  }
-  function dfRockMass(L, mask, bb, ramp, seed, z, o) {
-    o = o || {};
-    const cw = o.cell ? o.cell[0] : 22, body = o.body == null ? 2 : o.body;
-    const strataH = o.strata || 11;
-    for (let y = bb.y0; y <= bb.y1; y++) {
-      for (let x = bb.x0; x <= bb.x1; x++) {
-        if (!mask(x, y)) continue;
-        if (o.soilTop) {
-          const st = o.soilTop(x);
-          if (y < st + o.soilDepth) {
-            const k = y - st;
-            const sc = k < 2 ? o.soil[2] : (k > o.soilDepth - 3 && hash01(x >> 1, y, seed + 9) > 0.65) ? o.soil[0] : o.soil[1];
-            dfPut(L, x, y, sc, 0, 0.15, z, o.fl);
-            continue;
-          }
-        }
-        const waveY = Math.round(Math.sin(x * 0.055 + seed) * 2.2 + Math.cos(x * 0.14 - seed) * 1.1);
-        const sy = y + waveY;
-        const band = Math.floor(sy / strataH);
-        const inBand = ((sy % strataH) + strataH) % strataH;
-        const colShift = Math.floor(hash01(band, 3, seed) * cw);
-        const blkX = Math.floor((x + colShift) / cw);
-        const lx = ((x + colShift) % cw + cw) % cw;
-        const id = hash01(blkX, band, seed + 13);
-
-        let nx = (id < 0.42 ? -0.52 : id < 0.72 ? -0.1 : 0.56);
-        let ny = inBand <= 2 ? -0.72 : (inBand >= strataH - 2 ? 0.55 : (id < 0.5 ? -0.15 : 0.2));
-        if (!mask(x - 3, y)) nx = Math.min(nx, -0.72);
-        if (!mask(x + 3, y)) nx = Math.max(nx, 0.72);
-        if (!mask(x, y - 3)) ny = Math.min(ny, -0.78);
-        if (!mask(x, y + 3)) ny = Math.max(ny, 0.72);
-
-        let step = body + (id < 0.30 ? -1 : id > 0.72 ? 1 : 0);
-        if (inBand === 0) step = body + 1;
-        else if (inBand === strataH - 1) step = body - 1;
-        else if (lx === 0 && hash01(blkX, band, seed + 19) > 0.42) step = body - 1;
-        if (o.wetY != null && y >= o.wetY) step--;
-        if (!mask(x - 2, y) && inBand < strataH - 2) step = Math.min(ramp.length - 1, step + 1);
-        if (!mask(x, y + 4)) step = Math.max(0, step - 1);
-
-        let c = ramp[clamp(step, 0, ramp.length - 1)];
-        if (o.lichen && inBand === 1 && hash01(x >> 2, band, seed + 21) > 1 - (o.lichenP || 0.08)) c = o.lichen;
-        dfPut(L, x, y, c, nx, ny, z, o.fl);
-      }
-    }
-  }
-  function dfGrassCap(L, x0, x1, topFn, ramp, seed, z, o) {
-    o = o || {};
-    for (let x = x0; x <= x1; x++) {
-      if (o.skip && o.skip(x)) continue;
-      const top = topFn(x), th = 3 + Math.floor(hash01(x >> 1, 1, seed) * 3);
-      for (let k = 0; k < th; k++) dfPut(L, x, top + k, k === 0 ? ramp[3] : k === 1 ? ramp[2] : k === th - 1 ? ramp[0] : ramp[1], 0, -0.85 + k * 0.28, z, o.fl);
-      const hb = hash01(x, 2, seed);
-      if (hb > 0.5) dfPut(L, x, top - 1, ramp[hb > 0.8 ? 4 : 3], -0.1, -0.9, z, o.fl);
-      if (hb > 0.88) dfPut(L, x, top - 2, ramp[4], 0, -0.9, z, o.fl);
-      if (o.droop && hash01(x >> 1, 3, seed) > 0.72) {
-        const len = 1 + Math.floor(hash01(x, 4, seed) * o.droop);
-        for (let j = 0; j < len; j++) dfPut(L, x, top + th + j, ramp[j === len - 1 ? 0 : 1], 0, 0.3, z, o.fl);
-      }
-      if (o.flowers && hash01(x, 6, seed) > 1 - o.flowers) {
-        const fc = o.flowerCols[Math.floor(hash01(x, 7, seed) * o.flowerCols.length)];
-        dfPut(L, x, top - 1, fc, 0, -0.6, z, o.fl);
-        if (hash01(x, 8, seed) > 0.4) dfPut(L, x + 1, top - 1, fc, 0, -0.6, z, o.fl);
-      }
-    }
-  }
   function dfLeafCluster(L, cx, cy, rx, ry, seed, ramp, z, fl) {
     for (let y = Math.floor(cy - ry - 3); y <= Math.ceil(cy + ry + 3); y++) {
       for (let x = Math.floor(cx - rx - 3); x <= Math.ceil(cx + rx + 3); x++) {
-        const dx = (x - cx) / rx, dy = (y - cy) / ry, a = Math.atan2(dy, dx);
+        const dx = (x - cx) / rx, dy = (y - cy) / ry;
+        if (dx * dx + dy * dy > 1.7) continue; // ngoài tầm lobe lớn nhất (1.3²)
+        const a = Math.atan2(dy, dx);
         const lobe = 1 + 0.15 * Math.sin(a * 5 + seed) + 0.1 * Math.cos(a * 9 - seed * 2) + 0.05 * Math.sin(a * 14 + seed);
         if (Math.hypot(dx, dy) / lobe > 1) continue;
         const lit = -dy * 0.7 - dx * 0.3 + (hash01(x >> 1, y >> 1, seed + 3) - 0.5) * 0.25;
@@ -1314,48 +248,61 @@
     }
   }
   function dfBakeAO(L, str, bb) {
-    const offs = [[-3, -3], [0, -3], [3, -3], [-3, 0], [3, 0], [-2, -1], [2, -1], [0, -2], [-3, 2], [3, 2]];
-    for (let y = bb.y0; y <= bb.y1; y++) {
+    const ox = [-3, 0, 3, -3, 3, -2, 2, 0, -3, 3], oy = [-3, -3, -3, 0, 0, -1, -1, -2, 2, 2], n = ox.length;
+    const col = L.col, fl = L.fl, zs = L.z, aos = L.ao;
+    const row = function (y) {
       for (let x = bb.x0; x <= bb.x1; x++) {
         const i = y * VIRTUAL_W + x;
-        if (L.col[i] === -1 || (L.fl[i] & DF.UNLIT)) continue;
-        const z0 = L.z[i]; let h = 0;
-        for (let k = 0; k < offs.length; k++) {
-          const xx = x + offs[k][0], yy = y + offs[k][1];
+        if (col[i] === -1 || (fl[i] & 1)) continue; // DF.UNLIT
+        const z0 = zs[i] - 6; let h = 0;
+        for (let k = 0; k < n; k++) {
+          const xx = x + ox[k], yy = y + oy[k];
           if (xx < 0 || xx >= VIRTUAL_W || yy < 0 || yy >= VIRTUAL_H) continue;
           const j = yy * VIRTUAL_W + xx;
-          if (L.col[j] !== -1 && L.z[j] + 6 < z0 && !(L.fl[j] & DF.SKY)) h++;
+          if (zs[j] < z0 && col[j] !== -1 && !(fl[j] & 32)) h++; // DF.SKY
         }
-        L.ao[i] = Math.min(255, Math.round((h / offs.length) * 255 * str * 1.6));
+        aos[i] = h ? Math.min(255, Math.round((h / n) * 255 * str * 1.6)) : 0;
       }
-    }
+    };
+    for (let y = bb.y0; y <= bb.y1; y++) row(y);
   }
   function dfBakeLight(L, cfg) {
-    const r = new Float32Array(PIXEL_COUNT), g = new Float32Array(PIXEL_COUNT), b = new Float32Array(PIXEL_COUNT);
+    const n = cfg.flat ? 0 : PIXEL_COUNT; // layer toàn unlit không cần giữ ảnh linear cho dfResolve
+    const r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n);
     const abgr = new Uint32Array(PIXEL_COUNT);
+    const col = L.col, fl = L.fl, nxs = L.nx, nys = L.ny, aos = L.ao, shs = L.sh || null, S2 = DF_S2L;
+    const lx = cfg.lx, ly = cfg.ly, a0 = cfg.amb[0], a1 = cfg.amb[1], a2 = cfg.amb[2], k0 = cfg.key[0], k1 = cfg.key[1], k2 = cfg.key[2], cl = cfg.clamp;
     let x0 = VIRTUAL_W, y0 = VIRTUAL_H, x1 = -1, y1 = -1;
-    for (let i = 0; i < PIXEL_COUNT; i++) {
-      const c = L.col[i];
-      if (c === -1) continue;
-      const x = i % VIRTUAL_W, y = (i / VIRTUAL_W) | 0;
-      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      const ar = DF_S2L[(c >> 16) & 255], ag = DF_S2L[(c >> 8) & 255], ab = DF_S2L[c & 255];
-      let rr = ar, gg = ag, bb = ab;
-      if (!(L.fl[i] & DF.UNLIT)) {
-        const nx = L.nx[i] / 127, ny = L.ny[i] / 127, nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
-        const ndl = nx * cfg.lx + ny * cfg.ly;
+    const row = function (y) { // từng hàng một: hàm nhỏ được JIT sớm, bake nguội nhanh hơn hẳn một vòng lặp 130k pixel
+      let any = false;
+      for (let x = 0, i = y * VIRTUAL_W; x < VIRTUAL_W; x++, i++) {
+        const c = col[i];
+        if (c === -1) continue;
+        any = true;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        const f = fl[i];
+        if (f & 1) { // DF.UNLIT không nhận đèn; sRGB → linear → sRGB trả về đúng giá trị cũ nên giữ nguyên màu
+          abgr[i] = 0xff000000 | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
+          continue;
+        }
+        const nx = nxs[i] / 127, ny = nys[i] / 127, nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
+        const ndl = nx * lx + ny * ly;
         let diff = Math.max(0, 0.5 * nz + 0.62 * ndl);
-        if (L.fl[i] & DF.TRANSL) diff += 0.12 * Math.max(0, -ndl);
-        const ao = 1 - (L.ao[i] / 255) * 0.7;
-        rr = ar * (cfg.amb[0] + cfg.key[0] * diff) * ao;
-        gg = ag * (cfg.amb[1] + cfg.key[1] * diff) * ao;
-        bb = ab * (cfg.amb[2] + cfg.key[2] * diff) * ao;
+        if (f & 2) diff += 0.12 * Math.max(0, -ndl); // DF.TRANSL
+        if (shs !== null) diff *= 1 - shs[i] / 255;
+        const ao = 1 - (aos[i] / 255) * 0.7;
+        let rr = S2[(c >> 16) & 255] * (a0 + k0 * diff) * ao;
+        let gg = S2[(c >> 8) & 255] * (a1 + k1 * diff) * ao;
+        let bb = S2[c & 255] * (a2 + k2 * diff) * ao;
         const m = Math.max(rr, gg, bb);
-        if (m > cfg.clamp) { const s = cfg.clamp / m; rr *= s; gg *= s; bb *= s; }
+        if (m > cl) { const s = cl / m; rr *= s; gg *= s; bb *= s; }
+        r[i] = rr; g[i] = gg; b[i] = bb;
+        abgr[i] = (0xff000000 | (dfL2B(bb) << 16) | (dfL2B(gg) << 8) | dfL2B(rr)) >>> 0;
       }
-      r[i] = rr; g[i] = gg; b[i] = bb;
-      abgr[i] = (0xff000000 | (dfL2B(bb) << 16) | (dfL2B(gg) << 8) | dfL2B(rr)) >>> 0;
-    }
+      if (any) { if (y < y0) y0 = y; y1 = y; }
+    };
+    for (let y = 0; y < VIRTUAL_H; y++) row(y);
     return { G: L, r: r, g: g, b: b, abgr: abgr, clamp: cfg.clamp, bbox: { x0: x0, y0: y0, x1: x1, y1: y1 } };
   }
 
@@ -1380,12 +327,6 @@
       }
     }
     return s;
-  }
-  function dfRectPut(L, x, y, w, h, c, z) {
-    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) dfPut(L, xx, yy, c, 0, 0, z, DF.OBJ);
-  }
-  function dfRectPutF(L, x, y, w, h, c, z) {
-    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) dfPut(L, xx, yy, c, 0, 0, z, DF.UNLIT);
   }
   function dfCloudSprite(w, h, seed, hi, md, lo) {
     const s = dfSprite(w, h);
@@ -1504,7 +445,7 @@
       }
     }
   }
-  function dfLight(lx, ly, rad, c, inten) {
+  function dfLight(lx, ly, rad, c, inten, onlyLayer) {
     const x0 = Math.max(0, Math.floor(lx - rad)), x1 = Math.min(VIRTUAL_W - 1, Math.ceil(lx + rad));
     const y0 = Math.max(0, Math.floor(ly - rad)), y1 = Math.min(VIRTUAL_H - 1, Math.ceil(ly + rad));
     if (!dfDirty) dfDirty = { x0: x0, y0: y0, x1: x1, y1: y1 };
@@ -1516,7 +457,9 @@
       for (let x = x0; x <= x1; x++) {
         const dx = x - lx, dy = y - ly, dl = Math.hypot(dx, dy), d = dl / rad;
         if (d >= 1) continue;
-        const i = y * VIRTUAL_W + x, en = dfLayersNow[dfTopL[i]], G = en.LB.G;
+        const i = y * VIRTUAL_W + x;
+        if (onlyLayer !== undefined && dfTopL[i] !== onlyLayer) continue;
+        const en = dfLayersNow[dfTopL[i]], G = en.LB.G;
         const s = (y - en.oy) * VIRTUAL_W + (x - en.ox);
         if (G.fl[s] & DF.UNLIT) continue;
         const nx = G.nx[s] / 127, ny = G.ny[s] / 127;
@@ -1549,935 +492,2027 @@
   const DF_GULL = [["OO...OO", "..O.O..", "...O..."], [".......", "OOOOOOO", "...O..."]];
   const DF_SCENES = {};
 
-  // --- SCENE 2: LIGHTHOUSE (Hải Đăng Gió Biển) ---
-  const LH_ROCK = [0x2f2a3c, 0x453e56, 0x5e5571, 0x786e8a, 0x9489a3, 0xb2a8be];
-  const LH_GRASS = [0x2c4f35, 0x3d6e40, 0x56914a, 0x7fb35a, 0xa8cf72];
-  function lhTop(x) {
-    if (x >= 404 && x <= 446) return 168;
-    if (x >= 343 && x <= 397) return 170;
-    return 169 + Math.round(1.6 * Math.sin(x * 0.071) + 1.1 * Math.sin(x * 0.19 + 1.3));
+  // --- BỘ ĐỒ NGHỀ CHUNG (mây, trời, gương nước, sóng, thời tiết) cho các cảnh deferred ---
+  const PX_ROCK = [0x2c2a3a, 0x433e54, 0x5d556d, 0x7a7088, 0x9a8fa4, 0xbdb3c0];
+  const pxNight = function (c, dark, f) { return dark ? dfMixHex(c, 0x1a2348, f) : c; };
+  function pxSky(L, y1, cols, x0, x1) {
+    const n = cols.length - 1;
+    for (let y = 0; y <= y1; y++) {
+      const tt = (y / y1) * n, b = Math.min(n - 1, Math.floor(tt)), f = clamp((tt - b - 0.76) / 0.24, 0, 1);
+      tmFlat(L, y, x0 || 0, x1 || VIRTUAL_W - 1, cols[b], 250, DF.SKY | DF.UNLIT);
+      if (f > 0) for (let x = x0 || 0; x <= (x1 || VIRTUAL_W - 1); x++) if (f > dfBay(x, y)) L.col[y * VIRTUAL_W + x] = cols[b + 1];
+    }
   }
-  function lhLeft(y) {
-    return 336 - (y - 166) * 0.42 + Math.round(2.5 * Math.sin(y * 0.21) + 1.5 * Math.sin(y * 0.53 + 0.7));
+  // Mặt trời / mặt trăng: đĩa + quầng theo bậc, vẽ vào nền trời
+  function pxDisc(L, mx, my, r, cols, halo, y1) {
+    for (let dy = -r - halo; dy <= r + halo; dy++) for (let dx = -r - halo; dx <= r + halo; dx++) {
+      const x = mx + dx, y = my + dy, d = Math.hypot(dx, dy);
+      if (x < 0 || x >= VIRTUAL_W || y < 0 || y > y1 || d > r + halo) continue;
+      const i = y * VIRTUAL_W + x;
+      if (d <= r + 0.3) L.col[i] = cols.moon ? (dx + dy < -r * 0.75 ? cols.hi : Math.sin(dx * 0.55 + 1) + Math.cos(dy * 0.6 + dx * 0.2) > 1.25 && d < r - 2 ? cols.lo : cols.md) : (d < r * 0.7 ? cols.hi : cols.md);
+      else L.col[i] = dfMixHex(L.col[i], cols.lo, (cols.moon ? 1 : 1.9) * (d < r + halo * 0.38 ? 0.16 : d < r + halo * 0.68 ? 0.09 : 0.045));
+    }
   }
-
-  DF_SCENES.lighthouse = {
-    bake: function (dark) {
-      const L = dfNewLayer(), D = { dark: dark };
-      dfSkyGrad(L, 0, 227, dark ? [0x0a1028, 0x101938, 0x18244c, 0x24335d] : [0x98c6dd, 0xb3d7e4, 0xd3e7e5, 0xf2e6d2], DF.SKY | DF.UNLIT, 250);
-      D.stars = [];
-      if (dark) {
-        const mx = 104, my = 58;
-        for (let dy = -16; dy <= 16; dy++) {
-          for (let dx = -16; dx <= 16; dx++) {
-            const d = Math.hypot(dx, dy), x = mx + dx, y = my + dy;
-            if (d <= 10.5) dfPut(L, x, y, hash01(x >> 1, y >> 1, 77) > 0.8 && d < 8 ? 0xc7d0e0 : dx + dy < -7 ? 0xf8f9fc : 0xe3e8f1, 0, 0, 248, DF.SKY | DF.UNLIT);
-            else if (d <= 15 && dfBay(x, y) < ((15 - d) / 4.5) * 0.5) dfPut(L, x, y, 0x2b3a68, 0, 0, 248, DF.SKY | DF.UNLIT);
-          }
-        }
-        for (let k = 0; k < 70; k++) {
-          const x = Math.floor(hash01(k, 1, 5) * VIRTUAL_W), y = Math.floor(hash01(k, 2, 5) * 196);
-          if (Math.hypot(x - mx, y - my) < 22) continue;
-          const b = hash01(k, 3, 5);
-          dfPut(L, x, y, b > 0.82 ? 0xffffff : 0x8fa0cc, 0, 0, 248, DF.SKY | DF.UNLIT);
-          if (b > 0.82) D.stars.push({ x: x, y: y, k: k });
-        }
-      } else {
-        const sx = 120, sy = 216;
-        for (let dy = -18; dy <= 12; dy++) {
-          for (let dx = -18; dx <= 18; dx++) {
-            const x = sx + dx, y = sy + dy, d = Math.hypot(dx, dy);
-            if (y > 227) continue;
-            if (d <= 11) dfPut(L, x, y, d < 8 ? 0xfff8e8 : 0xffedc6, 0, 0, 248, DF.SKY | DF.UNLIT);
-            else if (d <= 17 && dfBay(x, y) < ((17 - d) / 6) * 0.6) dfPut(L, x, y, 0xfae4c0, 0, 0, 248, DF.SKY | DF.UNLIT);
-          }
+  function pxStars(L, D, n, seed, y1, col, avoid) {
+    D.stars = [];
+    for (let k = 0; k < n; k++) {
+      const x = Math.floor(hash01(k, 1, seed) * VIRTUAL_W), y = Math.floor(Math.pow(hash01(k, 2, seed), 1.3) * y1), b = hash01(k, 3, seed);
+      if (avoid && Math.hypot(x - avoid[0], y - avoid[1]) < avoid[2]) continue;
+      const i = y * VIRTUAL_W + x; if (!(L.fl[i] & DF.SKY)) continue;
+      L.col[i] = b > 0.85 ? 0xf6f8ff : dfMixHex(L.col[i], col, b > 0.5 ? 0.6 : 0.36);
+      if (b > 0.85) D.stars.push({ x: x, y: y, k: k });
+    }
+  }
+  function pxTwinkle(D, t) {
+    const st = Math.floor(t * 1.3);
+    for (let k = 0; k < D.stars.length; k++) {
+      const s = D.stars[k]; if (hash01(s.k, st, 7) < 0.6) continue;
+      tmAddSky(s.x - 1, s.y, 0x9fb0d8, 0.4); tmAddSky(s.x + 1, s.y, 0x9fb0d8, 0.4); tmAddSky(s.x, s.y - 1, 0x9fb0d8, 0.4); tmAddSky(s.x, s.y + 1, 0x9fb0d8, 0.4);
+    }
+  }
+  function pxMeteor(t, period, x0, y0) {
+    const u = dfCyc(t, period, 0.4); if (u > 0.045) return;
+    for (let k = 0; k < 14; k++) tmAddSky(x0 + (u / 0.045) * 96 - k * 2.4, y0 + (u / 0.045) * 32 - k * 0.8, 0xe8f0ff, (1 - k / 14) * 0.85);
+  }
+  // Mây tích: nhiều múi chồng nhau, mỗi múi tự có mặt sáng / mặt khuất, đáy phẳng
+  function pxCloud(w, h, seed, cols, lean) {
+    const s = dfSprite(w, h), lobes = [], n = Math.max(3, Math.round(w / (h * 0.62))), peak = 0.3 + hash01(seed, 1, 701) * 0.4;
+    for (let k = 0; k < n; k++) { // hợp của các quả cầu: quả lớn ở giữa, nhỏ dần ra hai mép
+      const u = n === 1 ? 0.5 : k / (n - 1), env = Math.max(0.2, 1 - Math.pow(Math.abs(u - peak) / (u < peak ? peak : 1 - peak), 1.35)), j = hash01(seed, k + 2, 701);
+      const r = h * (0.2 + 0.34 * env) * (0.85 + j * 0.3), cx = lerp(r * 1.15 + 1, w - r * 1.15 - 2, u);
+      lobes.push([cx, h - 1 - Math.max(r * 0.45, (h - 1) * env - r), r * 1.12, r]);
+      if (env > 0.5) lobes.push([cx + (j - 0.5) * r * 2, h - 1 - r * 0.5, r * 1.2, r * 0.8]);
+    }
+    const lx = lean == null ? -0.5 : lean;
+    const zb = new Float32Array(w * h).fill(-1), tb = new Float32Array(w * h);
+    for (let k = 0; k < lobes.length; k++) { // quét theo từng múi thay vì từng pixel × mọi múi
+      const q = lobes[k];
+      for (let y = Math.max(0, Math.ceil(q[1] - q[3])); y < h && y <= q[1] + q[3]; y++) for (let x = Math.max(0, Math.ceil(q[0] - q[2])); x < w && x <= q[0] + q[2]; x++) {
+        const dx = (x - q[0]) / q[2], dy = (y - q[1]) / q[3], d = dx * dx + dy * dy; if (d > 1) continue;
+        const f = Math.sqrt(1 - d) * q[3], i = y * w + x; if (f > zb[i]) { zb[i] = f; tb[i] = dx * lx - dy * 0.86; }
+      }
+    }
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+      let tone = tb[i];
+      if (zb[i] < 0) { if (y >= h - Math.max(3, Math.round(h * 0.18)) && x > w * 0.05 + (h - y) && x < w * 0.95 - (h - y)) tone = -0.3; else continue; } // đáy phẳng nối các múi
+      const v = y / h; tone -= v * v * 0.55;
+      s.p[i] = y >= h - 2 || tone < -0.62 ? cols[3] : tone > 0.22 ? cols[0] : tone > -0.2 ? cols[1] : cols[2];
+    }
+    return s;
+  }
+  function pxDrift(list, t, wind, alpha, mask) {
+    for (let k = 0; k < list.length; k++) {
+      const c = list[k], span = VIRTUAL_W + c.s.w + 40;
+      dfBlit(c.s, (((c.x0 + t * c.v * wind) % span) + span) % span - c.s.w, c.y, { mask: mask || dfSkyOnly, alpha: alpha });
+    }
+  }
+  // Gương nước: lật ảnh đã chiếu sáng qua một đường nước, vỡ theo hàng, nhạt dần về phía mắt
+  function pxWaterList(L, y0, y1) {
+    const a = []; for (let i = y0 * VIRTUAL_W; i < (y1 + 1) * VIRTUAL_W; i++) if (L.fl[i] & DF.WATER) a.push(i);
+    return Int32Array.from(a);
+  }
+  function pxMirror(list, t, o) {
+    const out = dfOut32, line = o.line, tt = Math.floor(t * 10) / 10, W = VIRTUAL_W;
+    let rowY = -1, dx = 0, src = 0, al = 0;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k], y = (i / W) | 0;
+      if (y !== rowY) {
+        rowY = y; const dep = y - line;
+        dx = Math.round((Math.sin(tt * 1.3 + y * 1.1) + 0.6 * Math.sin(y * 0.47 - tt * 0.9)) * (o.amp0 + dep * o.amp1));
+        src = Math.max(0, line - 1 - Math.floor(dep * o.stretch)) * W; al = Math.max(o.min || 0, o.a - dep * o.fall);
+      }
+      if (dfTopL[i] !== 0) continue;
+      let sx = i - y * W + dx; if (sx < 0) sx = 0; else if (sx > W - 1) sx = W - 1;
+      const s = out[src + sx], d = out[i], dr = d & 255, dg = (d >>> 8) & 255, db = (d >>> 16) & 255;
+      out[i] = (0xff000000 | ((db + (((s >>> 16) & 255) - db) * al) << 16) | ((dg + (((s >>> 8) & 255) - dg) * al) << 8) | (dr + ((s & 255) - dr) * al)) >>> 0;
+    }
+  }
+  function pxWaves(D, seed, n, y0, y1, v) {
+    D.waves = [];
+    for (let k = 0; k < n; k++) {
+      const p = Math.pow(hash01(k, 1, seed), 0.85), y = Math.round(y0 + p * (y1 - y0));
+      D.waves.push({ y: y, x: hash01(k, 2, seed) * VIRTUAL_W, len: 3 + Math.floor(p * 13 + hash01(k, 3, seed) * 5), v: (1.5 + p * 7) * v, per: 4 + hash01(k, 4, seed) * 4, ph: hash01(k, 5, seed), p: p });
+    }
+  }
+  function pxWaveDraw(D, t, hi, lo, a) {
+    for (let k = 0; k < D.waves.length; k++) {
+      const w = D.waves[k], u = dfCyc(t, w.per, w.ph); if (u > 0.72) continue;
+      const s = Math.sin((u / 0.72) * Math.PI), len = Math.max(2, Math.round(w.len * s)), x = (((w.x - t * w.v) % VIRTUAL_W) + VIRTUAL_W) % VIRTUAL_W - len / 2;
+      for (let j = 0; j < len; j++) { tmBlendWater(x + j, w.y, hi, a * s); if (w.p > 0.35 && j > 0 && j < len - 1) tmBlendWater(x + j + 1, w.y + 1, lo, a * s * 0.8); }
+    }
+  }
+  // Vệt trăng / nắng lấp lánh trên nước, bám trục thẳng đứng dưới nguồn sáng
+  function pxGlitter(t, cx, y0, y1, c, a, spread) {
+    const st = Math.floor(t * 5);
+    for (let y = y0; y <= y1; y++) {
+      const sp = 3 + (y - y0) * spread;
+      for (let k = 0; k < 3; k++) {
+        if (hash01(y, k + st * 3, 11) < 0.42) continue;
+        const x = cx + (hash01(y, k, st) - 0.5) * 2 * sp, len = 2 + ((y - y0) >> 4);
+        for (let j = 0; j < len; j++) tmBlendWater(x + j, y, c, a * (1 - Math.abs(x - cx) / (sp * 1.5)));
+      }
+    }
+  }
+  function pxGlowPx(list, c0, c1, a) { for (let k = 0; k < list.length; k++) { const i = list[k]; if (dfTopL[i] === 0) dfBlendI(i, ((i % VIRTUAL_W) + ((i / VIRTUAL_W) | 0)) % 3 === 0 ? c1 : c0, a); } }
+  function pxSmoke(t, x0, y0, o) {
+    for (let k = 0; k < o.n; k++) {
+      const u = dfCyc(t, o.per, k / o.n), x = x0 + Math.sin(u * 5 + k + t * 0.2) * 2.4 * u + u * o.dx, y = y0 - u * o.rise, r = u < 0.2 ? 1 : u < 0.62 ? 2 : 3;
+      dfDisc(Math.round(x), Math.round(y), r, o.c, (1 - u) * o.a);
+    }
+  }
+  // Lá rung: một cơn gió chung lướt theo x, chỉ đổi sắc cụm lá
+  function pxLeafList(L, zz, y0, y1) {
+    const a = []; for (let i = y0 * VIRTUAL_W; i < y1 * VIRTUAL_W; i++) if (L.z[i] === zz && (L.fl[i] & DF.TRANSL) && hash01(i % VIRTUAL_W, (i / VIRTUAL_W) | 0, 331) > 0.72) a.push(i);
+    return a;
+  }
+  function pxRustle(list, t, wind, c, a) {
+    const tq = Math.floor(t * 8) / 8 * 1.5 * wind;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k], y = (i / VIRTUAL_W) | 0, x = i - y * VIRTUAL_W;
+      if (Math.sin(tq - x * 0.09 + y * 0.05 + (k % 7) * 0.12) > 0.62) dfBlendI(i, c, a);
+    }
+  }
+  function pxWeather(D, t, wind, dark, o) {
+    const pet = D.S.petal, dim = function (c) { return dark ? dfMixHex(c, 0x3a4270, 0.35) : c; };
+    if (D.season === "winter") {
+      for (let k = 0; k < 170; k++) {
+        const near = k % 6 === 0, v = near ? 27 : 13 + hash01(k, 1, 601) * 9, y = (hash01(k, 2, 601) * 276 + t * v) % 276 - 3;
+        const x = (((hash01(k, 3, 601) * 520 - t * (near ? 10 : 5) * wind + Math.sin(t * 0.9 + k) * 4) % 490) + 490) % 490 - 5;
+        dfBlend(x, y, pet[k % 3], near ? 0.95 : 0.65); if (near) dfBlend(x + 1, y, pet[1], 0.75);
+      }
+      return;
+    }
+    if (D.season === "summer") {
+      if (!dark) return;
+      for (let k = 0; k < o.fly; k++) {
+        const x = o.x0 + hash01(k, 1, 611) * (o.x1 - o.x0) + Math.sin(t * 0.37 + k * 2) * 12, y = o.y0 + hash01(k, 2, 611) * (o.y1 - o.y0) + Math.cos(t * 0.46 + k) * 6, p = Math.sin(t * 1.5 + k * 1.9);
+        if (p < 0.1) continue;
+        dfBlend(x, y, 0xf4ffb0, p); dfGlow(Math.round(x), Math.round(y), 4, 0xb6d65a, 0.2 * p);
+      }
+      return;
+    }
+    const n = D.season === "spring" ? 44 : 28;
+    for (let k = 0; k < n; k++) {
+      const v = 9 + hash01(k, 1, 621) * 8, span = 276, prog = hash01(k, 2, 621) * span + t * v, y = -3 + prog % span, gen = Math.floor(prog / span);
+      const x = 500 - hash01(k, 3 + gen, 621) * 460 - (prog % span) * 0.6 * wind + Math.sin(t * 1.3 + k * 1.7) * 6, c = dim(pet[k % 3]), open = Math.floor(t * 4 + k) % 3;
+      dfBlend(x, y, c, 0.95); if (open) dfBlend(x + 1, y + (open === 2 ? 1 : 0), c, 0.85);
+      if (D.season === "autumn" && open === 1) dfBlend(x, y + 1, c, 0.9);
+    }
+  }
+  function pxLamp(t, k) { return 1 + (hash01(Math.floor(t * 6), k, 401) - 0.5) * 0.08; }
+  // Cụm cỏ / hoa cận cảnh: lá mảnh cong từ một gốc
+  function pxTuft(L, x, y, n, h, seed, ramp, z, tip) {
+    for (let k = 0; k < n; k++) {
+      const a = (hash01(seed, k, 811) - 0.5) * 1.5, hh = h * (0.55 + hash01(seed, k, 813) * 0.45), c = ramp[1 + (k % (ramp.length - 1))];
+      let ex = 0, ey = 0;
+      for (let s = 0; s <= hh; s++) { const u = s / hh; ex = x + (k - n / 2) * 0.9 + a * u * u * hh * 0.75; ey = y - s; dfPut(L, ex, ey, u > 0.75 ? ramp[ramp.length - 1] : c, a * 0.5, -0.45, z, DF.OBJ); }
+      if (tip && k % 2 === 0) { const f = tip[k % tip.length]; dfPut(L, ex, ey, f, 0, -0.5, z, DF.OBJ); dfPut(L, ex + 1, ey, f, 0.3, -0.4, z, DF.OBJ); dfPut(L, ex, ey - 1, f, 0, -0.7, z, DF.OBJ); }
+    }
+  }
+  // Mái ngói / ván phẳng nhìn chếch: hàng ngói so le, sáng dần lên nóc
+  function pxShingle(L, pts, ramp, z, o) {
+    const y0 = pts[0][1], y1 = pts[2][1], C = o && o.C ? o.C : function (c) { return c; };
+    dfFillPoly(pts, function (x, y) {
+      const r = y - y0, row = Math.floor(r / 3), snow = o && o.snow && (r < (y1 - y0) - 1 - (hash01(x >> 1, 4, 821) > 0.5 ? 1 : 0));
+      let c = r % 3 === 2 ? ramp[1] : (x + row * 3) % 6 === 0 ? ramp[1] : hash01(Math.floor((x + row * 3) / 6), row, 823) > 0.68 ? ramp[3] : ramp[2];
+      if (r <= 0) c = ramp[3];
+      if (snow) c = hash01(x >> 3, r >> 1, 825) > 0.74 ? TM_SNOW[2] : TM_SNOW[3];
+      dfPut(L, x, y, C(c), o && o.nx || 0, -0.72, z, DF.OBJ);
+    });
+  }
+  // Dải biển mây khép kín theo chiều ngang: cầu mây chồng lớp với depth buffer, trôi không lộ mối nối
+  function pxCloudBank(h, seed, cols, n, r0, r1, base) {
+    const W = VIRTUAL_W, s = dfSprite(W, h), zb = new Float32Array(W * h).fill(-1);
+    for (let k = 0; k < n; k++) {
+      const cx = ((k + hash01(k, 1, seed) * 0.8) / n) * W, j = hash01(k, 2, seed), r = r0 + (r1 - r0) * j * j, cy = base + (r1 - r) * 0.5 + hash01(k, 3, seed) * 7, near = hash01(k, 4, seed) * 9;
+      for (let x = Math.ceil(cx - r * 1.35); x <= cx + r * 1.35; x++) {
+        const dx = (x - cx) / (r * 1.35); if (Math.abs(dx) >= 1) continue;
+        // mép trên bung thành nhiều múi nhỏ; độ sáng tính theo khoảng cách tới mép, không theo mặt cầu
+        const puff = Math.abs(Math.sin(dx * 5.2 + k * 1.7)) * 0.17 + Math.abs(Math.sin(dx * 12 + k)) * 0.06, rise = Math.sqrt(1 - dx * dx) * (0.8 + puff);
+        const z = (1 - Math.abs(dx)) * 2 + cy * 0.5 + near, wx = ((x % W) + W) % W;
+        const m = r * 0.8, y0 = cy - (rise + dx * 0.16) * m, t0 = y0 + 0.2 * m, t1 = y0 + 0.5 * m, t2 = y0 + 0.95 * m;
+        for (let y = Math.max(0, Math.ceil(cy - rise * m)), i = y * W + wx; y < h; y++, i += W) {
+          if (z <= zb[i]) continue;
+          zb[i] = z; const yy = y + ((x ^ y) & 1); // seam rung 1px
+          s.p[i] = yy < t0 ? cols[0] : yy < t1 ? cols[1] : yy < t2 ? cols[2] : cols[3];
         }
       }
-      dfSkyGrad(L, 229, 269, dark ? [0x283b69, 0x213260, 0x1b2a55, 0x16234a] : [0x8cbfd2, 0x72a9c3, 0x5d95b3, 0x4c83a4], DF.WATER | DF.UNLIT, 240);
-      for (let x = 0; x < VIRTUAL_W; x++) dfPut(L, x, 228, dark ? 0x3a5086 : 0xd8ecef, 0, 0, 240, DF.WATER | DF.UNLIT);
+    }
+    for (let x = 0; x < W; x++) { let on = false; for (let y = 0; y < h; y++) { const i = y * W + x; if (s.p[i] !== -1) on = true; else if (on || y > base + 8) s.p[i] = cols[3]; } }
+    for (let i = 0; i < s.p.length; i++) if (s.p[i] !== -1) s.p[i] = dfToABGR(s.p[i]) | 0;
+    return s;
+  }
+  function pxBankBlit(s, y0, off, shade) {
+    const W = VIRTUAL_W; off = ((Math.round(off) % W) + W) % W;
+    for (let y = 0; y < s.h && y + y0 < VIRTUAL_H; y++) for (let x = 0; x < W; x++) {
+      const c = s.p[y * W + (x + off < W ? x + off : x + off - W)]; if (c === -1) continue;
+      const i = (y + y0) * W + x; dfOut32[i] = c;
+      if (shade) { const a = shade(x, y + y0); if (a > 0) dfBlendI(i, shade.c, a); }
+    }
+  }
+  // Rèm cực quang: tia dọc, sáng nhất ở mép dưới, đổi màu theo độ cao
+  function pxAurora(t, o) {
+    for (let x = 0; x < VIRTUAL_W; x++) {
+      const yc = o.y + 15 * Math.sin(x * 0.013 + t * 0.16) + 7 * Math.sin(x * 0.034 - t * 0.21 + 1), hh = o.h + 10 * Math.sin(x * 0.021 + t * 0.19);
+      const ray = 0.55 + 0.45 * Math.sin(x * 0.17 + t * 0.5) * Math.cos(x * 0.041 - t * 0.3), fold = 0.35 + 0.65 * Math.max(0, Math.sin(x * 0.011 + t * 0.07 + o.ph));
+      const top = Math.max(0, Math.floor(yc - hh)), bot = Math.floor(yc + 4);
+      for (let y = top; y <= bot; y++) {
+        const i = y * VIRTUAL_W + x; if (dfTopL[i] !== 0 || !(dfBG.fl[i] & DF.SKY)) continue;
+        const v = (y - top) / (bot - top), lv = Math.floor((v < 0.86 ? v / 0.86 : (1 - v) / 0.14) * ray * fold * 4 + dfBay(x, y) * 0.6);
+        if (lv > 0) dfAddI(i, v > 0.66 ? o.c[0] : v > 0.36 ? o.c[1] : o.c[2], Math.min(4, lv) * 0.25 * o.a);
+      }
+    }
+  }
+  function pxBankBlit2(s, y0, off) { // như pxBankBlit nhưng nằm sau layer 1
+    const W = VIRTUAL_W; off = ((Math.round(off) % W) + W) % W;
+    for (let y = 0; y < s.h && y + y0 < VIRTUAL_H; y++) for (let x = 0; x < W; x++) {
+      const c = s.p[y * W + (x + off < W ? x + off : x + off - W)], i = (y + y0) * W + x;
+      if (c !== -1 && dfTopL[i] === 0) dfOut32[i] = c;
+    }
+  }
+  // Cây trụi mùa đông cho cây lớn: cành luôn vươn lên, tuyết chỉ đọng ở cành nằm ngang
+  function pxBare(L, x, y, a, len, w, seed, z, bark) {
+    const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+    tmLine(L, x, y, ex, ey, w, bark, -0.2, 0, z, DF.OBJ);
+    if (len > 5 && Math.abs(Math.cos(a)) > 0.5) tmLine(L, x, y - 1, ex, ey - 1, 1, TM_SNOW[3], 0, -0.8, z, DF.OBJ);
+    if (len < 4.6) return;
+    const n = len > 13 ? 3 : 2;
+    for (let k = 0; k < n; k++) {
+      let b = a + (k - (n - 1) / 2) * (0.72 + hash01(seed, 1, 91) * 0.3) + (hash01(seed, k, 93) - 0.5) * 0.4; b = lerp(b, -Math.PI / 2, 0.2);
+      pxBare(L, ex, ey, b, len * (0.6 + hash01(seed, k, 95) * 0.17), w > 3 ? w - 2 : w > 1 ? w - 1 : 1, seed * 3 + k + 1, z, bark);
+    }
+  }
+  // Vân sam: tầng cành rủ, rìa răng cưa, trái sáng phải tối
+  function pxSpruce(L, x, base, h, w, ramp, z, snow, seed, fl) {
+    const tier = [], frac = []; // chia tầng dày dần xuống gốc
+    for (let j = 0, k = 0, a = 0, len = 4; j < h + 12; j++) { if (j - a >= len) { a = j; k++; len = 4 + Math.floor(j / h * 6 + hash01(k, 7, seed) * 2); } tier.push(k); frac.push((j - a) / len); }
+    for (let j = 0; j < h; j++) {
+      const y = base - h + j, wmax = 1 + (j / h) * w * 1.08;
+      for (let dx = -Math.ceil(wmax); dx <= wmax; dx++) {
+        const ad = Math.abs(dx), jj = Math.max(0, Math.round(j - ad * 0.42 + (hash01(dx + 60, 3, seed) - 0.5) * 2.4)), f = frac[jj], k = tier[jj]; // cành rủ: mép tầng võng xuống hai bên
+        if (ad > (0.5 + (jj / h) * w) * (0.66 + 0.46 * f) + (hash01(k, dx < 0 ? 1 : 2, seed) - 0.5) * 1.8) continue;
+        const u = dx / (wmax + 0.5);
+        let c = ramp[clamp((u > 0.2 ? 1 : 2) - (f > 0.7 ? 1 : 0) + (u < -0.12 && f < 0.45 ? 1 : 0), 0, 3)];
+        if (snow && f < 0.4 && hash01((dx + 60) >> 1, k, seed + 5) > 0.25) c = u > 0.25 ? TM_SNOW[1] : TM_SNOW[3];
+        tmPut(L, Math.round(x + dx), y, c, clamp(u * 0.85, -0.8, 0.8), f > 0.7 ? 0.3 : -0.35, z, fl || DF.OBJ);
+      }
+    }
+    for (let y = base; y < base + 4; y++) for (let dx = -1; dx <= 1; dx++) tmPut(L, x + dx, y, 0x4a342c, dx * 0.4, 0, z, fl || DF.OBJ);
+  }
 
-      // Cliff + grass
-      const C = dfNewLayer();
-      const cm = function (x, y) { return x >= 0 && x < VIRTUAL_W && y <= 269 && y >= lhTop(x) && x >= lhLeft(y); };
-      dfRockMass(C, cm, { x0: 286, y0: 160, x1: 479, y1: 269 }, LH_ROCK, 5, 120, { cell: [24, 13], body: 3, strata: 12, wetY: 243, lichen: 0x5c7c52, lichenP: 0.12, fl: DF.OBJ });
-      dfGrassCap(C, 330, 479, lhTop, LH_GRASS, 9, 118, { skip: function (x) { return x < lhLeft(lhTop(x)); }, droop: 4, flowers: 0.06, flowerCols: [0xf7f2e4, 0xf2d25c, 0xe88aa0], fl: DF.OBJ });
-      dfOutline(C, 0x1d1828, 121); dfMerge(L, C);
+  // --- SCENE 1: LAKESIDE CABIN (Hồ Rừng 4 Mùa) ---
+  // Dãy núi tuyết soi xuống hồ; bờ phải có nhà gỗ, bếp lửa, cầu tàu. Cảnh phased: 4 mùa × (dawn | day | dusk | night).
+  const LK = { HY: 173, FIRE: [318, 194], CAB: [388, 186], PIER: [214, 201], SUN: { dawn: [194, 108], day: [98, 34], dusk: [194, 104], night: [176, 46] } };
+  const LK_DAY = {
+    spring: [0x5fa6dc, 0x82bfe6, 0xa8d4ee, 0xcbe6f2, 0xe6f0ee], summer: [0x3a90d8, 0x5fabe4, 0x8ac6ee, 0xb8dff4, 0xdcf0f2],
+    autumn: [0x6a9cc8, 0x8fb6d4, 0xb6cdd8, 0xdcdccc, 0xf2dcb4], winter: [0x7f9fc2, 0x9db8d2, 0xbccfe0, 0xd8e3ec, 0xeef0f2]
+  };
+  const LK_PHASE = {
+    dawn: { sky: [0x42528e, 0x7676ac, 0xb094ba, 0xe4aeb0, 0xf9ceb0, 0xfee8c8], haze: 0xf2cbc0, li: [0xffb8a0, 0.42], sh: [0x6e70b0, 0.42], water: 0x7a8ab0, deep: 0x3c4a7c, l: [-0.86, -0.42], amb: [0.42, 0.4, 0.56], key: [1.02, 0.74, 0.62], clamp: 1.02 },
+    day: { sky: null, haze: 0xd4e4ee, li: [0xffffff, 0.04], sh: [0x6a88b8, 0.1], water: 0x4f8fb0, deep: 0x1f5a7c, l: [-0.7, -0.62], amb: [0.46, 0.5, 0.6], key: [1.0, 0.92, 0.76], clamp: 1.05 },
+    dusk: { sky: [0x1c1946, 0x3c2a66, 0x773d7a, 0xc05c6e, 0xf08c5a, 0xfcc678], haze: 0xb0607a, li: [0xff8c58, 0.55], sh: [0x46306a, 0.6], water: 0x6a3a64, deep: 0x24183e, l: [-0.92, -0.3], amb: [0.26, 0.2, 0.36], key: [0.98, 0.5, 0.32], clamp: 0.98 },
+    night: { sky: [0x070d24, 0x0d1736, 0x14234a, 0x1e325e, 0x2b4572, 0x3c5a86], haze: 0x2f4874, li: [0x6a8ac8, 0.6], sh: [0x141f44, 0.74], water: 0x1a3058, deep: 0x0a1430, l: [-0.6, -0.76], amb: [0.16, 0.2, 0.34], key: [0.34, 0.44, 0.74], clamp: 0.98 }
+  };
+  const LK_PEAKS = [[126, 56, 0.8, 0.92], [252, 80, 0.86, 0.66], [404, 88, 0.62, 0.62], [48, 98, 0.72, 0.6], [318, 110, 0.6, 0.6], [476, 112, 0.5, 0.7], [-10, 120, 0.6, 0.62], [198, 137, 0.5, 0.48], [92, 134, 0.44, 0.5], [280, 138, 0.42, 0.46]];
+  const lkTop = function (x) { return Math.round(x < 344 ? 199 - 14 * Math.pow(clamp((x - 284) / 60, 0, 1), 0.8) + Math.sin(x * 0.2) : 185 - (x > 424 ? (x - 424) * 0.09 : 0) + 0.8 * Math.sin(x * 0.12)); };
+  const lkShore = function (x) { return Math.round(201 + Math.pow(clamp((x - 284) / 196, 0, 1), 1.15) * 42 + 2 * Math.sin(x * 0.09) + 1.2 * Math.sin(x * 0.23)); };
 
-      // Boulders
-      const Bd = dfNewLayer();
-      const bm = function (cx, cy, rx, ry, s) {
-        return function (x, y) {
-          const dx = (x - cx) / rx, dy = (y - cy) / ry;
-          return y <= 269 && Math.hypot(dx, dy) <= 1 + 0.12 * Math.sin(Math.atan2(dy, dx) * 3 + s);
-        };
+  DF_SCENES.lakeside = {
+    seasonal: true, phased: true,
+    bake: function (dark, season, phase) {
+      const P = LK_PHASE[phase] || LK_PHASE.day, S = TM_SEASON[season] || TM_SEASON.spring, winter = season === "winter", OBJ = DF.OBJ, UNL = DF.UNLIT, HY = LK.HY;
+      const D = { dark: dark, season: season, phase: phase, S: S, crowns: [] }, L = tmNewLayer(), night = phase === "night", sun = LK.SUN[phase] || LK.SUN.day;
+      const dayTop = LK_DAY[season], sky = P.sky ? P.sky.map(function (c, k) { return dfMixHex(c, dayTop[Math.min(4, k)], 0.07); }) : dayTop.concat([dfMixHex(dayTop[4], 0xffffff, 0.3)]), HAZE = P.sky ? P.haze : dfMixHex(dayTop[3], 0xffffff, 0.2);
+      const hz = function (f) { return function (c) { return dfMixHex(c, HAZE, f); }; }, LT = function (c) { return dfMixHex(c, P.li[0], P.li[1]); }, SH = function (c) { return dfMixHex(c, P.sh[0], P.sh[1]); };
+      pxSky(L, HY - 1, sky);
+      if (night) { pxDisc(L, sun[0], sun[1], 10, { moon: true, hi: 0xfbfcff, md: 0xe6ebf4, lo: 0xbccae4 }, 16, HY - 1); pxStars(L, D, 130, 305, 150, 0xc4d2f4, [sun[0], sun[1], 28]); } else {
+        pxDisc(L, sun[0], sun[1], phase === "day" ? 8 : 10, phase === "day" ? { hi: 0xffffff, md: 0xfff4d0, lo: 0xfff0c0 } : phase === "dusk" ? { hi: 0xfff0b8, md: 0xffd078, lo: 0xffa860 } : { hi: 0xfffbe8, md: 0xffe6b8, lo: 0xffd4a8 }, phase === "day" ? 20 : 34, HY - 1);
+        if (phase === "dusk") pxStars(L, D, 34, 305, 62, 0xd0b8e0, [0, 0, 1]); else D.stars = [];
+      }
+
+      // ---- Dãy núi: mỗi đỉnh có sống núi zigzag chia mặt sáng / mặt khuất, tuyết liếm xuống theo khe ----
+      const f1 = hz(phase === "day" ? 0.36 : 0.26), rockL = f1(LT(0x93a0b8)), rockM = f1(LT(0x7c8aa6)), rockS = f1(SH(0x5c6a8c)), snL = f1(LT(0xffffff)), snS = f1(SH(0xaebfe0)), snowY = { spring: 122, summer: 104, autumn: 114, winter: 176 }[season], footC = hz(0.6)(winter ? snS : rockS);
+      LK_PEAKS.forEach(function (p, pk) { // đỉnh cao vẽ trước, đỉnh thấp đứng trước che lên: ranh giới là sườn dốc chứ không phải vạch dọc
+        const sd = pk % 2 ? 1 : -1, xa = Math.max(0, Math.floor(p[0] - (HY - p[1]) / p[2])), xb = Math.min(VIRTUAL_W - 1, Math.ceil(p[0] + (HY - p[1]) / p[3]));
+        const gulT = new Float32Array(420); for (let w = 0; w < 420; w++) gulT[w] = Math.sin((w - 90) * 0.21 + pk * 2.3) + 0.45 * Math.sin((w - 90) * 0.47 + pk); // khe núi chạy song song sườn: tra bảng
+        const spine = []; for (let d = 0; d < HY - p[1] + 8; d++) spine.push(p[0] + d * 0.17 * sd + 3.4 * Math.sin(d * 0.17 + pk * 1.7) + (hash01(d >> 2, pk, 309) - 0.5) * 3.2);
+        for (let x = xa; x <= xb; x++) {
+          const ad = Math.abs(x - p[0]), top = Math.round(p[1] + ad * (x < p[0] ? p[2] : p[3]) + 1.5 * Math.sin(x * 0.33 + pk) * Math.min(1, ad / 8) + 2.2 * Math.sin(x * 0.12 + pk * 2) * Math.min(1, ad / 14)), nz = (hash01(x >> 1, pk, 311) - 0.5) * 5;
+          for (let y = top; y < HY; y++) {
+            const d = y - p[1], xs = spine[d < 0 ? 0 : d], left = x < xs, q = Math.abs(x - xs);
+            const gul = gulT[(q - d * 0.62 + 90) | 0] - (q < 3 ? 1 : 0) * (left ? -1 : 1), lit = left ? gul > -0.95 : gul > 1.12 && q > 4;
+            const snow = y < snowY + (left ? 0 : -10) + gul * 8 + nz + (p[1] > 100 ? 5 : 0);
+            tmPut(L, x, y, y > HY - 12 ? footC : snow ? (lit ? snL : snS) : lit ? (gul > 0.5 ? rockL : rockM) : rockS, 0, 0, 236, UNL);
+          }
+        }
+      });
+      // Rừng bờ xa: ba hàng vân sam rõ dần
+      const pine = winter ? [0x2c4454, 0x3f5c68, 0x9db4c8, 0xe4edf5] : season === "autumn" ? [0x2f4440, 0x4a5c44, 0x8a7a42, 0xc08a44] : TM_PINE;
+      [[0.62, 162, 7, 9, 231], [0.42, 168, 9, 12, 228], [0.22, HY, 11, 15, 224]].forEach(function (r, ri) {
+        const C = pine.map(function (c, k) { return hz(r[0])(k < 2 ? SH(c) : LT(c)); });
+        for (let x = 0; x < VIRTUAL_W; x++) for (let y = r[1] - 5 + Math.round(1.5 * Math.sin(x * 0.07 + ri)); y < Math.min(HY, r[1] + 7); y++) tmPut(L, x, y, C[0], 0, 0, r[4], UNL);
+        for (let k = 0, x = -4; x < VIRTUAL_W + 4; k++) {
+          const j = hash01(k, ri, 313), big = ri === 2 ? (x < 70 ? 1.75 - x * 0.008 : x > 300 ? 1.3 : 0.62 + 0.2 * Math.sin(x * 0.05)) : 1, h = Math.round((r[2] + j * r[3]) * big), b = r[1] + Math.round(1.5 * Math.sin(x * 0.07 + ri)), round = season !== "winter" && ri > 0 && hash01(k, ri, 315) > 0.74 && x > 60;
+          const LF = round ? S.leaf.map(function (c) { return hz(r[0])(SH(dfMixHex(c, S.leaf[1], 0.3))); }) : null;
+          if (round) { const rr = 3 + Math.round(j * 3); for (let y = -rr; y <= rr; y++) for (let dx = -rr; dx <= rr; dx++) if (dx * dx + y * y <= rr * rr + 1) tmPut(L, Math.round(x) + dx, b - 3 - rr + y, LF[dx + y < -rr * 0.5 ? 3 : dx + y > rr * 0.6 ? 1 : 2], 0, 0, r[4] - 1, UNL); } else for (let y = 0; y < h; y++) {
+            const w = (y / h) * (2.2 + ri * 0.7) * Math.min(1.5, big) + ((y % 4) > 2 ? 0.8 : 0); for (let dx = -Math.round(w); dx <= Math.round(w); dx++) tmPut(L, Math.round(x) + dx, b - h + y, C[winter && y % 4 < 2 && dx <= 0 ? 3 : dx < 0 ? 2 : dx === 0 ? 1 : 0], 0, 0, r[4] - 1, UNL);
+          }
+          x += 3.4 + j * 3.4 + ri;
+        }
+      });
+
+      // ---- Mặt hồ ----
+      const wat = P.sky ? P.water : dfMixHex(P.water, dayTop[1], 0.3);
+      for (let y = HY; y < VIRTUAL_H; y++) tmFlat(L, y, 0, VIRTUAL_W - 1, dfMixHex(wat, P.deep, Math.pow((y - HY) / 97, 0.8)), 240, DF.WATER | UNL);
+      for (let x = 0; x < VIRTUAL_W; x++) tmPut(L, x, HY, hz(0.4)(SH(winter ? 0xe4edf5 : 0x6a6458)), 0, 0, 222, UNL);
+      D.ice = [];
+      if (winter) { // băng ăn dần từ bờ vào, giữa hồ còn nước trống
+        const shY = []; for (let x = 0; x < VIRTUAL_W; x++) shY.push(lkShore(x));
+        const iL = LT(0xe6f0f8), iM = LT(0xc4d8ea), iD = dfMixHex(LT(0xc4d8ea), SH(0xa8c0da), 0.4);
+        for (let y = HY + 1, n0 = 0, drift = 0; y < VIRTUAL_H; y++) for (let x = 0; x < VIRTUAL_W; x++) {
+          if (!(x & 1)) { n0 = 0.16 * Math.sin(x * 0.052 + y * 0.13) + 0.1 * Math.sin(x * 0.13 - y * 0.21 + 1); drift = Math.sin(x * 0.035 + y * 0.4) + 0.6 * Math.sin(x * 0.09 - y * 0.23); }
+          const bank = x >= 284 ? y - shY[x] : Math.hypot((284 - x) * 0.5, Math.max(0, y - 201)), shore = Math.min((y - HY) / 52, Math.max(0, bank) / 42);
+          const nz = n0 + (hash01(x >> 2, y >> 1, 317) - 0.5) * 0.06;
+          if (!computeIceFrozen(shore, nz, 0.62)) continue;
+          const i = y * VIRTUAL_W + x, rim = !computeIceFrozen(shore + 0.045, nz, 0.62); L.col[i] = rim ? iL : drift > 0.75 ? iL : drift < -0.8 ? iD : iM; L.fl[i] = UNL; L.z[i] = 239; D.ice.push(i);
+        }
+        for (let k = 0; k < 9; k++) { let x = 20 + hash01(k, 1, 319) * 430, y = 205 + hash01(k, 2, 319) * 58; for (let s = 0; s < 30; s++) { const i = Math.round(y) * VIRTUAL_W + Math.round(x); if (L.z[i] === 239) L.col[i] = iD; x += 1; y += (hash01(k, s >> 2, 321) - 0.5) * 1.4; if (x > 478 || y > 268 || y < 180) break; } }
+      }
+
+      // ---- Bờ phải ----
+      const SUB = tmNewLayer(), C = SUB, CB = { x0: 276, y0: 170, x1: 479, y1: 252 }, GR = [S.moss[0], S.moss[1], S.moss[2], S.moss[3]];
+      for (let x = 283; x < VIRTUAL_W; x++) {
+        const top = lkTop(x), sh = lkShore(x), face = 3 + Math.round((x - 283) * 0.022);
+        for (let y = top; y <= sh; y++) {
+          const r = y - top, b = sh - y, px = 372 - (y - 188) * 1.6, path = y > 187 && Math.abs(x - px) < 4 + (y - 187) * 0.18, n = hash01((x + (y % 3) * 7) >> 3, y, 323);
+          let c = path ? (winter ? 0xd4deea : n > 0.7 ? 0xb49a74 : 0xcab28a) : GR[r === 0 ? 3 : n > 0.84 ? 3 : n > 0.26 ? 2 : 1], ny = -0.8;
+          if (b < face) { c = b === face - 1 ? GR[1] : b < 1 ? 0x3a3034 : hash01(x >> 2, y, 325) > 0.6 ? 0x7a6252 : 0x5e4a42; ny = b === face - 1 ? -0.2 : 0.35; }
+          dfPut(C, x, y, c, 0, ny, 120, OBJ);
+        }
+        const h = hash01(x, 5, 327); if (h > 0.6 && !winter) dfPut(C, x, top - 1, GR[3], -0.2, -0.8, 120, OBJ);
+        if (!winter && hash01(x, 9, 327) > 0.86) { const y = top + 2 + Math.floor(hash01(x, 8, 327) * (sh - top - 8)), f = [S.petal[0], S.shrub[3], S.petal[2]][x % 3]; dfPut(C, x, y, f, 0, -0.7, 119, OBJ); dfPut(C, x + 1, y, f, 0, -0.7, 119, OBJ); dfPut(C, x, y + 1, GR[1], 0, -0.4, 119, OBJ); }
+      }
+      dfOutline(C, dark ? 0x14142a : 0x2c2c34, 121, CB); dfMerge(L, C, CB);
+      for (let k = 0; k < 11; k++) { const x = 288 + k * 18 + hash01(k, 1, 329) * 9; tmRock(L, x, lkShore(clamp(Math.round(x), 0, 479)) + 3, 4 + hash01(k, 2, 329) * 6, 3 + hash01(k, 3, 329) * 4, k, 112, winter); }
+
+      // Vân sam sau nhà (chìm vào sương một nhịp) rồi hai cây lớn sát mép phải
+      const sp = winter ? [0x1f3a40, 0x2f5250, 0x46706a, 0x6a9484] : TM_PINE;
+      [[336, 60, 9, 0.22], [350, 78, 11, 0.16], [424, 74, 11, 0.2], [438, 96, 13, 0.1], [408, 62, 9, 0.24], [366, 58, 9, 0.26]].forEach(function (q, k) { pxSpruce(L, q[0], 184, q[1], q[2], sp.map(hz(q[3])), 170 - k, winter, 40 + k); });
+      const TB = { x0: 276, y0: 50, x1: 479, y1: 206 }; tmReuse(SUB, CB);
+      pxSpruce(SUB, 468, 186, 126, 18, sp, 118, winter, 51); pxSpruce(SUB, 449, 190, 88, 13, sp, 117, winter, 57);
+      dfOutline(SUB, dark ? 0x0e1626 : 0x14282a, 119, TB); dfMerge(L, SUB, TB);
+
+      // Bạch dương theo mùa
+      tmReuse(SUB, TB); const bark = [0x8f8c94, 0xcfcac8, 0xf4f0ea];
+      const birch = function (x, base, h, sd) {
+        for (let j = 0; j < h * 0.86; j++) { const y = base - j, cx = x + Math.sin(j * 0.05 + sd) * 2.2, w = j < h * 0.4 ? 1 : 0.5; for (let dx = -w; dx <= w; dx += 0.5) dfPut(SUB, cx + dx, y, hash01(j >> 1, sd, 335) > 0.72 && dx > -0.6 ? 0x4a4248 : bark[dx < 0 ? 2 : dx > 0 ? 0 : 1], dx * 0.6, 0, 108, OBJ); }
+        if (winter) { [[0.5, -1], [0.62, 1], [0.74, -1], [0.8, 1]].forEach(function (q, k) { pxBare(SUB, x, base - h * q[0], -Math.PI / 2 + q[1] * 0.75, h * 0.17, 1, sd + k, 108, 0x8f8a90); }); return; }
+        [[0, -0.92, 0.17, 0.13], [-0.17, -0.76, 0.18, 0.12], [0.18, -0.72, 0.19, 0.12], [-0.08, -0.58, 0.2, 0.11], [0.12, -0.5, 0.15, 0.08]].forEach(function (q, k) { dfLeafCluster(SUB, x + q[0] * h, base + q[1] * h, q[2] * h, q[3] * h, sd * 7 + k * 3, S.leaf, 107, OBJ | DF.TRANSL); });
       };
-      const b1 = bm(292, 263, 15, 10, 1), b2 = bm(313, 267, 9, 6, 2), b3 = bm(272, 268, 7, 4, 3);
-      dfRockMass(Bd, function (x, y) { return b1(x, y) || b2(x, y) || b3(x, y); }, { x0: 260, y0: 248, x1: 326, y1: 269 }, LH_ROCK, 17, 104, { cell: [7, 5], body: 2, wetY: 260, fl: DF.OBJ });
-      dfOutline(Bd, 0x1d1828, 105); dfMerge(L, Bd);
+      birch(300, 196, 72, 1); birch(328, 191, 58, 2);
+      if (!winter) dfOutline(SUB, dark ? 0x161a2c : dfMixHex(S.leaf[0], 0x2a2430, 0.6), 109, TB); dfMerge(L, SUB, TB);
 
-      // Keeper's cottage
-      const K = dfNewLayer(), ROOF = [0x6e2e28, 0x8a3a31, 0xa4483b, 0xbd5a48];
-      dfFillPoly([[352, 140], [388, 140], [397, 153], [343, 153]], function (x, y) {
-        const r = y - 140; let c = ROOF[2];
-        if (r === 0) c = ROOF[3]; else if (r % 3 === 2) c = ROOF[1]; else if ((x + Math.floor(r / 3) * 3) % 6 === 0) c = ROOF[1];
-        dfPut(K, x, y, c, x < 352 ? -0.5 : x > 388 ? 0.5 : 0, -0.7, 114, DF.OBJ);
-      });
-      for (let y = 131; y <= 143; y++) for (let x = 379; x <= 384; x++) {
-        const mortar = y % 3 === 0 || (x + Math.floor(y / 3) * 2) % 4 === 0;
-        dfPut(K, x, y, y <= 132 ? 0x4a4046 : mortar ? 0x6b4a40 : 0x8e5948, x === 379 ? -0.6 : x === 384 ? 0.6 : 0, y <= 132 ? -0.7 : 0, 113, DF.OBJ);
+      // ---- Nhà gỗ: hồi nhà quay ra hồ, kính lớn, hiên ván ----
+      tmReuse(SUB, TB); const K = SUB, cx = LK.CAB[0], by = LK.CAB[1], KB = { x0: 204, y0: 96, x1: 479, y1: 216 }, LOG = [0x5e3a2a, 0x80523a, 0xa06c4a, 0xbe8a60], RF = [0x33383f, 0x484f58, 0x5f6872, 0x7c868e], EM = dark ? OBJ | UNL | DF.EMIS : OBJ;
+      for (let y = 118; y <= 172; y++) for (let x = 411; x <= 420; x++) { const cap = y < 121, m = y % 4 === 0 || (x + (y >> 2) * 3) % 5 === 0; dfPut(K, x, y, cap ? (winter ? TM_SNOW[3] : TM_STONE[4]) : m ? TM_STONE[1] : hash01((x + (y >> 2) * 3) / 5 | 0, y >> 2, 337) > 0.5 ? TM_STONE[3] : TM_STONE[2], x < 414 ? -0.6 : x > 417 ? 0.6 : 0, cap ? -0.7 : 0, 106, OBJ); }
+      const gab = function (x) { return 112 + Math.abs(x - cx) * 1.12; };
+      for (let x = cx - 33; x <= cx + 33; x++) for (let y = Math.round(gab(x)); y <= by - 3; y++) {
+        const c = y % 5, edge = Math.abs(x - cx) > 30, under = y - gab(x);
+        tmPut(K, x, y, edge ? LOG[(y >> 2) % 2 ? 1 : 3] : c === 0 ? LOG[0] : c === 1 ? LOG[3] : c === 4 ? LOG[1] : LOG[2], edge ? (x < cx ? -0.5 : 0.5) : 0, c === 1 ? -0.55 : c === 4 ? 0.5 : 0, 104, OBJ, under < 11 ? 0.75 : 0);
       }
-      for (let x = 343; x <= 396; x++) { dfPut(K, x, 153, 0x5a3d32, 0, 0.4, 114, DF.OBJ); dfPut(K, x, 154, 0x4a3229, 0, 0.6, 114, DF.OBJ); }
-      for (let y = 155; y <= 169; y++) for (let x = 346; x <= 393; x++) {
-        const c = x <= 347 || x >= 392 ? 0xb3a692 : (y - 155) % 3 === 2 ? 0xd2c6b2 : 0xe8dfcf;
-        dfPut(K, x, y, c, x <= 347 ? -0.4 : x >= 392 ? 0.4 : 0, (y - 155) % 3 === 2 ? 0.3 : 0, 114, DF.OBJ);
+      D.glass = [];
+      const pane = function (test, x0, y0, x1, y1, mx, my) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (!test(x, y)) continue; const ed = !test(x - 1, y) || !test(x + 1, y) || !test(x, y - 1) || !test(x, y + 1), bar = ed || mx.indexOf(x) !== -1 || my.indexOf(y) !== -1; const v = (y - y0) / (y1 - y0), refl = ((x + y * 0.7) % 23 + 23) % 23 < 4; dfPut(K, x, y, bar ? 0xe8d8bc : dark ? (v < 0.4 ? 0xffdf9c : v < 0.8 ? 0xffc878 : 0xe89a50) : refl ? 0xd8ecf4 : v < 0.5 ? 0x9cc4dc : 0x7aa6c4, 0, 0, 101, bar ? OBJ : EM); if (!bar) D.glass.push(y * VIRTUAL_W + x); } };
+      pane(function (x, y) { return Math.abs(x - cx) <= 15 && y >= 132 + Math.max(0, Math.abs(x - cx)) * 1.12 && y <= 153; }, cx - 15, 132, cx + 15, 153, [cx], []);
+      pane(function (x, y) { return x >= cx - 25 && x <= cx - 6 && y >= 159 && y <= 179; }, cx - 25, 159, cx - 6, 179, [cx - 16], [169]);
+      pane(function (x, y) { return x >= cx + 14 && x <= cx + 26 && y >= 160 && y <= 173; }, cx + 14, 160, cx + 26, 173, [cx + 20], [166]);
+      for (let y = 158; y <= by - 3; y++) for (let x = cx - 1; x <= cx + 10; x++) { const f = x === cx - 1 || x === cx + 10 || y === 158; dfPut(K, x, y, f ? 0xe8d8bc : x % 4 === 0 ? 0x274a48 : 0x3a6a62, 0, 0, 100, OBJ); } dfPut(K, cx + 8, 171, 0xe8c060, 0, 0, 99, OBJ);
+      for (let x = -14; x <= 14; x++) for (let s = 0; s < 1; s++) dfPut(K, cx + x, 156, LOG[1], 0, 0.4, 101, OBJ);
+      for (let x = cx - 42; x <= cx + 42; x++) { // mái: ván diềm, ngói, tuyết dày
+        const y0 = 104 + Math.abs(x - cx) * 1.12, L0 = x < cx;
+        for (let r = 0; r < 9; r++) { const s = winter && r < 4; dfPut(K, x, y0 + r, s ? TM_SNOW[r < 2 ? 3 : 2] : r === 0 ? RF[3] : r < 6 ? RF[(r % 3 === 2 || (x + r * 2) % 7 === 0) ? 0 : L0 ? 2 : 1] : r === 6 ? 0xd8c2a0 : LOG[1], L0 ? -0.62 : 0.62, r < 6 ? -0.6 : 0.3, 98, OBJ); }
       }
-      for (let y = 159; y <= 169; y++) for (let x = 354; x <= 360; x++) dfPut(K, x, y, x === 354 || x === 360 || y === 159 ? 0x2f5558 : y === 164 ? 0x34605f : 0x3f7073, 0, 0, 113, DF.OBJ);
-      dfPut(K, 359, 165, 0xe0b85a, 0, 0, 112, DF.OBJ);
-      for (let y = 157; y <= 165; y++) for (let x = 367; x <= 381; x++) {
-        const frame = x === 367 || x === 381 || y === 157 || y === 165 || x === 374 || y === 161;
-        if (frame) dfPut(K, x, y, 0xf6f1e6, 0, 0, 113, DF.OBJ);
-        else if (dark) dfPut(K, x, y, y < 161 ? 0xffe2a0 : 0xffd27e, 0, 0, 113, DF.OBJ | DF.UNLIT | DF.EMIS);
-        else dfPut(K, x, y, (x + y) % 6 === 0 ? 0xdceff4 : 0x9cc4d2, 0, 0, 113, DF.OBJ);
-      }
-      for (let x = 366; x <= 382; x++) {
-        dfPut(K, x, 167, 0x7a5236, 0, -0.5, 112, DF.OBJ);
-        dfPut(K, x, 168, 0x5f3f2a, 0, 0.3, 112, DF.OBJ);
-        if (x % 2 === 0) dfPut(K, x, 166, x % 4 === 0 ? 0xe8566a : 0xf2b8c6, 0, -0.5, 112, DF.OBJ);
-        else dfPut(K, x, 166, 0x4f8a45, 0, -0.5, 112, DF.OBJ);
-      }
-      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-        const d = Math.hypot(dx, dy); if (d > 3.8 || d < 1.6) continue;
-        const q = (Math.atan2(dy, dx) + Math.PI) / (Math.PI / 2);
-        dfPut(K, 387 + dx, 161 + dy, Math.floor(q) % 2 ? 0xd8473e : 0xf4efe6, dx / 4, dy / 4, 112, DF.OBJ);
-      }
-      for (let x = 345; x <= 394; x++) { dfPut(K, x, 170, 0x8f8796, 0, -0.5, 114, DF.OBJ); dfPut(K, x, 171, 0x6e6778, 0, 0.3, 114, DF.OBJ); }
-      for (let y = 161; y <= 170; y++) for (let x = 398; x <= 404; x++) {
-        const u = (x - 401) / 3.5, hoop = y === 163 || y === 168;
-        dfPut(K, x, y, hoop ? 0x4a3a34 : (x + y) % 5 === 0 ? 0x6e4630 : 0x8a5a3a, u * 0.8, y === 161 ? -0.7 : 0, 112, DF.OBJ);
-      }
-      [336, 339, 342].forEach(function (fx) { for (let y = 161; y <= 170; y++) dfPut(K, fx, y, 0xe7e1d6, 0, y === 161 ? -0.6 : 0, 112, DF.OBJ); });
-      for (let x = 336; x <= 343; x++) { dfPut(K, x, 164, 0xd8d1c4, 0, 0, 112, DF.OBJ); dfPut(K, x, 167, 0xd8d1c4, 0, 0, 112, DF.OBJ); }
-      dfOutline(K, 0x2a1e24, 115); dfMerge(L, K);
+      // Hiên trước: sàn, cột, lan can, bậc
+      for (let x = cx - 37; x <= cx + 37; x++) { for (let r = 0; r < 3; r++) dfPut(K, x, by - 2 + r, winter && r === 0 ? TM_SNOW[3] : [LOG[3], LOG[1], LOG[0]][r], 0, r ? 0.3 : -0.85, 96, OBJ); if (x < cx - 4 || x > cx + 12) { dfPut(K, x, by - 11, LOG[3], 0, -0.7, 95, OBJ); if ((x + 60) % 4 === 0) for (let y = by - 10; y < by - 2; y++) dfPut(K, x, y, LOG[2], 0, 0, 95, OBJ); } }
+      for (let k = 0; k < 3; k++) for (let x = cx - 3 - k; x <= cx + 11 + k; x++) { dfPut(K, x, by + 1 + k * 2, LOG[3], 0, -0.8, 94 - k, OBJ); dfPut(K, x, by + 2 + k * 2, LOG[0], 0, 0.3, 94 - k, OBJ); }
+      tmBox(K, cx + 12, 160, cx + 12, 160, 0x3a3038, 0, 0, 97, OBJ); for (let y = 161; y < 165; y++) for (let x = 0; x < 2; x++) dfPut(K, cx + 12 + x - 0, y, dark ? 0xffd890 : 0xe8d8b0, 0, 0, 97, EM);
+      // Đống củi
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 4 - r; k++) { const x0 = 335 + k * 6 + r * 3, y0 = 186 - r * 5; for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) { const d = Math.hypot(x - 2.5, y - 2.5); if (d < 3.2) dfPut(K, x0 + x, y0 + y, winter && y === 0 ? TM_SNOW[3] : d > 2.2 ? 0x6a442f : d > 1 ? 0xd0a276 : 0xb07c52, x / 6 - 0.4, y / 6 - 0.5, 95, OBJ); } }
+      // Cầu tàu + cọc đèn
+      const pr = LK.PIER; for (let x = pr[0]; x <= 296; x++) { const s = x % 6 === 0; for (let r = 0; r < 5; r++) dfPut(K, x, pr[1] + r, winter && r < 2 ? TM_SNOW[3 - r] : r === 4 ? 0x4a342c : s ? 0x6e4e38 : r === 3 ? 0x8a6648 : r === 0 ? 0xcaa47a : 0xb48c64, 0, r < 3 ? -0.85 : 0.4, 93, OBJ); }
+      [218, 236, 254, 272].forEach(function (x) { for (let y = pr[1] + 5; y < pr[1] + 15; y++) { dfPut(K, x, y, 0x7a583e, -0.5, 0, 94, OBJ); dfPut(K, x + 1, y, 0x4a342c, 0.4, 0, 94, OBJ); } });
+      D.posts = [216, 232, 248, 264, 280]; D.posts.forEach(function (x) { for (let y = pr[1] - 13; y < pr[1]; y++) dfPut(K, x, y, 0x6e4e38, -0.3, 0, 92, OBJ); for (let y = 0; y < 5; y++) for (let j = -2; j <= 2; j++) dfPut(K, x + j, pr[1] - 18 + y, y === 0 || Math.abs(j) === 2 || y === 4 ? 0x3a3440 : 0x8a8478, j / 4, 0, 92, OBJ); });
+      // Ghế gỗ + vòng đá bếp lửa
+      const fx = LK.FIRE[0], fy = LK.FIRE[1]; [[-16, 1], [15, -1]].forEach(function (q) { const x0 = fx + q[0]; for (let y = 0; y < 11; y++) for (let x = 0; x < 2; x++) dfPut(K, x0 + x - q[1] * (10 - y) * 0.3, fy - 10 + y, x ? 0x8a5a3e : 0xb88058, 0, 0, 91, OBJ); for (let x = 0; x < 9; x++) { dfPut(K, x0 + x * q[1], fy - 4, 0xc8946a, 0, -0.8, 90, OBJ); dfPut(K, x0 + x * q[1], fy - 3, 0x7a4e36, 0, 0.3, 90, OBJ); } for (let y = -2; y < 2; y++) dfPut(K, x0 + 8 * q[1], fy + y, 0x7a4e36, 0, 0, 90, OBJ); });
+      for (let k = 0; k < 7; k++) { const a = k / 7 * 6.283; tmRock(K, fx + Math.cos(a) * 7, fy + 3 + Math.sin(a) * 2, 2.6, 3, k, 89 - (Math.sin(a) > 0 ? 1 : 0), winter); } tmLine(K, fx - 5, fy + 1, fx + 4, fy - 2, 2, 0x5a3a2a, 0, -0.2, 88, OBJ); tmLine(K, fx + 5, fy + 1, fx - 3, fy - 3, 2, 0x744c34, 0, -0.3, 88, OBJ);
+      [[352, 197, 6, 4], [434, 188, 9, 7], [424, 190, 6, 5], [344, 199, 4, 3]].forEach(function (q, k) { dfLeafCluster(K, q[0], q[1], q[2], q[3], k + 95, S.shrub, 91, OBJ); });
+      dfOutline(K, dark ? 0x15122a : 0x2c2228, 107, KB); dfMerge(L, K, KB);
+      [[cx + 34, 36, 9], [306, 26, 6], [334, 14, 5], [452, 27, 9]].forEach(function (q) { for (let x = q[0]; x < q[0] + q[1] && x < VIRTUAL_W; x++) for (let y = lkTop(x); y < lkTop(x) + q[2]; y++) { const i = y * VIRTUAL_W + x; if (L.z[i] === 120 || L.z[i] === 119) L.sh[i] = 165; } });
 
-      // Lighthouse tower
-      const LH = dfNewLayer(), cx = 424, base = 169, top = 84;
-      const WHITE = 0xefe9de, RED = 0xc04a40, IRON = 0x3a3742, IRON_L = 0x5f5a69;
-      for (let y = top; y < base; y++) {
-        const u = (base - y) / (base - top), hw = Math.round(13 - 5 * u), band = Math.floor((base - 1 - y) / 11) % 2;
-        for (let x = cx - hw; x <= cx + hw; x++) dfPut(LH, x, y, band ? RED : WHITE, ((x - cx) / hw) * 0.85, -0.05, 112, DF.OBJ);
-      }
-      for (let y = base - 12; y < base; y++) for (let x = cx - 3; x <= cx + 3; x++) {
-        const r = y - (base - 12); if (r === 0 && Math.abs(x - cx) > 1) continue; if (r === 1 && Math.abs(x - cx) > 2) continue;
-        dfPut(LH, x, y, Math.abs(x - cx) === 3 || r <= 1 ? 0x3a2620 : x === cx ? 0x4a3228 : 0x5e4032, 0, 0, 111, DF.OBJ);
-      }
-      for (let x = cx - 6; x <= cx + 6; x++) { dfPut(LH, x, base, 0xa79fae, 0, -0.7, 111, DF.OBJ); dfPut(LH, x, base + 1, 0x7d7689, 0, 0.3, 111, DF.OBJ); }
-      [137, 110].forEach(function (wy) {
-        for (let y = wy; y < wy + 4; y++) for (let x = cx - 1; x <= cx + 1; x++) dfPut(LH, x, y, dark ? 0xf6c96a : 0x2a2632, 0, 0, 111, DF.OBJ | (dark ? DF.UNLIT | DF.EMIS : 0));
-      });
-      for (let y = 66; y <= 79; y++) for (let x = cx - 6; x <= cx + 6; x++) {
-        const post = x === cx - 6 || x === cx - 2 || x === cx + 2 || x === cx + 6 || y === 66 || y === 79;
-        if (post) { dfPut(LH, x, y, IRON, 0, 0, 111, DF.OBJ); continue; }
-        const core = Math.abs(x - cx) <= 1 && y >= 70 && y <= 75;
-        if (dark) dfPut(LH, x, y, core ? 0xfffbea : 0xffe7a0, 0, 0, 111, DF.OBJ | DF.UNLIT | DF.EMIS);
-        else dfPut(LH, x, y, core ? 0xf5e2a6 : (x + y) % 7 === 0 ? 0xf2fbfc : 0xc6e4ea, 0, 0, 111, DF.OBJ);
-      }
-      for (let x = cx - 12; x <= cx + 12; x++) for (let y = 80; y <= 83; y++) dfPut(LH, x, y, y === 80 ? IRON_L : IRON, 0, y === 80 ? -0.7 : 0.3, 110, DF.OBJ);
-      for (let k = 0; k < 3; k++) { dfPut(LH, cx - 10 + k, 84 + k, IRON, 0, 0.4, 110, DF.OBJ); dfPut(LH, cx + 10 - k, 84 + k, IRON, 0, 0.4, 110, DF.OBJ); }
-      for (let x = cx - 12; x <= cx + 12; x++) { dfPut(LH, x, 73, IRON, 0, -0.5, 109, DF.OBJ); if ((x - cx + 12) % 3 === 0) for (let y = 74; y <= 79; y++) dfPut(LH, x, y, IRON, 0, 0, 109, DF.OBJ); }
-      for (let y = 57; y <= 65; y++) for (let x = cx - 8; x <= cx + 8; x++) {
-        const dx = x - cx, dy = y - 65; if (dx * dx + dy * dy > 66) continue;
-        dfPut(LH, x, y, dx + dy < -8 ? 0xd8665a : RED, dx / 8, dy / 8, 110, DF.OBJ);
-      }
-      dfRectPut(LH, cx - 1, 54, 3, 3, IRON_L, 109);
-      dfRectPut(LH, cx, 50, 1, 4, IRON, 109);
-      dfOutline(LH, 0x231c2a, 113); dfMerge(L, LH);
+      // Lau sậy, bông nến, lá súng
+      const RD = winter ? [0x8a7a5c, 0xa8977a, 0xc8bba0] : season === "autumn" ? [0x8a6a38, 0xb48c48, 0xd8b468] : [S.moss[0], S.moss[1], S.moss[3]]; D.reeds = [];
+      const FB = { x0: 0, y0: 218, x1: 479, y1: 269 }; tmReuse(K, KB);
+      for (let x = 408; x < VIRTUAL_W; x++) { const top = Math.round(270 - Math.pow((x - 408) / 72, 1.2) * 15 + Math.sin(x * 0.3)); for (let y = top; y < VIRTUAL_H; y++) dfPut(K, x, y, GR[y === top ? 3 : y < top + 3 ? 2 : 1], -0.1, y < top + 3 ? -0.8 : -0.4, 82, OBJ); }
+      for (let k = 0; k < 22; k++) { const left = k < 6, x = left ? 3 + k * 6 : 414 + (k - 6) * 4.2, h = left ? 15 + hash01(k, 1, 341) * 14 : 18 + hash01(k, 1, 341) * 24, a = (hash01(k, 2, 341) - 0.5) * 9, b = left ? 270 : 268 - (x - 408) * 0.16; for (let s = 0; s <= h; s++) { const u = s / h, xx = x + a * u * u; dfPut(K, xx, b - s, RD[1 + (k % 2)], -0.3, -0.3, 80, OBJ); if (u < 0.5) dfPut(K, xx + 1, b - s, RD[0], 0.4, 0, 80, OBJ); } if (k % 3 === 0) for (let s = 0; s < 7; s++) for (let j = 0; j < 2; j++) dfPut(K, x + a + j, b - h - 1 + s, j ? 0x5a3a28 : 0x8a5c3c, j - 0.4, 0, 79, OBJ); }
+      dfOutline(K, dark ? 0x101a26 : 0x24332c, 83, FB); dfMerge(L, K, FB);
+      if (season === "summer" || season === "spring") [[46, 238, 6], [60, 243, 5], [34, 247, 7], [386, 252, 6], [372, 258, 7], [74, 236, 4]].forEach(function (q, k) { for (let y = -2; y <= 2; y++) for (let x = -q[2]; x <= q[2]; x++) { const d = Math.hypot(x / q[2], y / 2.2); if (d > 1 || (x > 0 && Math.abs(y) < x * 0.16)) continue; dfPut(L, q[0] + x, q[1] + y, GR[y < 0 ? 3 : 2], 0, -0.9, 200, OBJ); } if (k % 2 === 0 && season === "summer") { [[-1, -3], [0, -4], [1, -3], [0, -3], [-2, -2], [2, -2]].forEach(function (p) { dfPut(L, q[0] + p[0], q[1] + p[1], p[1] < -3 ? 0xffe4ee : 0xf2a0c0, 0, -0.5, 199, OBJ); }); } });
 
-      dfBakeAO(L, dark ? 0.5 : 0.38, { x0: 250, y0: 40, x1: 479, y1: 269 });
-      const LB = dfBakeLight(L, dark
-        ? { lx: -0.62, ly: -0.78, amb: [0.17, 0.2, 0.32], key: [0.34, 0.44, 0.74], clamp: 0.98 }
-        : { lx: -0.85, ly: -0.53, amb: [0.5, 0.5, 0.58], key: [1.0, 0.86, 0.66], clamp: 1.05 });
-
-      D.clouds = [];
-      for (let k = 0; k < 4; k++) {
-        const w = 34 + Math.floor(hash01(k, 1, 61) * 40), h = 10 + Math.floor(hash01(k, 2, 61) * 7);
-        D.clouds.push({
-          s: dark ? dfCloudSprite(w, h, k + 3, 0x2e3b66, 0x253159, 0x1d284c) : dfCloudSprite(w, h, k + 3, 0xffffff, 0xf3f0ea, 0xdfe2e8),
-          x0: hash01(k, 3, 61) * 600,
-          y: 22 + k * 26 + Math.floor(hash01(k, 4, 61) * 12),
-          v: 1.6 + hash01(k, 5, 61) * 2.4
-        });
-      }
-      D.waves = [];
-      [231, 233, 236, 239, 243, 247, 252, 257, 263, 268].forEach(function (y, ri, arr) {
-        const dp = ri / (arr.length - 1), n = 6 + Math.floor(dp * 6);
-        for (let k = 0; k < n; k++) {
-          D.waves.push({
-            y: y, x0: hash01(ri, k, 31) * VIRTUAL_W, v: 3 + dp * 8,
-            len: 2 + Math.floor(dp * 6 + hash01(ri, k, 33) * 3), ph: hash01(ri, k, 35) * 6.28, a: 0.3 + dp * 0.35
-          });
-        }
-      });
-      D.bfoam = [];
-      for (let y = 250; y <= 269; y++) for (let x = 258; x <= 328; x++) {
-        const i = y * VIRTUAL_W + x; if (!(L.fl[i] & DF.WATER)) continue;
-        if ((L.fl[i + 1] & DF.OBJ) || (L.fl[i - 1] & DF.OBJ) || (y > 0 && (L.fl[i - VIRTUAL_W] & DF.OBJ))) D.bfoam.push(i);
-      }
-      D.boat = dfAscii([
-        "......F.....", "......FF....", "......M.....", ".....SMS....", "....SSMSS...", "...SSSMSSS..",
-        "..SSSSMSSSS.", ".SSSSSMSSSSS", "......M.....", "HHHHHHHHHHHH", ".HhhhhhhhhH.", "..HHHHHHHH.."
-      ], { S: dark ? 0xaab4d0 : 0xf8f3e6, M: 0x4a3a30, F: 0xd04a3f, H: dark ? 0x3a2c34 : 0x6b4636, h: dark ? 0x4e3a3e : 0x8a5a40 });
-      D.gulls = DF_GULL.map(function (g) { return dfAscii(g, { O: dark ? 0xc8d2e6 : 0x37404e }); });
+      dfBakeAO(L, dark ? 0.5 : 0.4, { x0: 280, y0: 100, x1: 479, y1: 246 });
+      const LB = dfBakeLight(L, { lx: P.l[0], ly: P.l[1], amb: P.amb, key: P.key, clamp: P.clamp });
+      D.water = pxWaterList(L, HY, 269); D.ice = Int32Array.from(D.ice.filter(function (i) { return L.z[i] === 239; })); pxWaves(D, 345, winter ? 40 : 90, HY + 5, 266, 0.5);
+      D.leaf = winter ? [] : pxLeafList(L, 107, 100, 176);
+      const c0 = P.sky ? sky[5] : 0xffffff, cc = night ? [0x4a608e, 0x36497a, 0x283a68, 0x1e2e5a] : phase === "dusk" ? [0xffb47c, 0xe07c72, 0xa04c74, 0x6a3468] : phase === "dawn" ? [0xfff0dc, 0xf8ccbe, 0xd8a4b8, 0xb08cb4] : [c0, dfMixHex(sky[4], 0xffffff, 0.6), dfMixHex(sky[2], 0xffffff, 0.35), dfMixHex(sky[1], 0xffffff, 0.3)];
+      D.clouds = []; for (let k = 0; k < 4; k++) { const w = 50 + Math.floor(hash01(k, 1, 347) * 54), h = 13 + Math.floor(hash01(k, 2, 347) * 10); D.clouds.push({ s: pxCloud(w, h, k + 61, cc, -0.5), x0: k * 150 + hash01(k, 3, 347) * 60, y: 12 + ((k * 3) % 4) * 17, v: 1.3 + hash01(k, 4, 347) * 1.5 }); }
+      D.haze = HAZE; D.sun = sun; D.birds = DF_GULL.map(function (g) { return dfAscii(g, { O: phase === "day" ? 0x46566c : 0x3a2c4c }); });
+      D.canoe = dfAscii(["O......................O", "OrO..................OrO", "OrrOOOOOOOOOOOOOOOOOOrrO", ".OrrwwrrrrrrrrrrrrwwrrO.", "..OrddddddddddddddddrO..", "...OOOOOOOOOOOOOOOOOO..."], { O: dark ? 0x1c1424 : 0x33222a, r: LT(dark ? 0x9a4438 : 0xc8503c), w: LT(0xf0dcb8), d: SH(0x8a3630) });
+      const DU = { O: dark ? 0x14142a : 0x2c2a30, g: LT(dark ? 0x2f6a5a : 0x2f8a6a), w: LT(0xf2eee4), b: LT(0x8a6a50), d: SH(0x5a4438), y: 0xf0a838, k: LT(0xe8c25a) };
+      D.duck = dfAscii(["..OOO......", ".OggggO....", "yOgOggO....", ".OwwwO...O.", ".ObbbbOOObO", ".ObbddddbbO", "..ObbbbbbO.", "...OOOOOO.."], DU); D.chick = dfAscii([".kkk..", "yOkk..", ".kkkkk", ".kkkk."], DU);
       return { layers: [LB], D: D, dark: dark };
     },
-    frame: function (B, t, focusActive) {
-      const D = B.D, dark = B.dark;
-      const boost = focusActive ? 1.18 : 1.0;
+
+    frame: function (B, t, focusActive, habitDone) {
+      const D = B.D, dark = B.dark, S = D.S, ph = D.phase, night = ph === "night", winter = D.season === "winter", boost = focusActive ? 1.22 : 1, wind = focusActive ? 0.6 : 1, n = Math.min(5, habitDone || 0), fk = 1 + (hash01(Math.floor(t * 8), 3, 401) - 0.5) * 0.22, HY = LK.HY, cx = LK.CAB[0], fx = LK.FIRE[0], fy = LK.FIRE[1], warm = [1, 0.68, 0.34], fire = dark || focusActive || winter;
       dfCompose(B.layers[0], 0);
-      if (dark) {
-        dfLight(424, 72, 80, [1, 0.84, 0.52], 1.45 * boost);
-        dfLight(374, 161, 32, [1, 0.76, 0.42], 1.1 * boost);
-        dfLight(424, 125, 26, [1, 0.8, 0.5], 0.5 * boost);
-      } else {
-        dfLight(424, 72, 30, [1, 0.92, 0.72], 0.35 * boost);
-        if (focusActive) dfLight(374, 161, 24, [1, 0.84, 0.56], 0.45);
-      }
+      if (fire) dfLight(fx, fy - 4, dark ? 74 : 40, warm, (dark ? 1.55 : 0.6) * boost * fk);
+      if (dark) { dfLight(cx - 14, 172, 56, warm, 1.0 * boost); dfLight(cx, 142, 36, warm, 0.7 * boost); dfLight(cx + 13, 163, 26, warm, 0.8 * boost); }
+      const lamps = dark ? n + 1 : n; for (let k = 0; k < Math.min(5, lamps); k++) dfLight(D.posts[4 - k], 187, 24, warm, (dark ? 0.95 : 0.35) * boost);
       dfResolve();
+      if (D.stars.length) pxTwinkle(D, t);
+      if (night) { pxMeteor(t, 16, 210, 18); if (winter) pxAurora(t, { y: 64, h: 40, ph: 0.4, a: 0.42, c: [0x5cf0b4, 0x48c4dc, 0x9a78f0] }); }
+      pxDrift(D.clouds, t, wind, night ? 0.7 : 0.92);
+      if (!night) for (let k = 0; k < 4; k++) { const u = dfCyc(t, 50, 0.16); dfBlit(D.birds[Math.floor(t * 3.3 + k * 0.7) % 4 === 0 ? 1 : 0], -30 + u * 540 - k * 11 + (k === 2 ? 5 : 0), 104 - u * 44 + (k % 2 ? 6 : 0) + k * 2, { mask: function (i) { return dfBG.z[i] > 200; } }); }
+      // Sương là là chân núi và mặt hồ; bình minh dày nhất
+      const thick = ph === "dawn" ? 1.7 : ph === "day" ? 0.8 : 1.15;
+      for (let b = 0; b < 3; b++) { const cy = [152, 166, 175][b], v = [2.4, -3.1, 4][b] * wind; for (let x = 0; x < 420; x++) { const q = x + t * v, d = Math.sin(q * 0.017 + b * 2.1) + 0.6 * Math.sin(q * 0.041 + b) + 0.25 * Math.sin(q * 0.12) - 0.2; if (d < 0.1) continue; const hh = Math.round((1 + d * 3.2) * thick); for (let y = cy - hh; y <= cy + 1; y++) { const i = y * VIRTUAL_W + x, z = dfBG.z[i]; if (z > [231, 224, 200][b] && z < 245) dfBlendI(i, D.haze, y === cy - hh ? 0.22 : 0.44); } } }
+      pxRustle(D.leaf, t, wind, S.leaf[dark ? 2 : 4], dark ? 0.3 : 0.65);
+      if (dark) { const fl = 0.05 * Math.sin(t * 0.7); for (let k = Math.floor(t * 2) % 5; k < D.glass.length; k += 5) dfBlendI(D.glass[k], 0xfff0c0, 0.18 + fl); dfGlow(cx - 14, 168, 17, 0xffa850, 0.09 * boost); dfGlow(cx, 144, 14, 0xffa850, 0.08 * boost); dfGlow(cx + 13, 163, 6, 0xffb860, 0.3 * boost); } else if (focusActive) for (let k = 0; k < D.glass.length; k++) dfBlendI(D.glass[k], 0xffd890, 0.55);
+      for (let k = 0; k < Math.min(5, lamps); k++) { const x = D.posts[4 - k]; for (let y = 184; y < 187; y++) for (let j = -1; j <= 1; j++) dfPx(x + j, y, j || y !== 185 ? 0xffd07c : 0xfff4d0); dfGlow(x, 185, 7, 0xffa850, dark ? 0.26 * boost : 0.12); }
+      pxSmoke(t, 415, 116, { n: focusActive || winter ? 11 : 8, per: 6.5, dx: 20 * wind, rise: 46, c: night ? 0x6a78a0 : ph === "dusk" ? 0xc890a0 : 0xf6f4f2, a: night ? 0.3 : 0.5 });
+
+      // Bếp lửa: lưỡi lửa theo bậc giữ, tàn lửa bay
+      if (fire) {
+        const st = Math.floor(t * 9), H = focusActive ? 13 : 9;
+        for (let k = -4; k <= 4; k++) { const h = Math.round(H * (1 - Math.abs(k) / 5.4) * (0.62 + 0.5 * hash01(k + 9, st, 351))); for (let y = 0; y < h; y++) { const u = y / h, x = fx + k * (1 - u * 0.45) + Math.sin(t * 5 + y * 0.5) * u; dfPx(x, fy - 1 - y, u > 0.72 ? 0xe0502c : u > 0.38 || Math.abs(k) > 2 ? 0xff9434 : u > 0.14 ? 0xffc850 : 0xfff2b8); } }
+        dfGlow(fx, fy - 6, dark ? 17 : 11, 0xff8a34, (dark ? 0.2 : 0.12) * boost * fk);
+        for (let k = 0; k < (focusActive ? 12 : 7); k++) { const u = dfCyc(t, 2.6 + (k % 3) * 0.5, k * 0.137), x = fx + Math.sin(u * 7 + k * 2) * 4 * u + (hash01(k, 1, 353) - 0.5) * 7 + u * 5 * wind; dfBlend(x, fy - 8 - u * 34, u < 0.5 ? 0xffd070 : 0xff7a34, 1 - u); }
+      }
+
+      // ---- Mặt hồ ----
+      pxMirror(D.water, t, { line: HY + 1, stretch: 1.32, amp0: 0.3, amp1: 0.028, a: ph === "day" ? 0.72 : 0.8, fall: 0.0034 });
+      if (winter) pxMirror(D.ice, 0, { line: HY + 1, stretch: 1.32, amp0: 0, amp1: 0, a: 0.2, fall: 0.001 });
+      const hi = ph === "day" ? 0xf2fbff : ph === "dawn" ? 0xffecdc : ph === "dusk" ? 0xffc08a : 0x9ab4e8; pxWaveDraw(D, t, hi, dfMixHex(LK_PHASE[ph].deep, 0x101830, 0.2), ph === "day" ? 0.42 : 0.38);
+      pxGlitter(t, D.sun[0], HY + (ph === "day" ? 34 : 4), 266, night ? 0xdce6ff : ph === "dusk" ? 0xffd890 : 0xfff4d4, ph === "day" ? 0.5 : 0.72, 0.3);
+      if (fire && dark) for (let y = 206; y < 240; y++) if (hash01(y, Math.floor(t * 8), 5) > 0.35) { const w = 3 - ((y - 206) >> 4); for (let j = -w; j <= w; j++) tmBlendWater(fx - 14 + j + Math.round((hash01(y, Math.floor(t * 8), 6) - 0.5) * 3), y, 0xff9a48, 0.4 * (1 - (y - 206) / 36)); }
+      const cy = 206 + (winter ? 0 : Math.round(0.8 * Math.sin(t * 1.2))), cxx = 238; for (let y = 0; y < 5; y++) for (let x = 2; x < 22; x++) tmBlendWater(cxx + x, cy + 6 + y, dark ? 0x2a1424 : 0x6a2c2c, 0.42 - y * 0.08); dfBlit(D.canoe, cxx, cy); for (let k = 0; k <= 8; k++) dfPx(cxx + 22 + k * 0.7, cy + 1 - k * 0.5 + Math.sin(k / 8 * 3.14) * 2, 0xd8c8a4);
+
+      // Habit: đàn vịt nối đuôi (con mẹ rồi tới vịt con); đèn cầu tàu cũng sáng thêm từng chiếc
+      if (n && !winter) {
+        const u = dfCyc(t, 88, 0.1), dir = u < 0.5 ? -1 : 1, bx = u < 0.5 ? lerp(206, 66, u * 2) : lerp(66, 206, u * 2 - 1);
+        for (let k = 0; k < n; k++) { const x = Math.round(bx - dir * (k ? 10 + k * 9 : 0)), y = 220 + Math.round(Math.sin(t * 1.5 + k * 1.1) * 0.6) + (k ? 4 + (k % 2) : 0), s = k ? D.chick : D.duck; for (let j = 0; j < s.h - 1; j++) for (let xx = 0; xx < s.w; xx++) { const c = s.p[(s.h - 1 - j) * s.w + (dir > 0 ? s.w - 1 - xx : xx)]; if (c !== -1) tmBlendWater(x + xx, y + s.h + j, c, 0.34 - j * 0.04); } dfBlit(s, x, y, { flip: dir > 0 }); for (let j = 1; j < (k ? 5 : 12); j++) { const ex = dir > 0 ? x - j : x + s.w + j; tmBlendWater(ex, y + s.h - 1 + (j >> 2), hi, 0.5 - j * 0.035); tmBlendWater(ex, y + s.h - 1 - (j >> 2), hi, 0.4 - j * 0.03); } }
+      }
+      const ju = dfCyc(t, 11, 0.3), jx = 96 + 60 * hash01(Math.floor(t / 11 + 0.3), 1, 357), jy = 216 + 30 * hash01(Math.floor(t / 11 + 0.3), 2, 357); // cá quẫy
+      if (ju < 0.2 && !winter) { if (ju < 0.05) { const v = ju / 0.05; for (let k = 0; k < 5; k++) dfPx(jx + v * 10 + k, jy - Math.sin((v + k * 0.05) * 3.14) * 9, k < 2 ? 0xc8d4dc : 0x7a8a9a); } for (let r = 0; r < 2; r++) { const v = ju / 0.2 - r * 0.2; if (v > 0) for (let q = 0; q < 34; q++) { const a = q / 34 * 6.283; tmBlendWater(jx + 10 + Math.cos(a) * (2 + v * 17), jy + Math.sin(a) * (1 + v * 5), hi, (1 - v) * 0.6); } } }
+      pxWeather(D, t, wind, dark, { fly: 18, x0: 250, x1: 474, y0: 170, y1: 246 });
+    }
+  };
+
+  // --- SCENE 2: LIGHTHOUSE (Hải Đăng Gió Biển) ---
+  // Mũi đá nhô ra biển: bậc thấp có nhà người gác đèn, bậc cao có hải đăng, thang gỗ xuống cầu tàu.
+  const LH = { HY: 184, CX: 412, BASE: 157, LAMP: 51, WIN: [344, 163], JET: 240, JETY: 214, SUN: [104, 148], MOON: [150, 50] };
+  const LH_SEASON = {
+    spring: { day: [0x6fb2d6, 0x8cc5de, 0xaad6e4, 0xc8e4e6, 0xe4ebdf, 0xf6e6cc], night: [0x0a1230, 0x101a40, 0x182650, 0x233562, 0x324873, 0x45608a], seaD: 0x4f9db3, seaN: 0x16284e, haze: 0xd6e6e6, grass: [0x2c5a3a, 0x3f7a42, 0x62a04c, 0x92c460, 0xc4e080], fl: [0xf2a0bf, 0xffd6e4, 0xe67aa4] },
+    summer: { day: [0x3f9fd6, 0x5fb6e0, 0x86cbe8, 0xaedeec, 0xd2ecea, 0xf0f0da], night: [0x061330, 0x0a1d42, 0x112b56, 0x1a3b68, 0x275079, 0x39678e], seaD: 0x2f93b0, seaN: 0x0f2a50, haze: 0xcfe8ea, grass: [0x23563c, 0x347544, 0x529a4c, 0x82be5a, 0xb4dc74], fl: [0x8a78d8, 0xb8a8f0, 0xf6e27a] },
+    autumn: { day: [0x7fa9c4, 0x9fbccb, 0xc2cdca, 0xe0d6bf, 0xf2d6a6, 0xf8c98a], night: [0x100f2a, 0x19193c, 0x25254e, 0x35345e, 0x4a4168, 0x64506e], seaD: 0x5a8c9c, seaN: 0x1e2248, haze: 0xeadcc2, grass: [0x5a4a2e, 0x80683a, 0xa88a48, 0xccae5e, 0xe8d08a], fl: [0xd8643a, 0xf0a04a, 0xf6d27a] },
+    winter: { day: [0x86a3bc, 0x9db6ca, 0xb6c9d7, 0xced9e2, 0xe2e6e8, 0xf2ebe2], night: [0x0a1526, 0x122238, 0x1c314b, 0x2a435f, 0x3c5974, 0x527089], seaD: 0x5d8298, seaN: 0x18304e, haze: 0xdde5ea, grass: [0x8fa4be, 0xb4c6da, 0xd6e2ee, 0xf0f6fb, 0xffffff], fl: [0xf0f6fb, 0xd6e2ee, 0xc93a42] }
+  };
+  const LH_WHITE = 0xefe7da, LH_RED = 0xc24a3e, LH_IRON = 0x3a3744, LH_IRON_L = 0x666072;
+  function lhTop(x) { // mặt đồi: bậc nhà → dốc → bậc hải đăng
+    const w = 1.4 * Math.sin(x * 0.071) + 0.9 * Math.sin(x * 0.19 + 1.3);
+    if (x < 316) return Math.round(174 + (316 - x) * 0.55 + w);
+    if (x < 370) return 173;
+    if (x < 392) return Math.round(lerp(173, 157, 0.5 - 0.5 * Math.cos(((x - 370) / 22) * Math.PI)));
+    if (x < 436) return 157;
+    return Math.round(157 - (x - 436) * 0.12 + w);
+  }
+  const lhEdge = function (x) { return lhTop(x) + 7 + Math.round(2.4 * Math.sin(x * 0.11 + 1) + 1.6 * Math.sin(x * 0.31)) + (x > 440 ? Math.round((x - 440) * 0.3) : 0); };
+  const lhFoot = function (x) { return x < 292 ? 212 : Math.round(212 + (x - 292) * 0.4 + 3 * Math.sin(x * 0.13) + 1.5 * Math.sin(x * 0.41)); };
+  const lhLeft = function (y) { return 298 - Math.pow(Math.max(0, y - 176) / 36, 0.8) * 14 + 1.8 * Math.sin(y * 0.4) + 1.2 * Math.sin(y * 0.9); };
+
+  DF_SCENES.lighthouse = {
+    seasonal: true,
+    bake: function (dark, season) {
+      const S0 = LH_SEASON[season] || LH_SEASON.spring, winter = season === "winter", OBJ = DF.OBJ, UNL = DF.UNLIT;
+      const S = Object.assign({}, TM_SEASON[season] || TM_SEASON.spring, S0);
+      const L = tmNewLayer(), D = { dark: dark, season: season, S: S, crowns: [] }, sky = dark ? S.night : S.day;
+      const HAZE = dark ? 0x32486f : S.haze, hz = function (f) { return function (c) { return dfMixHex(c, HAZE, f); }; };
+      pxSky(L, LH.HY - 1, sky);
       if (dark) {
-        for (let k = 0; k < D.stars.length; k++) {
-          const s = D.stars[k];
-          if (hash01(s.k, Math.floor(t * 1.5), 7) > 0.55) {
-            dfAdd(s.x - 1, s.y, 0x9fb0d8, 0.5); dfAdd(s.x + 1, s.y, 0x9fb0d8, 0.5);
-            dfAdd(s.x, s.y - 1, 0x9fb0d8, 0.5); dfAdd(s.x, s.y + 1, 0x9fb0d8, 0.5);
+        pxDisc(L, LH.MOON[0], LH.MOON[1], 11, { moon: true, hi: 0xfbfcff, md: 0xe6ebf4, lo: 0xc0cce2 }, 17, LH.HY - 1);
+        pxStars(L, D, 110, 215, 150, 0xc4d2f4, [LH.MOON[0], LH.MOON[1], 28]);
+      } else pxDisc(L, LH.SUN[0], LH.SUN[1], 9, { hi: 0xfffdf0, md: 0xffefc4, lo: 0xffe2a8 }, 26, LH.HY - 1);
+
+      // Mây chân trời: dải mây tích thấp sau đất liền
+      const cc = dark ? [dfMixHex(sky[4], 0xb4c4ea, 0.18), sky[4], dfMixHex(sky[3], sky[4], 0.5), sky[3]] : [0xffffff, dfMixHex(sky[5], 0xffffff, 0.6), dfMixHex(sky[3], 0xffffff, 0.25), dfMixHex(sky[2], 0xffffff, 0.12)];
+      [[168, 156, 96, 22, 3], [250, 146, 130, 34, 8], [14, 164, 74, 16, 5], [352, 150, 120, 30, 11]].forEach(function (q) {
+        const s = pxCloud(q[2], q[3], q[4], cc.map(function (c) { return dfMixHex(c, sky[5], 0.3); }), -0.6);
+        for (let k = 0; k < s.p.length; k++) if (s.p[k] !== -1) { const x = q[0] + k % s.w, y = q[1] + ((k / s.w) | 0); if (x < VIRTUAL_W && y < LH.HY) { const i = y * VIRTUAL_W + x; L.col[i] = s.p[k]; L.fl[i] = DF.CLOUD | UNL; L.z[i] = 246; } }
+      });
+      // Đất liền xa: hai lớp mũi đất + đảo nhỏ
+      const land = pxNight(dfMixHex(S.grass[1], 0x6a7a90, 0.55), dark, 0.5);
+      for (let x = 0; x < VIRTUAL_W; x++) {
+        const a = 181 - 15 * Math.exp(-Math.pow((x - 268) / 46, 2)) - 9 * Math.exp(-Math.pow((x - 214) / 34, 2)) + 1.6 * Math.sin(x * 0.17);
+        const b = 184 - 9 * Math.exp(-Math.pow((x - 58) / 30, 4)) * (1 + 0.12 * Math.sin(x * 0.4)) - (x > 230 ? 7 * Math.exp(-Math.pow((x - 300) / 40, 2)) : 0);
+        for (let y = Math.round(a); y < LH.HY; y++) if (x > 150) tmPut(L, x, y, hz(0.62)(y - a < 2 + 1.5 * Math.sin(x * 0.5) ? dfMixHex(land, dark ? 0x8ea4d0 : 0xffffff, 0.22) : land), 0, 0, 236, UNL);
+        for (let y = Math.round(b); y < LH.HY; y++) tmPut(L, x, y, hz(0.42)(y - b < 2 ? dfMixHex(land, dark ? 0x8ea4d0 : 0xfff2d8, 0.25) : y > LH.HY - 3 ? dfMixHex(land, 0x2a2a3c, 0.3) : land), 0, 0, 230, UNL);
+      }
+      for (let y = 166; y < 176; y++) { const w = y < 169 ? 0 : 1; for (let x = -w; x <= w; x++) tmPut(L, 52 + x, y, hz(0.36)(pxNight(y % 5 < 2 ? 0xc05a50 : 0xe8e0d6, dark, 0.45)), 0, 0, 229, UNL); }
+
+      // Biển: sẫm dần về phía mắt nhìn
+      const sea = dark ? S.seaN : S.seaD;
+      for (let y = LH.HY; y < VIRTUAL_H; y++) {
+        const v = (y - LH.HY) / 86, c = v < 0.03 ? dfMixHex(sea, HAZE, 0.5) : dfMixHex(dfMixHex(sea, HAZE, 0.26 * (1 - v)), dark ? 0x081226 : 0x1f5a74, v * 0.75);
+        tmFlat(L, y, 0, VIRTUAL_W - 1, c, 240, DF.WATER | UNL);
+      }
+
+      // Cột đá ngoài khơi (sea stacks), có vòm
+      const rk = function (f) { return PX_ROCK.map(hz(f)); };
+      const stack = function (cx, base, w, h, f, z, sd, hole) {
+        const R = rk(f);
+        for (let y = base - h; y <= base; y++) {
+          const v = (base - y) / h, hw = w * (0.55 + 0.45 * (1 - v)) * (v > 0.86 ? 1 - (v - 0.86) * 3.4 : 1) + 1.2 * Math.sin(y * 0.7 + sd);
+          for (let x = Math.round(cx - hw); x <= cx + hw; x++) {
+            if (hole && Math.hypot((x - cx - 2) / 4.5, (y - base + 1) / 10) < 1) continue;
+            const u = (x - cx) / hw, cr = Math.sin(x * 0.9 + sd + y * 0.12) > 0.82;
+            tmPut(L, x, y, y > base - 3 ? R[1] : v > 0.9 ? hz(f)(S.grass[2]) : cr ? R[1] : R[u < 0 ? 3 : 2], u < -0.1 ? -0.7 : 0.6, v > 0.9 ? -0.8 : 0.1 * Math.sin(y * 0.8), z, OBJ);
           }
         }
-      }
-      for (let k = 0; k < D.clouds.length; k++) {
-        const c = D.clouds[k];
-        const span = VIRTUAL_W + c.s.w * 2;
-        dfBlit(c.s, (((c.x0 + t * c.v) % span) + span) % span - c.s.w, c.y, { mask: dfSkyOnly });
-      }
-      const gx = dark ? 104 : 120, st = Math.floor(t * 5);
-      for (let y = 230; y < 270; y++) {
-        const spread = 3 + (y - 229) * 0.85;
-        for (let k = 0; k < 2; k++) {
-          if (hash01(y, k + st * 3, 11) < 0.45) continue;
-          const x = Math.round(gx + (hash01(y, k, st) - 0.5) * 2 * spread), i = y * VIRTUAL_W + x;
-          if (x > 0 && x < VIRTUAL_W - 1 && dfWaterOnly(i)) {
-            dfAddI(i, dark ? 0xcfdcff : 0xfff0c8, dark ? 0.5 : 0.7);
-            if (dfWaterOnly(i + 1)) dfAddI(i + 1, dark ? 0xcfdcff : 0xfff0c8, 0.35);
-          }
+      };
+      stack(206, 193, 6, 24, 0.42, 205, 1); stack(222, 196, 13, 33, 0.34, 202, 4, true);
+
+      // Vách đá chính: các trụ đá đứng, mỗi trụ có mặt sáng / mặt khuất và bậc lệch nhau
+      const C = tmNewLayer(), CB = { x0: 262, y0: 146, x1: 479, y1: 269 };
+      const seg = []; for (let x = 262, k = 0; x < 560; k++) { const h0 = hash01(k, 1, 221), w = h0 < 0.4 ? 7 + Math.floor(h0 * 12) : 15 + Math.floor(h0 * 20); for (let j = 0; j < w; j++) seg.push([k, j / w, j]); x += w; }
+      for (let x = 278; x < VIRTUAL_W; x++) {
+        const top = x < 296 ? 176 : lhEdge(x), foot = lhFoot(x);
+        for (let y = top; y <= foot && y < VIRTUAL_H; y++) {
+          if (x < lhLeft(y)) continue;
+          const q = seg[clamp(Math.round(x - 262 + (y - 160) * 0.1 + 3 * Math.sin(y * 0.09 + 1) + (hash01((y + 4) >> 4, 1, 243) - 0.5) * 9), 0, seg.length - 1)], id = hash01(q[0], 2, 221);
+          const hh = 19 + Math.floor(id * 17), lyy = y + Math.floor(id * 60) + Math.round(1.6 * Math.sin(x * 0.17 + id * 9)), ly = ((lyy % hh) + hh) % hh, blk = hash01(q[0], Math.floor(lyy / hh), 245), left = q[1] < 0.3 + blk * 0.4;
+          let c = PX_ROCK[(left ? 4 : 3) - (blk < 0.3 ? 1 : 0)], nx = left ? -0.62 : 0.6, ny = 0.05;
+          if (q[2] === 0 && blk > 0.2) { c = PX_ROCK[1]; nx = 0.4; } else if (ly === 0 || ly === 1) { c = PX_ROCK[5]; ny = -0.8; nx *= 0.4; if (winter) c = TM_SNOW[3]; } else if (ly === hh - 1) { c = PX_ROCK[2]; ny = 0.6; } else if (hash01(q[0], (y / 5) | 0, 223) > 0.8) c = PX_ROCK[left ? 3 : 2];
+          if (ly > 1 && ly < 4 && hash01(x >> 2, q[0], 227) > 0.86) c = winter ? TM_SNOW[2] : S.grass[1];
+          const wet = foot - y; if (wet < 7) c = dfMixHex(c, 0x26303c, wet < 3 ? 0.62 : 0.4);
+          tmPut(C, x, y, c, nx, ny, 120, OBJ, y - top < 4 ? 0.5 : 0);
         }
       }
-      const foam = dark ? 0x6c88bd : 0xeef8f9;
-      for (let wi = 0; wi < D.waves.length; wi++) {
-        const w = D.waves[wi];
-        const x = ((((w.x0 - t * w.v) % VIRTUAL_W) + VIRTUAL_W) % VIRTUAL_W) | 0;
-        const len = Math.max(1, Math.round(w.len * (0.65 + 0.35 * Math.sin(t * 1.1 + w.ph))));
-        for (let k = 0; k < len; k++) {
-          const i = w.y * VIRTUAL_W + ((x + k) % VIRTUAL_W);
-          if (dfWaterOnly(i)) dfBlendI(i, foam, w.a);
+      // Thảm cỏ trên mặt đồi + mép cỏ rủ
+      for (let x = 290; x < VIRTUAL_W; x++) {
+        const top = lhTop(x), edge = lhEdge(x), dr = hash01(x >> 1, 3, 229) > 0.66 ? 2 + Math.floor(hash01(x, 4, 229) * 4) : 0;
+        for (let y = top; y <= edge + dr; y++) {
+          const r = y - top, path = x > 328 && x < 412 && Math.abs(r - 4 - 1.2 * Math.sin(x * 0.12)) < 1.5, n = hash01((x + (y % 3) * 5) >> 2, y, 231);
+          let c = y > edge ? S.grass[0] : path ? (winter ? 0xc4d0de : 0xcdb98e) : r === 0 ? S.grass[3] : S.grass[n > 0.8 ? 3 : n > 0.24 ? 2 : 1];
+          if (y >= edge - 1 && y <= edge) c = S.grass[1];
+          tmPut(C, x, y, c, 0, y >= edge ? 0.1 : -0.82, 118, OBJ);
+        }
+        const h = hash01(x, 5, 229);
+        if (h > 0.45) dfPut(C, x, top - 1, S.grass[h > 0.8 ? 4 : 3], -0.2, -0.8, 118, OBJ);
+        if (h > 0.86 && !winter) dfPut(C, x, top - 2, S.grass[4], -0.2, -0.8, 118, OBJ);
+        if (hash01(x, 7, 229) > 0.88 && !(x > 318 && x < 432)) { const f = S.fl[x % 3]; dfPut(C, x, top - 2, f, 0, -0.7, 117, OBJ); dfPut(C, x + 1, top - 2, f, 0, -0.7, 117, OBJ); dfPut(C, x, top - 1, S.grass[2], 0, -0.6, 117, OBJ); }
+      }
+      dfOutline(C, dark ? 0x14142a : 0x2c2638, 121, CB); dfMerge(L, C, CB);
+      [[276, 222, 13, 10, 2], [262, 225, 8, 6, 5], [297, 229, 12, 9, 7], [326, 240, 11, 8, 3], [250, 228, 5, 3, 1]].forEach(function (q) { tmRock(L, q[0], q[1], q[2], q[3], q[4], 112, winter); });
+
+      const SUB = tmReuse(C, CB), KB = { x0: 226, y0: 18, x1: 478, y1: 236 };
+      // Thang gỗ + cầu tàu
+      for (let k = 0; k <= 15; k++) {
+        const x = 303 - k * 1.5, y = 180 + k * 2.2;
+        for (let j = -3; j <= 3; j++) { dfPut(SUB, x + j, y, 0xb08a60, 0, -0.8, 104, OBJ); dfPut(SUB, x + j, y + 1, 0x6e4e38, 0, 0.4, 104, OBJ); }
+        if (k % 3 === 0) for (let j = 1; j < 7; j++) dfPut(SUB, x - 3, y - j, 0x8a6648, -0.4, 0, 103, OBJ);
+        dfPut(SUB, x - 3, y - 6, 0xb08a60, 0, -0.6, 103, OBJ); dfPut(SUB, x - 4, y - 5, 0xb08a60, 0, -0.6, 103, OBJ);
+      }
+      for (let x = LH.JET; x <= 288; x++) { const s = x % 5 === 0; dfPut(SUB, x, LH.JETY, winter ? TM_SNOW[3] : s ? 0x8a6648 : 0xc09a6c, 0, -0.85, 102, OBJ); dfPut(SUB, x, LH.JETY + 1, s ? 0x6e4e38 : 0xa07a54, 0, -0.5, 102, OBJ); dfPut(SUB, x, LH.JETY + 2, 0x5a3f30, 0, 0.5, 102, OBJ); }
+      [242, 254, 266, 278].forEach(function (x) { for (let y = LH.JETY + 3; y < LH.JETY + 12; y++) { dfPut(SUB, x, y, 0x6e4e38, -0.5, 0, 102, OBJ); dfPut(SUB, x + 1, y, 0x4a342a, 0.5, 0, 102, OBJ); } });
+      for (let y = 196; y < LH.JETY; y++) dfPut(SUB, LH.JET + 2, y, LH_IRON_L, -0.3, 0, 101, OBJ);
+      tmBox(SUB, LH.JET + 1, 192, LH.JET + 3, 195, dark ? 0xffd488 : 0xe8d9b0, 0, 0, 101, dark ? OBJ | UNL | DF.EMIS : OBJ); tmBox(SUB, LH.JET, 191, LH.JET + 4, 191, LH_IRON, 0, -0.6, 101, OBJ);
+
+      // Nhà người gác đèn: khối chính + chái bếp
+      const ROOF = [0x4a3038, 0x6e3f40, 0x8f4e48, 0xb06656], WALL = 0xeae0cc;
+      tmBox(SUB, 359, 160, 370, 172, 0xd8cbb2, 0.2, 0, 114, OBJ, 0.35);
+      for (let y = 157; y <= 172; y++) for (let x = 323; x <= 360; x++) {
+        const plank = (y - 157) % 3 === 2, sh = y < 160 ? 0.8 : 0;
+        tmPut(SUB, x, y, y > 170 ? 0x8c8494 : x < 325 || x > 358 ? 0xbfae92 : plank ? 0xd0c2a8 : WALL, x < 325 ? -0.4 : 0, plank ? 0.35 : 0, 114, OBJ, sh);
+      }
+      pxShingle(SUB, [[329, 143], [354, 143], [364, 157], [319, 157]], ROOF, 112, { snow: winter }); pxShingle(SUB, [[356, 153], [368, 153], [374, 160], [358, 160]], ROOF, 113, { snow: winter, nx: 0.2 });
+      for (let y = 134; y <= 146; y++) for (let x = 349; x <= 354; x++) dfPut(SUB, x, y, y < 136 ? (winter ? TM_SNOW[3] : 0x5a4a4e) : (y % 3 === 0 || (x + (y / 3 | 0) * 2) % 4 === 0) ? 0x6e4c44 : 0x99655a, x < 351 ? -0.6 : 0.5, y < 136 ? -0.7 : 0, 111, OBJ);
+      const lit = dark ? OBJ | UNL | DF.EMIS : OBJ;
+      const win = function (x0, y0, w, h) { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const f = x === x0 || x === x0 + w - 1 || y === y0 || y === y0 + h - 1 || x === x0 + (w >> 1) || y === y0 + (h >> 1); dfPut(SUB, x, y, f ? 0xf8f2e6 : dark ? (y < y0 + h / 2 ? 0xffe0a0 : 0xffca78) : (x + y) % 5 === 0 ? 0xe2f1f4 : 0x8fb8c8, 0, 0, 111, f ? OBJ : lit); } };
+      win(338, 161, 11, 8); win(327, 161, 7, 8); win(362, 163, 6, 6);
+      tmBox(SUB, 351, 161, 356, 171, 0x376a6c, 0, 0, 111, OBJ); dfPut(SUB, 355, 166, 0xe8c060, 0, 0, 110, OBJ);
+      for (let x = 337; x <= 349; x++) { dfPut(SUB, x, 170, 0x7a5236, 0, -0.4, 110, OBJ); if (!winter) dfPut(SUB, x, 169, x % 3 ? S.grass[2] : S.fl[x % 2], 0, -0.6, 110, OBJ); }
+      [308, 312, 316].forEach(function (x) { for (let y = 167; y <= 176; y++) dfPut(SUB, x, y, 0xe9e2d4, -0.2, 0, 110, OBJ); }); for (let x = 306; x <= 319; x++) { dfPut(SUB, x, 169, 0xe9e2d4, 0, -0.4, 110, OBJ); dfPut(SUB, x, 173, 0xcfc6b6, 0, 0, 110, OBJ); }
+
+      // Hải đăng
+      const cx = LH.CX, base = LH.BASE, top = 66; D.tower = [];
+      for (let y = top; y <= base; y++) {
+        const u = (base - y) / (base - top), hw = Math.round(15 - 6.4 * Math.pow(u, 0.8)), band = Math.floor((base - y) / 13.2) % 2;
+        for (let x = -hw; x <= hw; x++) {
+          const course = (base - y) % 4 === 3, brick = course || (x + (((base - y) >> 2) & 1) * 4 + 40) % 8 === 0;
+          let c = band ? LH_RED : LH_WHITE; if (brick && Math.abs(x) < hw - 1 && hash01((x + 60) >> 3, y >> 2, 233) > 0.45) c = dfMixHex(c, band ? 0x7a2a2c : 0xb8a894, 0.4);
+          if (y > base - 5) c = PX_ROCK[4];
+          tmPut(SUB, cx + x, y, c, (x / hw) * 0.92, -0.04, 108, OBJ, y < top + 5 ? 0.7 : 0);
         }
       }
-      const bx = ((165 + t * 3.0) % 340) - 20, by = 216 + Math.round(Math.sin(t * 1.6));
-      dfBlit(D.boat, bx, by, { mask: dfAirOnly });
-      for (let k = 0; k < 4; k++) {
-        for (let xx = 0; xx < 12; xx++) {
-          const c = D.boat.p[(11 - k) * 12 + xx];
-          if (c !== -1) {
-            const x = Math.round(bx) + xx, y = 229 + k;
-            if (dfInb(x, y) && dfWaterOnly(y * VIRTUAL_W + x)) dfBlendI(y * VIRTUAL_W + x, c, 0.22);
-          }
+      [142, 125, 108, 92, 77].forEach(function (wy, k) { // cửa sổ tháp: habit thắp dần từ dưới lên
+        const ox = k % 2 ? 2 : -3, px = [];
+        for (let y = -1; y < 6; y++) for (let x = -1; x <= 3; x++) { const f = x < 0 || x > 2 || y < 0 || y > 4; if (y === -1 && (x < 0 || x > 2)) continue; tmPut(SUB, cx + ox + x, wy + y, f ? 0x8a7f86 : 0x2a2b3c, 0, y === 5 ? -0.7 : 0, 106, OBJ); if (!f) px.push((wy + y) * VIRTUAL_W + cx + ox + x); }
+        D.tower.push({ px: px, x: cx + ox + 1, y: wy + 2 });
+      });
+      for (let y = base - 13; y <= base; y++) for (let x = -5; x <= 5; x++) { const r = y - base + 13; if (r < 3 && Math.abs(x) > 2 + r) continue; const f = Math.abs(x) > 3 || r < 2; tmPut(SUB, cx + x, y, f ? 0x8c8494 : x === 0 ? 0x43302a : 0x6b4834, 0, r < 1 ? -0.7 : 0, 105, OBJ); }
+      for (let k = 0; k < 2; k++) tmBox(SUB, cx - 7 - k * 2, base + 1 + k, cx + 7 + k * 2, base + 1 + k, PX_ROCK[5 - k], 0, -0.7, 105, OBJ);
+      // Hành lang, buồng đèn, vòm
+      for (let x = -14; x <= 14; x++) { tmPut(SUB, cx + x, 62, winter ? TM_SNOW[3] : LH_IRON_L, 0, -0.8, 104, OBJ); tmPut(SUB, cx + x, 63, LH_IRON, 0, 0.1, 104, OBJ); tmPut(SUB, cx + x, 64, LH_IRON, 0, 0.6, 104, OBJ); if (Math.abs(x) < 12) tmPut(SUB, cx + x, 65, LH_IRON, 0, 0.7, 104, OBJ); }
+      for (let x = -14; x <= 14; x++) { dfPut(SUB, cx + x, 56, LH_IRON_L, 0, -0.6, 102, OBJ); if ((x + 14) % 4 === 0) for (let y = 57; y < 62; y++) dfPut(SUB, cx + x, y, LH_IRON, 0, 0, 102, OBJ); }
+      for (let y = 42; y <= 61; y++) for (let x = -8; x <= 8; x++) {
+        const post = Math.abs(x) === 8 || x === -4 || x === 4 || y < 43 || y > 59 || y === 51, dy = y - 50, core = x * x * 1.6 + dy * dy < 22;
+        if (post && !(core && y === 51)) { dfPut(SUB, cx + x, y, LH_IRON, x / 10, 0, 103, OBJ); continue; }
+        dfPut(SUB, cx + x, y, dark ? (core ? 0xfffbe6 : 0xffe39c) : core ? 0xffe8a8 : (x + y) % 6 === 0 ? 0xf4fcfc : 0xb4dbe4, x / 9, 0, 103, dark || core ? OBJ | UNL | DF.EMIS : OBJ);
+      }
+      for (let y = 31; y <= 41; y++) { const v = (41 - y) / 10, hw = Math.round(10 * Math.sqrt(Math.max(0, 1 - v * v * 0.92))); for (let x = -hw; x <= hw; x++) dfPut(SUB, cx + x, y, winter && y < 37 + (x & 1) ? TM_SNOW[3] : Math.abs(x) === Math.round(hw * 0.5) ? 0x92342e : LH_RED, x / (hw + 1), -0.35 - v * 0.5, 101, OBJ); }
+      tmBox(SUB, cx - 1, 28, cx + 1, 30, LH_IRON_L, 0, -0.4, 101, OBJ); for (let y = 20; y < 28; y++) dfPut(SUB, cx, y, LH_IRON, 0, 0, 101, OBJ);
+      for (let x = -3; x <= 4; x++) dfPut(SUB, cx + x, 23, x > 2 ? 0xd8b050 : LH_IRON_L, 0, -0.4, 101, OBJ);
+      if (!winter) dfLeafCluster(SUB, 380, 169, 7, 5, 5, S.shrub, 100, OBJ); else dfLeafCluster(SUB, 380, 169, 7, 5, 5, S.shrub, 100, OBJ);
+      dfLeafCluster(SUB, 436, 155, 8, 6, 9, S.shrub, 100, OBJ);
+      dfOutline(SUB, dark ? 0x17142a : 0x2e2430, 115, KB); dfMerge(L, SUB, KB);
+      const T = tmReuse(SUB, KB), TB = { x0: 420, y0: 90, x1: 479, y1: 172 };
+      tmPine(T, 463, 156, 1.35, winter, 99, 5); dfOutline(T, dark ? 0x131a2c : 0x1e2c2c, 100, TB); dfMerge(L, T, TB);
+      // Bóng đổ dài sang phải của nhà, tháp, cây
+      [[366, 26, 3], [LH.CX + 14, 40, 5], [470, 14, 4]].forEach(function (q) { for (let x = q[0]; x < q[0] + q[1] && x < VIRTUAL_W; x++) for (let y = lhTop(x); y < lhTop(x) + q[2] + 2; y++) { const i = y * VIRTUAL_W + x; if (L.z[i] === 118) L.sh[i] = 175; } });
+
+      // Tiền cảnh: triền cỏ gần, góc phải-dưới
+      const F = tmReuse(T, TB), FB = { x0: 380, y0: 214, x1: 479, y1: 269 };
+      const fgTop = function (x) { return Math.round(268 - Math.pow(clamp((x - 392) / 88, 0, 1), 1.25) * 30 + 1.4 * Math.sin(x * 0.2)); };
+      for (let x = 392; x < VIRTUAL_W; x++) for (let y = fgTop(x); y < VIRTUAL_H; y++) { const r = y - fgTop(x), n = hash01((x + y * 2) >> 2, y >> 1, 239); dfPut(F, x, y, S.grass[r === 0 ? 4 : r < 3 ? 3 : n > 0.7 ? 2 : r < 12 ? 2 : 1], -0.1, r < 3 ? -0.85 : -0.5, 80, OBJ); }
+      for (let k = 0; k < 13; k++) { const x = 402 + k * 6 + Math.floor(hash01(k, 1, 241) * 5); pxTuft(F, x, fgTop(x) + 2, 5, 9 + hash01(k, 2, 241) * 9, k, winter ? [0x7d8ea6, 0x9fb2ca, 0xc6d4e4] : S.grass.slice(1), 78, winter ? null : S.fl); }
+      dfOutline(F, dark ? 0x101a26 : 0x24382e, 82, FB); dfMerge(L, F, FB);
+
+      dfBakeAO(L, dark ? 0.5 : 0.4, { x0: 236, y0: 128, x1: 479, y1: 246 });
+      const LB = dfBakeLight(L, dark
+        ? { lx: -0.66, ly: -0.72, amb: [0.16, 0.2, 0.34], key: [0.36, 0.46, 0.76], clamp: 0.98 }
+        : { lx: -0.86, ly: -0.5, amb: [0.44, 0.47, 0.58], key: S.keyD.map(function (k, j) { return k * [1.1, 1, 0.86][j]; }), clamp: 1.05 });
+
+      D.water = pxWaterList(L, LH.HY, 269); pxWaves(D, 251, 120, LH.HY + 4, 268, 1);
+      D.foam = []; // mép nước chạm đá
+      for (let y = 200; y < 269; y++) for (let x = 236; x < 440; x++) { const i = y * VIRTUAL_W + x; if ((L.fl[i] & DF.WATER) && ((L.fl[i + 1] | L.fl[i - 1] | L.fl[i - VIRTUAL_W]) & OBJ) && !(L.z[i - VIRTUAL_W] === 102)) D.foam.push(i); }
+      D.clouds = [];
+      for (let k = 0; k < 4; k++) { const w = 46 + Math.floor(hash01(k, 1, 253) * 52), h = 13 + Math.floor(hash01(k, 2, 253) * 11); D.clouds.push({ s: pxCloud(w, h, k + 20, cc), x0: k * 148 + hash01(k, 3, 253) * 50, y: 20 + ((k * 3) % 4) * 26, v: 1.6 + hash01(k, 5, 253) * 1.8 }); }
+      const SA = dark ? 0xb6c2de : 0xfbf6ea, SB = dark ? 0x8a98bc : 0xe2d8c6;
+      const boat = function (hull) { return dfAscii(["......F....", "......M....", ".....SM....", ".....SMB...", "....SSMB...", "...SSSMBB..", "...SSSMBB..", "..SSSSMBBB.", ".SSSSSMBBB.", "......M....", "HHHHHHHHHHH", ".HhhhhhhhH.", "..HHHHHHH.."], { S: SA, B: SB, M: 0x4a3a34, F: 0xd84a3e, H: hull, h: dfMixHex(hull, 0xffffff, 0.25) }); };
+      D.boats = [0x7a3a34, 0x2f5a78, 0x5a6a3a, 0x8a5a2e, 0x54407a, 0x2f6e66].map(function (c) { return boat(dark ? dfMixHex(c, 0x141a34, 0.4) : c); });
+      D.dinghy = dfAscii(["O..............O", "OwO..........OwO", "OrwwwwwwwwwwwwrO", ".OrrrrrrrrrrrrO.", "..OddddddddddO..", "...OOOOOOOOOO..."], { O: 0x2c2028, w: dark ? 0xa8a4b4 : 0xf0e6d2, r: dark ? 0x7a3438 : 0xc04a40, d: dark ? 0x4e2430 : 0x8a3430 });
+      D.gulls = DF_GULL.map(function (g) { return dfAscii(g, { O: dark ? 0x93a2c4 : 0xffffff }); });
+      D.gullD = DF_GULL.map(function (g) { return dfAscii(g, { O: 0x4a5a6c }); });
+      return { layers: [LB], D: D, dark: dark };
+    },
+
+    frame: function (B, t, focusActive, habitDone) {
+      const D = B.D, dark = B.dark, S = D.S, cx = LH.CX, boost = focusActive ? 1.22 : 1, wind = focusActive ? 0.6 : 1, n = Math.min(5, habitDone || 0), fk = pxLamp(t, 1);
+      const ang = (t * Math.PI * 2) / (focusActive ? 15 : 10), ca = Math.cos(ang), sa = Math.sin(ang);
+      dfCompose(B.layers[0], 0);
+      const warm = [1, 0.72, 0.4];
+      if (dark) {
+        dfLight(cx, LH.LAMP + 4, 62, [1, 0.86, 0.56], (1.2 + 0.5 * Math.max(0, sa)) * boost);
+        dfLight(LH.WIN[0], 166, 44, warm, 1.15 * boost * fk); dfLight(LH.JET + 2, 196, 34, warm, 1.1 * boost * fk);
+        for (let k = 0; k < n; k++) dfLight(D.tower[k].x, D.tower[k].y, 20, warm, 0.7 * boost);
+        dfLight(cx, 152, 24, warm, 0.6 * boost);
+      } else { dfLight(cx, LH.LAMP, 26, [1, 0.9, 0.66], 0.4 * boost); if (focusActive) dfLight(LH.WIN[0], 166, 30, warm, 0.5 * fk); }
+      dfResolve();
+      if (dark) { pxTwinkle(D, t); pxMeteor(t, 19, 214, 26); }
+      pxDrift(D.clouds, t, wind, dark ? 0.8 : 0.95);
+
+      // Hai chùm đèn quét đối nhau: chiếu vào trời, mây và mặt biển, vật gần che lại
+      for (let b = 0; b < 2; b++) {
+        const c = b ? -ca : ca, dir = c >= 0 ? 1 : -1, ac = Math.abs(c), len = 30 + 290 * ac, a0 = (dark ? 0.05 + 0.26 * ac : 0.015 + 0.05 * ac) * boost, tilt = (b ? -sa : sa) * 0.1;
+        for (let d = 9; d < len; d++) {
+          const x = cx + dir * d; if (x < 0 || x >= VIRTUAL_W) break;
+          const hw = 1.4 + d * 0.075, my = LH.LAMP + d * tilt, f = a0 * Math.pow(1 - d / len, 0.7);
+          for (let y = Math.round(my - hw); y <= my + hw; y++) { if (y < 0 || y >= VIRTUAL_H) continue; const i = y * VIRTUAL_W + x; if (dfBG.z[i] > 200) dfAddI(i, 0xffefc0, f * (Math.abs(y - my) < hw * 0.45 ? 1 : 0.5)); }
         }
       }
-      for (let y = 229; y < 270; y++) {
-        const xl = Math.ceil(lhLeft(y)), surge = 2 + Math.round(1.6 * Math.sin(t * 1.5 + y * 0.23));
-        for (let k = 1; k <= surge; k++) {
-          const i = y * VIRTUAL_W + xl - k;
-          if (xl - k >= 0 && dfWaterOnly(i)) dfBlendI(i, foam, (1 - k / (surge + 1)) * 0.85);
-        }
+      if (n) for (let k = 0; k < n; k++) pxGlowPx(D.tower[k].px, dark ? 0xffd488 : 0xffe0a0, dark ? 0xf4b058 : 0xffcf80, 0.95);
+      dfGlow(cx, LH.LAMP, dark ? 17 : 9, 0xffd890, (dark ? 0.26 : 0.12) * boost);
+      if (sa > 0.7) dfGlow(cx, LH.LAMP, Math.round(8 + 15 * Math.pow((sa - 0.7) / 0.3, 2)), 0xfff2c8, dark ? 0.5 : 0.2);
+      if (dark) { dfGlow(LH.WIN[0], 165, 9, 0xffa850, 0.14 * boost); dfGlow(LH.JET + 2, 194, 8, 0xffa850, 0.24 * boost * fk); }
+
+      // Thuyền buồm: 1 chiếc luôn có, mỗi habit thêm một chiếc
+      const boatAt = [];
+      for (let k = 0; k <= n; k++) {
+        const s = D.boats[k], x = ((k * 71 + 118 + t * (1.4 + k * 0.23) * wind) % 330) - 16, y = 187 + ((k * 5) % 9) + Math.round(0.6 * Math.sin(t * 1.3 + k * 2));
+        boatAt.push([s, x, y]);
       }
-      for (let fi = 0; fi < D.bfoam.length; fi++) {
-        const i = D.bfoam[fi];
-        const a = 0.45 + 0.4 * Math.sin(t * 2.2 + (i % VIRTUAL_W) * 0.35);
-        if (a > 0.35) dfBlendI(i, foam, a);
+      boatAt.sort(function (p, q) { return p[2] - q[2]; });
+      pxMirror(D.water, t, { line: LH.HY, stretch: 1.75, amp0: 0.6, amp1: 0.055, a: 0.56, fall: 0.0042 });
+      pxWaveDraw(D, t, dark ? 0x7f9ad0 : 0xf2fbfa, dark ? 0x0d1a38 : 0x2c7088, dark ? 0.4 : 0.55);
+      pxGlitter(t, dark ? LH.MOON[0] : LH.SUN[0], LH.HY + 1, 266, dark ? 0xdce6ff : 0xfff4d0, dark ? 0.6 : 0.8, 0.42);
+      const zOK = function (i) { return dfBG.z[i] > 206; };
+      for (let k = 0; k < boatAt.length; k++) {
+        const q = boatAt[k], h = q[0].h;
+        for (let y = 0; y < h; y++) for (let x = 0; x < q[0].w; x++) { const c = q[0].p[(h - 1 - y) * q[0].w + x]; if (c !== -1) tmBlendWater(q[1] + x + Math.round(Math.sin(t * 1.6 + y) * 0.6), q[2] + 1 + y, c, 0.36 - y * 0.02); }
+        dfBlit(q[0], q[1], q[2] - h + 1, { mask: zOK });
+        if (dark) { dfAdd(q[1] + 6, q[2] - 3, 0xffc878, 0.9); for (let y = 2; y < 9; y++) if ((y + Math.floor(t * 4)) % 3) tmBlendWater(q[1] + 6, q[2] + y, 0xffb860, 0.5 - y * 0.05); }
       }
-      const ang = (t * Math.PI * 2) / 9, ca = Math.cos(ang), sa = Math.sin(ang), dir = ca >= 0 ? 1 : -1, ac = Math.abs(ca);
-      const len = 24 + 250 * ac, base = dark ? 0.06 + 0.22 * ac : 0.02 + 0.05 * ac;
-      for (let d = 7; d < len; d++) {
-        const x = 424 + dir * d; if (x < 0 || x >= VIRTUAL_W) break;
-        const hw = 1.5 + d * 0.085, fall = Math.pow(1 - d / len, 0.8);
-        for (let y = Math.round(71 - hw); y <= Math.round(71 + hw); y++) {
-          if (y < 0 || y >= VIRTUAL_H) continue;
-          const i = y * VIRTUAL_W + x;
-          if (!dfSkyOnly(i)) continue;
-          dfAddI(i, 0xfff1c4, base * fall * (Math.abs(y - 71) / hw < 0.45 ? 1 : 0.5));
-        }
+      // Sóng vỗ chân đá: nhịp dâng chung
+      const surge = 0.5 + 0.5 * Math.sin(t * 1.15), foam = dark ? 0x9db4e0 : 0xffffff;
+      for (let k = 0; k < D.foam.length; k++) {
+        const i = D.foam[k], x = i % VIRTUAL_W, a = 0.35 + 0.55 * Math.sin(t * 1.15 + x * 0.08); if (a < 0.1) continue;
+        dfBlendI(i, foam, a); for (let j = 1; j < 2 + surge * 3; j++) { tmBlendWater(x - j, (i / VIRTUAL_W | 0) + (j >> 1), foam, a * (0.6 - j * 0.12)); }
       }
-      if (dark) dfGlow(424, 72, 16, 0xffd890, 0.3 * boost);
-      if (sa > 0.75) dfGlow(424, 72, Math.round(8 + 14 * Math.pow((sa - 0.75) / 0.25, 2)), 0xfff2c8, dark ? 0.55 : 0.25);
-      if (dark || focusActive) dfGlow(374, 161, 7, 0xffc870, dark ? 0.22 : 0.12);
-      for (let k = 0; k < 6; k++) {
-        const u = dfCyc(t, 5, k / 6);
-        dfDisc(Math.round(382 + u * 16 + Math.sin(u * 6 + k) * 1.5), Math.round(128 - u * 34), u < 0.4 ? 2 : 1, dark ? 0x6a7396 : 0xf3f1ee, (1 - u) * (dark ? 0.45 : 0.75));
-      }
-      const g = [
-        [400 + 48 * Math.cos(t * 0.35), 104 + 14 * Math.sin(t * 0.35)],
-        [250 + 62 * Math.cos(t * 0.27 + 2), 122 + 10 * Math.sin(t * 0.54 + 1)],
-        [((t * 14) % 560) - 40, 70 + 6 * Math.sin(t * 0.9)]
-      ];
-      for (let k = 0; k < g.length; k++) dfBlit(D.gulls[Math.floor(t * 4 + k * 1.7) % 2], g[k][0], g[k][1], { mask: dfAirOnly });
+      const sp = dfCyc(t, 5.46, 0.2); // bụi nước tung ở mũi đá
+      if (sp < 0.2) for (let k = 0; k < 16; k++) { const u = sp / 0.2, vx = (hash01(k, 1, 261) - 0.7) * 20, vy = 12 + hash01(k, 2, 261) * 16; dfBlend(272 + vx * u, 214 - vy * u + 22 * u * u, foam, (1 - u) * 0.8); dfBlend(273 + vx * u, 214 - vy * u + 22 * u * u, foam, (1 - u) * 0.5); }
+      const by = 217 + Math.round(0.9 * Math.sin(t * 1.4)); dfBlit(D.dinghy, 247, by);
+      for (let k = 0; k < 4; k++) for (let x = 1; x < 15; x++) tmBlendWater(247 + x, by + 6 + k, dark ? 0x4a2430 : 0x8a3a36, 0.32 - k * 0.07);
+      for (let k = 0; k <= 6; k++) dfPx(244 + k * 0.6, 215 + k * 0.7 + Math.sin(k / 6 * 3.14) * 2, 0xd8c8a4);
+
+      pxSmoke(t, 352, 132, { n: focusActive ? 11 : 8, per: 6, dx: 17 * wind, rise: 40, c: dark ? 0x6d7a9e : 0xffffff, a: dark ? 0.32 : 0.55 });
+      const G = dark ? D.gulls : D.gulls, gm = function (i) { return dfBG.z[i] > 206; };
+      const gp = [[LH.CX - 66 + 42 * Math.cos(t * 0.33), 96 + 14 * Math.sin(t * 0.33)], [270 + 56 * Math.cos(t * 0.24 + 2), 126 + 10 * Math.sin(t * 0.48 + 1)], [((t * 11) % 560) - 40, 74 + 6 * Math.sin(t * 0.8)]];
+      for (let k = 0; k < 3; k++) { const f = Math.floor(t * 3.6 + k * 1.7) % 5 === 0 ? 1 : 0; dfBlit(G[f], gp[k][0], gp[k][1], { mask: gm }); if (!dark) dfBlit(D.gullD[f], gp[k][0], gp[k][1] + 1, { mask: gm, alpha: 0.35 }); }
+      if (dark) dfAdd(cx, 20, 0xff5040, Math.sin(t * 2.2) > 0.4 ? 0.9 : 0.1);
+      pxWeather(D, t, wind, dark, { fly: 10, x0: 390, x1: 474, y0: 206, y1: 262 });
     }
   };
 
   // --- SCENE 3: RAINY BUS STOP (Trạm Chờ Mưa) ---
-  const RAIN_CAT = [
-    "..O.....O....", ".OcO...OcO...", ".OccOOOccO...", ".OcccccccO...", "OccEcccEccO..",
-    "OcccccnccccO.", ".OccbbbbccO..", "..OcbbbbcO...", "..OccbbbccO..", ".OcccbbbcccO.",
-    ".OccccbcccccO", ".OccOcccOcccO", "..OOOOOOOOOO."
-  ];
-  function dfMakeCar(dark) {
-    const w = 44, h = 17, s = dfSprite(w, h);
-    const BODY = 0x3f8f8a, HI = 0x63b5aa, LO = 0x2b6a66, WIN = dark ? 0x2b3a58 : 0x9fc4d4, WHI = dark ? 0x3e5078 : 0xd6ecf2;
-    for (let y = 2; y <= 6; y++) {
-      const xl = Math.round(15 - (y - 2) * 1.5), xr = Math.round(33 + (y - 2) * 0.8);
-      for (let x = xl; x <= xr; x++) {
-        const win = y >= 3 && x >= xl + 2 && x <= xr - 2 && x !== 23 && x !== 24;
-        dfSp(s, x, y, win ? (y === 3 || x === xl + 2 ? WHI : WIN) : y === 2 ? HI : BODY);
-      }
+  // Phố nhỏ sau mưa: skyline mờ → đường sắt trên cao → dãy tiệm → trạm chờ → mặt đường ướt soi lại tất cả. Mùa đông mưa thành tuyết.
+  const RN = { LAMP: [152, 112], POST: [396, 178], VEND: [438, 180], FLOOR: 213, STRIP: 147, CAFE: [356, 182] };
+  const RN_SEASON = {
+    spring: { day: [0x8f9db4, 0xa3adc0, 0xb8bccb, 0xcac8d2, 0xd9d2d8], night: [0x0b1024, 0x11172f, 0x191f3c, 0x232848, 0x303252], hazeD: 0xccc8d2, hazeN: 0x2f3558, road: 0x4d5464 },
+    summer: { day: [0x7f9aa8, 0x95adb8, 0xacbfc6, 0xc1ced0, 0xd3dbd8], night: [0x07111f, 0x0c1a2c, 0x13253a, 0x1c3249, 0x294258], hazeD: 0xc4d2d2, hazeN: 0x26415a, road: 0x47545f },
+    autumn: { day: [0x9a9ca6, 0xaeacb0, 0xc2bbb8, 0xd3c8be, 0xe2d5c4], night: [0x0f0e20, 0x17152c, 0x211d39, 0x2e2746, 0x3e3250], hazeD: 0xd6cabe, hazeN: 0x3a3150, road: 0x524f5a },
+    winter: { day: [0xa3aebc, 0xb4bdc9, 0xc5ccd6, 0xd5dae1, 0xe3e5e9], night: [0x0b1424, 0x121e32, 0x1b2b42, 0x283a53, 0x374c65], hazeD: 0xd6dbe2, hazeN: 0x33485f, road: 0x5a6472 }
+  };
+  const RN_CAT = ["..O.....O....", ".OcO...OcO...", ".OccOOOccO...", ".OcccccccO...", "OccEcccEccO..", "OcccccnccccO.", ".OccbbbbccO..", "..OcbbbbcO...", "..OccbbbccO..", ".OcccbbbcccO.", ".OccccbcccccO", ".OccOcccOcccO", "..OOOOOOOOOO."];
+  const RN_LOAF = ["...O...O........", "..OcO.OcO.......", "..OcccccOOOOO...", ".OcEccEccccccOO.", ".OccncccccccccO.", ".OccccccccccccOO", ".ObbcccccccccccO", "..OOOOOOOOOOOOO."];
+  const RN_CATS = [[0xd98a3d, 0xf2d2a0], [0x5c5f70, 0xe8e6e2], [0xf0e6d6, 0xffffff], [0x3a3644, 0x5a5466], [0xb8845a, 0xf4e2c4], [0x9aa0ac, 0xdfe3e8]];
+  function rnBus(dark) {
+    const w = 122, h = 44, s = dfSprite(w, h), P = function (x, y, c) { dfSp(s, x, y, dark ? dfMixHex(c, 0x141a34, 0.4) : c); };
+    const CR = 0xf0e6d0, GR = 0x3f7f6c, GL = 0x2b5a4e, EM = function (x, y, c) { dfSp(s, x, y, c); };
+    for (let y = 1; y <= 36; y++) for (let x = 1; x <= 119; x++) {
+      const cut = (y < 4 && (x < 5 - y || x > 115 + y)) || (y > 33 && (x < 2 || x > 118)); if (cut) continue;
+      P(x, y, y < 3 ? 0xffffff : y < 6 ? CR : y < 20 ? CR : y === 20 ? 0xd8b050 : y < 34 ? (y > 30 ? GL : GR) : 0x2c2a34);
     }
-    for (let y = 7; y <= 12; y++) for (let x = 1; x <= 42; x++) {
-      if ((y === 7 && (x < 3 || x > 41)) || (y === 12 && x < 2)) continue;
-      dfSp(s, x, y, y === 7 ? HI : y === 12 ? LO : x === 24 && y < 11 ? LO : BODY);
-    }
-    dfSp(s, 27, 9, HI);
-    [10, 34].forEach(function (wx) {
-      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-        const d = Math.hypot(dx, dy);
-        if (d <= 3.3) dfSp(s, wx + dx, 13 + dy, d < 1.3 ? 0x8c8f96 : 0x1c1c22);
-      }
-    });
-    dfSp(s, 1, 8, 0xfff3c0); dfSp(s, 2, 8, 0xfff3c0); dfSp(s, 1, 9, 0xfff3c0);
-    dfSp(s, 41, 8, 0xd8443a); dfSp(s, 42, 8, 0xd8443a); dfSp(s, 42, 9, 0xd8443a);
-    [0, 1, 2, 41, 42, 43].forEach(function (x) { dfSp(s, x, 11, 0x8a8d94); });
-    dfSpOutline(s, 0x14161c);
+    for (let k = 0; k < 6; k++) for (let y = 7; y <= 18; y++) for (let x = 5 + k * 16; x < 18 + k * 16; x++) { const e = y === 7 || x === 5 + k * 16; EM(x, y, dark ? (y < 10 ? 0xffe6b0 : 0xf8cc84) : e ? 0xdcebf0 : (x - y + 60) % 13 < 3 ? 0xcfe2ea : 0xa4c0cc); if (k % 3 !== 1 && (Math.hypot(x - 11 - k * 16, y - 12) < 2.4 || (y > 14 && Math.abs(x - 11 - k * 16) < 4 - (y < 16 ? 1 : 0)))) EM(x, y, dark ? 0x5a4050 : 0x6f8a98); }
+    for (let y = 7; y <= 32; y++) for (let x = 102; x <= 112; x++) { const f = x === 102 || x === 107 || x === 112 || y === 7; if (f) P(x, y, 0x3a3a46); else EM(x, y, dark ? 0xf8d498 : 0xb0ccd6); }
+    for (let y = 7; y <= 19; y++) for (let x = 114; x <= 119; x++) EM(x, y, dark ? 0x4a5a80 : 0xbcd6e0);
+    for (let x = 70; x <= 96; x++) for (let y = 3; y <= 5; y++) EM(x, y, x % 5 < 3 && y === 4 ? 0xffb040 : 0x1e1c26);
+    for (let y = 26; y <= 29; y++) { EM(118, y, 0xfff4cc); EM(119, y, 0xfff4cc); EM(1, y, 0xe04a40); EM(2, y, 0xe04a40); }
+    [24, 92].forEach(function (cx) { for (let y = -8; y <= 7; y++) for (let x = -8; x <= 8; x++) { const d = Math.hypot(x, y); if (d <= 7.6) P(cx + x, 36 + y, d > 6.8 ? 0x14141c : d > 4 ? 0x24242e : d > 1.6 ? 0x9a9ca6 : 0x5a5c68); } });
+    dfSpOutline(s, 0x14141e);
     return s;
   }
 
   DF_SCENES.rain = {
-    bake: function (dark) {
-      const L = dfNewLayer(), D = { dark: dark };
-      dfSkyGrad(L, 0, 211, dark ? [0x0d1225, 0x131932, 0x1a213e, 0x222a4a] : [0xa6b1be, 0xb7c0ca, 0xc7ced5, 0xd4d9dd], DF.SKY | DF.UNLIT, 250);
-      let x = -6, k = 0;
-      while (x < VIRTUAL_W) {
-        const w = 14 + Math.floor(hash01(k, 1, 41) * 24), top = 118 + Math.floor(hash01(k, 2, 41) * 46);
-        for (let yy = top; yy <= 211; yy++) for (let xx = x; xx < x + w; xx++) {
-          let c = dark ? 0x1c2440 : 0xa0aab6;
-          if (dark && xx % 4 === 1 && yy % 5 === 2 && yy > top + 2 && hash01(xx, yy, 42) < 0.12) c = 0xc9a868;
-          dfPut(L, xx, yy, c, 0, 0, 220, DF.UNLIT);
-        }
-        x += w + Math.floor(hash01(k, 3, 41) * 4); k++;
+    seasonal: true,
+    bake: function (dark, season) {
+      const S0 = RN_SEASON[season] || RN_SEASON.spring, winter = season === "winter", OBJ = DF.OBJ, UNL = DF.UNLIT, FL = RN.FLOOR;
+      const S = Object.assign({}, TM_SEASON[season] || TM_SEASON.spring, S0), sky = dark ? S.night : S.day, D = { dark: dark, season: season, S: S, crowns: [], wins: [] };
+      const L = tmNewLayer(), HAZE = dark ? S.hazeN : S.hazeD, hz = function (f) { return function (c) { return dfMixHex(c, HAZE, f); }; };
+      pxSky(L, 200, sky);
+      // Trần mây thấp: vài dải lớn, chỉ lệch nửa bậc so với trời
+      const wv = [[0.009, 0.11, 0, 1], [0.021, -0.16, 1.4, 0.6], [0.05, 0.3, 0, 0.3]].map(function (q) { const a = new Float32Array(VIRTUAL_W), b = new Float32Array(VIRTUAL_W); for (let x = 0; x < VIRTUAL_W; x++) { a[x] = Math.sin(x * q[0] + q[2]) * q[3]; b[x] = Math.cos(x * q[0] + q[2]) * q[3]; } return [a, b, q[1]]; }); // sin(ax + by) tách bảng
+      for (let y = 0, f0 = 0; y < 104; y++) for (let x = 0; x < VIRTUAL_W; x++) {
+        if ((x & 3) === 0) { f0 = -y * 0.009; for (let k = 0; k < 3; k++) f0 += wv[k][0][x] * Math.cos(y * wv[k][2]) + wv[k][1][x] * Math.sin(y * wv[k][2]); }
+        const f = f0 + (dfBay(x, y) - 0.5) * 0.12;
+        if (f > 0.42) { const i = y * VIRTUAL_W + x; L.col[i] = dfMixHex(L.col[i], dark ? 0x3c4668 : f > 0.95 ? 0x7c8698 : 0x8c96a8, f > 0.95 ? 0.17 : 0.09); }
       }
-      x = -10; k = 0; D.wins = [];
-      while (x < VIRTUAL_W) {
-        const w = 20 + Math.floor(hash01(k, 1, 43) * 30), top = 146 + Math.floor(hash01(k, 2, 43) * 40);
-        const col = dark ? 0x232b47 : 0x939eaa, off = dark ? 0x1b2137 : 0x87929f;
-        for (let yy = top; yy <= 211; yy++) for (let xx = x; xx < x + w; xx++) dfPut(L, xx, yy, yy === top ? dfMixHex(col, 0xffffff, 0.12) : col, 0, 0, 210, DF.UNLIT);
-        for (let wy = top + 4; wy < 204; wy += 6) for (let wx = x + 3; wx < x + w - 3; wx += 5) {
-          const lit = dark && hash01(wx, wy, 44) < 0.3, on = hash01(wx, wy, 45) > 0.5 ? 0xf6cf7c : 0xffe1a0;
-          for (let q = 0; q < 4; q++) dfPut(L, wx + (q & 1), wy + (q >> 1), lit ? on : off, 0, 0, 210, DF.UNLIT | (lit ? DF.EMIS : 0));
-          if (lit) D.wins.push({ x: wx, y: wy, c: off });
-        }
-        if (hash01(k, 4, 43) > 0.6) {
-          dfRectPutF(L, x + 4, top - 6, 7, 4, col, 210);
-          dfPut(L, x + 5, top - 2, col, 0, 0, 210, DF.UNLIT);
-          dfPut(L, x + 9, top - 2, col, 0, 0, 210, DF.UNLIT);
-        }
-        if (hash01(k, 5, 43) > 0.5) for (let yy = top - 9; yy < top; yy++) dfPut(L, x + w - 5, yy, col, 0, 0, 210, DF.UNLIT);
-        x += w + 1 + Math.floor(hash01(k, 3, 43) * 3); k++;
-      }
-      for (let y = 212; y <= 224; y++) for (x = 0; x < VIRTUAL_W; x++) {
-        const row = Math.floor((y - 212) / 6), lx = (x + (row & 1) * 8) % 16, ly = (y - 212) % 6;
-        const c = lx === 0 || ly === 0 ? 0x6f737c : hash01(Math.floor((x + (row & 1) * 8) / 16), row, 46) > 0.5 ? 0x9ea1a8 : 0x959aa2;
-        dfPut(L, x, y, c, 0, -0.92, 130, DF.WATER);
-      }
-      for (x = 0; x < VIRTUAL_W; x++) {
-        dfPut(L, x, 225, 0xb7bac0, 0, -0.8, 128, 0);
-        for (let y = 226; y <= 228; y++) dfPut(L, x, y, 0x70747d, 0, 0.2, 128, 0);
-      }
-      for (let y = 229; y < VIRTUAL_H; y++) for (x = 0; x < VIRTUAL_W; x++) {
-        let c = hash01(x >> 1, y, 47) > 0.7 ? 0x40454f : 0x464b57;
-        if ((y === 249 || y === 250) && x % 32 < 14 && hash01(x >> 3, 1, 48) < 0.85) c = 0xb9b296;
-        dfPut(L, x, y, c, 0, -0.95, 126, DF.WATER);
-      }
-      for (let y = 216; y <= 222; y++) for (x = 220; x <= 258; x++) {
-        if (Math.hypot((x - 239) / 18, (y - 219) / 3.4) <= 1) dfPut(L, x, y, 0x5d6674, 0, -0.95, 129, DF.WATER);
-      }
-
-      // Street tree
-      const Tr = dfNewLayer(), BARK = [0x2a1f1e, 0x3e2e2a, 0x56403a];
-      for (let y = 162; y <= 211; y++) {
-        const hw = y > 202 ? 3 : 2, sway = y < 176 ? Math.round((176 - y) * 0.15) : 0;
-        for (let xx = -hw; xx <= hw; xx++) dfPut(Tr, 247 + xx + sway, y, BARK[xx < 0 ? 2 : xx > 0 ? 0 : 1], xx * 0.4, 0, 140, DF.OBJ);
-      }
-      for (let s = 0; s <= 12; s++) {
-        dfPut(Tr, 246 - s * 0.65, 174 - s, BARK[2], -0.4, -0.3, 140, DF.OBJ);
-        dfPut(Tr, 247 - s * 0.65, 174 - s, BARK[1], 0.2, -0.2, 140, DF.OBJ);
-      }
-      for (let s = 0; s <= 10; s++) {
-        dfPut(Tr, 249 + s * 0.65, 172 - s, BARK[1], 0.3, -0.3, 140, DF.OBJ);
-        dfPut(Tr, 248 + s * 0.65, 172 - s, BARK[2], -0.2, -0.3, 140, DF.OBJ);
-      }
-      const LEAF = [0x1f3b30, 0x2c5440, 0x3f7250, 0x5a9260, 0x86b878];
-      [[247, 146, 22, 17, 3], [230, 157, 14, 11, 4], [264, 155, 15, 11, 5], [247, 130, 15, 11, 6]].forEach(function (c) {
-        dfLeafCluster(Tr, c[0], c[1], c[2], c[3], c[4], LEAF, 140, DF.OBJ | DF.TRANSL);
-      });
-      dfOutline(Tr, 0x16221d, 141); dfMerge(L, Tr);
-
-      // Street lamp
-      const Lp = dfNewLayer(), IRON = 0x2f3640, IRON_L = 0x4a5361;
-      for (let y = 106; y <= 211; y++) for (let xx = 197; xx <= 199; xx++) dfPut(Lp, xx, y, xx === 197 ? IRON_L : IRON, xx === 197 ? -0.6 : 0.3, 0, 108, DF.OBJ);
-      for (let y = 204; y <= 211; y++) for (let xx = 195; xx <= 201; xx++) dfPut(Lp, xx, y, IRON, (xx - 198) * 0.2, y === 204 ? -0.6 : 0, 108, DF.OBJ);
-      for (let s = 0; s <= 14; s++) {
-        const xx = 199 + s, y = Math.round(106 - Math.sin((s / 14) * Math.PI * 0.5) * 4);
-        dfPut(Lp, xx, y, IRON_L, 0, -0.6, 108, DF.OBJ);
-        dfPut(Lp, xx, y + 1, IRON, 0, 0.3, 108, DF.OBJ);
-      }
-      for (let y = 100; y <= 105; y++) for (let xx = 206; xx <= 220; xx++) {
-        if (y === 100 && (xx < 209 || xx > 217)) continue;
-        dfPut(Lp, xx, y, y <= 101 ? 0x3d4a48 : 0x2a3330, 0, y <= 101 ? -0.7 : 0.2, 107, DF.OBJ);
-      }
-      for (let xx = 208; xx <= 218; xx++) dfPut(Lp, xx, 106, dark ? 0xfff1c4 : 0xfbe7b0, 0, 0, 107, DF.OBJ | DF.UNLIT | DF.EMIS);
-      dfOutline(Lp, 0x161a20, 109); dfMerge(L, Lp);
-
-      // Bus shelter
-      const Sh = dfNewLayer(), MET = 0x4a5060, MET_L = 0x6a7284;
-      for (let y = 152; y <= 206; y++) for (x = 291; x <= 399; x++) {
-        const i = y * VIRTUAL_W + x, under = L.col[i] === -1 ? 0xc7ced5 : L.col[i];
-        let c = dfMixHex(under, dark ? 0x3a4a6a : 0xb5cad4, 0.38);
-        if ((((x - y * 0.6) % 23) + 23) % 23 < 2) c = dfMixHex(c, 0xffffff, dark ? 0.08 : 0.25);
-        dfPut(Sh, x, y, c, 0, 0, 116, DF.UNLIT | DF.OBJ);
-      }
-      for (x = 291; x <= 399; x++) [152, 179, 206].forEach(function (y) { dfPut(Sh, x, y, MET, 0, y === 152 ? 0.4 : 0, 115, DF.OBJ); });
-      for (let y = 152; y <= 206; y++) dfPut(Sh, 345, y, MET, 0.3, 0, 115, DF.OBJ);
-      for (let y = 155; y <= 203; y++) for (x = 371; x <= 398; x++) {
-        const fr = x <= 372 || x >= 397 || y <= 156 || y >= 202;
-        if (fr) { dfPut(Sh, x, y, MET, 0, 0, 114, DF.OBJ); continue; }
-        const v = (y - 157) / 44;
-        let c = v < 0.33 ? 0x3b5f9a : v < 0.55 ? 0x8a6aa8 : v < 0.75 ? 0xe58a6a : 0xf2b276;
-        if (Math.hypot(x - 384, y - 176) <= 6) c = 0xffe7a8;
-        if (y >= 182 && y <= 195 && y >= 186 + Math.abs(((x - 373) % 14) - 7) * 1.4 - 4) c = 0x2e3a5c;
-        if (y >= 196 && y <= 199 && x >= 375 && x <= (y === 197 ? 393 : 386) && y !== 198) c = 0xfff6e8;
-        dfPut(Sh, x, y, c, 0, 0, 114, DF.OBJ | DF.UNLIT | DF.EMIS);
-      }
-      for (x = 300; x <= 360; x++) {
-        for (let y = 189; y <= 191; y++) dfPut(Sh, x, y, (x - 300) % 15 === 0 ? 0x6e4a30 : y === 189 ? 0xb98458 : 0xa06f48, 0, y === 189 ? -0.7 : 0.2, 112, DF.OBJ);
-        [181, 182, 184, 185].forEach(function (y) { dfPut(Sh, x, y, y % 3 === 1 ? 0xb98458 : 0x8f6240, 0, 0, 113, DF.OBJ); });
-      }
-      [304, 356].forEach(function (lx) { for (let y = 180; y <= 206; y++) dfPut(Sh, lx, y, MET, 0.2, 0, 112, DF.OBJ); });
-      [287, 399].forEach(function (px0) {
-        for (let y = 151; y <= 211; y++) for (let xx = px0; xx < px0 + 4; xx++) dfPut(Sh, xx, y, xx === px0 ? MET_L : MET, xx === px0 ? -0.6 : 0.3, 0, 110, DF.OBJ);
-      });
-      for (x = 282; x <= 407; x++) for (let y = 145; y <= 151; y++) dfPut(Sh, x, y, y === 145 ? MET_L : y <= 148 ? 0x5a6274 : 0x3e4452, 0, y <= 148 ? -0.8 : 0.3, 108, DF.OBJ);
-      dfOutline(Sh, 0x1c1f2a, 117); dfMerge(L, Sh);
-
-      // Vending machine, bin, bus sign
-      const V = dfNewLayer();
-      for (let y = 157; y <= 211; y++) for (x = 410; x <= 438; x++) {
-        const side = x >= 436;
-        dfPut(V, x, y, y >= 210 ? 0x2a2026 : x === 410 ? 0xd85a50 : 0xc8423b, side ? 0.75 : x === 410 ? -0.5 : 0, y === 157 ? -0.7 : 0, 110, DF.OBJ);
-      }
-      for (let y = 158; y <= 161; y++) for (x = 412; x <= 433; x++) dfPut(V, x, y, (x === 420 || x === 421) && y >= 159 && y <= 160 ? 0xc8423b : 0xf4efe6, 0, 0, 109, DF.OBJ);
-      const CANS = [0x3b7dd8, 0xe8b13a, 0x45b36b, 0xe0603a, 0xa06ad8];
-      for (let y = 163; y <= 189; y++) for (x = 413; x <= 432; x++) {
-        let c = 0xe9f3f2;
-        if (y === 171 || y === 180 || y === 189) c = 0xb8c0c4;
-        else {
-          const r = Math.floor((y - 163) / 9), ry = (y - 163) % 9, cx2 = (x - 414) % 4;
-          if (ry >= 2 && ry <= 7 && cx2 < 3 && x >= 414 && x <= 431) {
-            const canCol = CANS[(Math.floor((x - 414) / 4) + r) % 5];
-            c = cx2 === 0 ? dfMixHex(canCol, 0xffffff, 0.3) : canCol;
+      // Skyline hai lớp
+      const tower = function (z, f, seed, w0, w1, h0, h1, wl) {
+        const C = hz(f), body = C(dark ? 0x141a34 : 0x6f7d92), side = C(dark ? 0x0f1430 : 0x5f6c82), wOff = C(dark ? 0x1e2646 : 0x8c9bb0);
+        for (let x = -8, k = 0; x < VIRTUAL_W; k++) {
+          const w = w0 + Math.floor(hash01(k, 1, seed) * w1), top = 200 - h0 - Math.floor(Math.pow(hash01(k, 2, seed), 1.6) * h1 * (0.55 + 0.45 * clamp((x - 60) / 260, 0, 1))), kind = hash01(k, 3, seed), sd = Math.round(w * 0.3);
+          for (let xx = Math.max(0, x); xx < x + w && xx < VIRTUAL_W; xx++) for (let y = top - (kind > 0.7 && xx > x + 4 && xx < x + w - 5 ? 6 : 0); y <= 200; y++) tmPut(L, xx, y, winter && y <= top ? C(dark ? 0x7f92b8 : 0xf4f8fb) : xx > x + w - sd ? side : body, 0, 0, z, UNL);
+          for (let y = top + 5; y < 196; y += wl) for (let xx = x + 3; xx < x + w - sd - 2; xx += 4) {
+            const h = hash01(xx, y, seed + 2), on = h < (dark ? 0.26 : 0.07); if (!on && h > 0.75) continue;
+            const c = on ? hz(f * 0.55)(h < 0.05 ? 0xa8d8f0 : 0xffd488) : wOff; for (let j = 0; j < 2; j++) { tmPut(L, xx, y + j, c, 0, 0, z, UNL); if (z < 230) tmPut(L, xx + 1, y + j, c, 0, 0, z, UNL); }
+            if (on && dark && z < 230 && h < 0.12) D.wins.push([y * VIRTUAL_W + xx, wOff]);
           }
+          if (kind > 0.55 && w > 14) { for (let y = top - 15; y < top; y++) tmPut(L, x + (w >> 1), y, body, 0, 0, z, UNL); if (z > 230) (D.beac = D.beac || []).push([x + (w >> 1), top - 16]); }
+          x += w + Math.floor(hash01(k, 4, seed) * 5);
         }
-        dfPut(V, x, y, c, 0, 0, 109, DF.OBJ | DF.UNLIT | DF.EMIS);
-      }
-      for (x = 414; x <= 431; x += 3) dfPut(V, x, 192, x % 2 ? 0xf2d25c : 0x8fe0b0, 0, 0, 109, DF.OBJ | DF.UNLIT | DF.EMIS);
-      for (let y = 195; y <= 200; y++) for (x = 427; x <= 432; x++) dfPut(V, x, y, 0x7a7f88, 0, 0, 109, DF.OBJ);
-      for (let y = 199; y <= 205; y++) for (x = 414; x <= 425; x++) dfPut(V, x, y, y === 199 ? 0x5a1f22 : 0x1d1d24, 0, 0, 109, DF.OBJ);
-      for (let y = 197; y <= 211; y++) for (x = 444; x <= 453; x++) dfPut(V, x, y, y <= 198 ? 0x5c7f6c : y === 203 ? 0x2f4a3c : 0x3f6150, ((x - 448.5) / 5) * 0.8, y <= 198 ? -0.7 : 0, 110, DF.OBJ);
-      for (let y = 124; y <= 211; y++) { dfPut(V, 461, y, MET_L, -0.5, 0, 111, DF.OBJ); dfPut(V, 462, y, MET, 0.4, 0, 111, DF.OBJ); }
-      for (let y = 112; y <= 126; y++) for (x = 453; x <= 471; x++) {
-        const brd = x === 453 || x === 471 || y === 112 || y === 126;
-        let c = brd ? 0xf2f2f2 : 0x2d5fae;
-        if (!brd && x >= 457 && x <= 467 && y >= 115 && y <= 121) c = y === 117 || y === 118 ? (x % 3 === 0 ? 0xf2f2f2 : 0x9fc4ff) : 0xf2f2f2;
-        if (!brd && (x === 459 || x === 465) && y === 122) c = 0x1c1c22;
-        dfPut(V, x, y, c, 0, 0, 111, DF.OBJ);
-      }
-      dfOutline(V, 0x1a1418, 112); dfMerge(L, V);
+      };
+      tower(236, 0.62, 41, 14, 20, 26, 66, 5); tower(226, 0.36, 43, 20, 26, 14, 34, 6);
+      // Đường sắt trên cao
+      const VC = hz(0.2), vb = VC(dark ? 0x2a3150 : 0x8a92a0);
+      for (let x = 0; x < 300; x++) for (let y = 171; y <= 178; y++) tmPut(L, x, y, y === 171 ? (winter ? VC(dark ? 0x9fb0d0 : 0xffffff) : VC(dark ? 0x4e5a80 : 0xb8bec8)) : y > 176 ? VC(dark ? 0x1a2040 : 0x646c7c) : x % 22 === 0 ? VC(dark ? 0x20274a : 0x767e8e) : vb, 0, 0, 216, UNL);
+      for (let k = 0; k < 7; k++) { const x0 = 10 + k * 46; for (let y = 179; y <= 200; y++) for (let x = -3 - (y < 183 ? 183 - y : 0); x <= 3 + (y < 183 ? 183 - y : 0); x++) tmPut(L, x0 + x, y, VC(x > 1 ? (dark ? 0x1a2040 : 0x646c7c) : dark ? 0x262d4c : 0x868e9c), 0, 0, 216, UNL); for (let y = 153; y < 171; y++) tmPut(L, x0 + 16, y, vb, 0, 0, 217, UNL); for (let x = 0; x < 9; x++) tmPut(L, x0 + 10 + x, 155, vb, 0, 0, 217, UNL); }
+      for (let x = 0; x < 300; x++) tmPut(L, x, 157 + Math.round(1.6 * Math.pow(Math.sin((x - 26) / 46 * Math.PI), 2)), vb, 0, 0, 217, UNL);
 
-      dfBakeAO(L, dark ? 0.45 : 0.32, { x0: 150, y0: 90, x1: 479, y1: 269 });
+      // Vỉa hè + tường rào thấp phủ cây (cẩm tú cầu mùa hạ)
+      for (let y = 201; y < FL; y++) for (let x = 0; x < 250; x++) { const r = y - 201; tmPut(L, x, y, winter && r === 0 ? TM_SNOW[3] : r === 0 ? 0xb8b4ae : (r % 5 === 0 || (x + (r / 5 | 0) * 9) % 18 === 0) ? 0x77767c : 0x96949a, 0, r === 0 ? -0.8 : 0, 178, OBJ, r > 0 && r < 4 ? 0.5 : 0); }
+      const hedge = [S.shrub[0], S.shrub[1], winter ? S.shrub[1] : S.moss[2], winter ? S.shrub[2] : S.moss[3]];
+      for (let k = 0; k < 14; k++) dfLeafCluster(L, 4 + k * 18 + hash01(k, 1, 45) * 6, 198 - hash01(k, 2, 45) * 3, 10 + hash01(k, 3, 45) * 4, 6 + hash01(k, 4, 45) * 2.5, k + 90, hedge, 176, OBJ);
+      if (!winter) for (let k = 0; k < 30; k++) {
+        const x = Math.floor(6 + hash01(k, 1, 49) * 236), y = 193 + Math.floor(hash01(k, 2, 49) * 11), c = { spring: [0xf2a8c0, 0xd98098], summer: [[0x8f9cf0, 0x6a74d0], [0xc490e0, 0x9a68c0], [0x9cd0f0, 0x6aa4d4]][k % 3], autumn: [0xe88a40, 0xc4562c] }[season], big = season === "summer" ? 3 : 1;
+        for (let dy = -big; dy <= big; dy++) for (let dx = -big; dx <= big; dx++) if (Math.abs(dx) + Math.abs(dy) <= big + (big > 1 ? 1 : 0)) tmPut(L, x + dx, y + dy, (dx + dy > 0 || (big > 1 && (dx + dy + 20) % 3 === 0)) ? c[1] : c[0], dx / 4, dy / 4 - 0.3, 175, OBJ);
+      }
+      const paving = function (x0, x1) { for (let y = FL; y <= 225; y++) for (let x = x0; x < x1; x++) { const row = y < 216 ? 0 : y < 220 ? 1 : 2, w = 14 + row * 5, sx = Math.floor(TM.VPX + (x - TM.VPX) * (1 - (y - FL) * 0.012)), seam = y === 216 || y === 220 || ((sx + row * 8) % w + w) % w === 0; tmPut(L, x, y, seam ? 0x6a6c76 : hash01(Math.floor((sx + row * 8) / w), row, 46) > 0.5 ? 0x9a9ca6 : 0x8f919c, 0, -0.9, 130, DF.WATER); } };
+      paving(0, VIRTUAL_W);
+      for (let x = 0; x < VIRTUAL_W; x++) { tmPut(L, x, 226, winter ? TM_SNOW[2] : 0xc0c2c8, 0, -0.85, 128, OBJ); for (let y = 227; y <= 229; y++) tmPut(L, x, y, x % 40 === 0 ? 0x5a5c66 : 0x787a84, 0, 0.1, 128, OBJ); }
+      // Mặt đường: nhựa ướt, vạch kẻ, vạch sang đường phối cảnh
+      for (let y = 230; y < VIRTUAL_H; y++) for (let x = 0; x < VIRTUAL_W; x++) {
+        const v = (y - 230) / 40, zx = 150 + (x - 150) / (0.62 + v * 0.75), zeb = zx > 84 && zx < 200 && ((zx - 84) % 17) < 9 && y > 233 && y < 265;
+        let c = dfMixHex(S.road, dark ? 0x2c3448 : 0x353c4a, v * 0.5); if (hash01(x >> 2, y, 47) > 0.84) c = dfMixHex(c, 0xffffff, 0.05);
+        if (zeb) c = hash01(x >> 2, y >> 1, 48) > 0.16 ? 0xc4c6c8 : 0x9a9da2; else if ((y === 250 || y === 251) && x > 236 && x % 40 < 19) c = 0xc8c0a0;
+        if (winter && (y < 232 + 2 * Math.sin(x * 0.07) || y > 265 + 1.8 * Math.sin(x * 0.05) + 1.1 * Math.sin(x * 0.13))) c = TM_SNOW[1];
+        tmPut(L, x, y, c, 0, -0.95, 126, DF.WATER);
+      }
+      const pud = []; [[258, 219, 24, 3], [404, 222, 20, 2.4], [60, 220, 26, 2.8], [332, 243, 60, 6], [54, 258, 44, 5], [438, 261, 36, 5], [220, 262, 34, 4.5]].forEach(function (p) { for (let y = Math.ceil(p[1] - p[3]); y <= p[1] + p[3]; y++) for (let x = Math.ceil(p[0] - p[2]); x <= p[0] + p[2]; x++) { const q = Math.hypot((x - p[0]) / p[2], (y - p[1]) / p[3]) + 0.12 * Math.sin(x * 0.31 + p[0]); if (q < 1 && x >= 0 && x < VIRTUAL_W && y < VIRTUAL_H && (L.fl[y * VIRTUAL_W + x] & DF.WATER)) { const i = y * VIRTUAL_W + x; L.col[i] = dfMixHex(L.col[i], dark ? 0x10162c : 0x56657a, 0.6); L.z[i] = 125; pud.push(i); } } });
+
+      // ---- Dãy tiệm phía sau trạm ----
+      const B = tmNewLayer(), BB = { x0: 246, y0: 58, x1: 479, y1: 214 }, TIL = [0x39404e, 0x4e5868, 0x667284, 0x8593a4];
+      const lamp = function (x0, y0, w, h, grid, cool, z, dim) { // cửa sổ sáng đèn; ban ngày mưa cũng bật đèn, dịu hơn
+        const px = []; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const f = x === 0 || x === w - 1 || y === 0 || y === h - 1 || (grid && (x % grid === 0 || y === (h >> 1))); const c = f ? 0x4a4048 : dim ? (dark ? 0x222a48 : 0x8fa2b4) : cool ? (dark ? 0xc4e6f0 : 0xc8dce4) : dark ? (y < h * 0.45 ? 0xffe0a0 : 0xf8bc6c) : (y < h * 0.45 ? 0xf6e2b8 : 0xe6c698); dfPut(B, x0 + x, y0 + y, c, 0, 0, z || 168, f || dim ? OBJ : OBJ | UNL | (dark ? DF.EMIS : 0)); if (!f && !dim) px.push([x0 + x, y0 + y]); } return px;
+      };
+      const roof = function (x0, x1, y0, y1, ov, z) { for (let y = y0; y <= y1; y++) { const u = (y - y0) / (y1 - y0), a = Math.round(lerp(x0 + 9, x0 - ov, u)), b = Math.round(lerp(x1 - 9, x1 + ov, u)); for (let x = a; x <= b; x++) { const g = (x - a + 40) % 4; tmPut(B, x, y, winter && y < y1 - 1 ? TM_SNOW[hash01(x >> 3, y, 52) > 0.8 ? 2 : 3] : y === y0 ? TIL[3] : y === y1 ? (g < 2 ? TIL[3] : TIL[0]) : g === 0 ? TIL[0] : (y - y0) % 3 === 2 ? TIL[1] : TIL[2], x === a ? -0.6 : x === b ? 0.6 : 0, -0.7, z, OBJ); } } };
+      const wallR = function (x0, x1, y0, y1, c, z, mod) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tmPut(B, x, y, mod ? mod(x, y, c) : c, x < x0 + 2 ? -0.4 : x > x1 - 2 ? 0.4 : 0, 0, z, OBJ, y < y0 + 5 ? 0.7 : 0); };
+      const wood = function (x, y, c) { return (x % 6 === 0) ? dfMixHex(c, 0x2a1c1c, 0.4) : hash01(x / 6 | 0, y >> 3, 54) > 0.7 ? dfMixHex(c, 0x2a1c1c, 0.14) : c; }, plas = function (x, y, c) { return hash01(x >> 3, y >> 2, 55) > 0.85 ? dfMixHex(c, 0x6a5a5a, 0.12) : c; };
+      // Chung cư cao phía phải
+      wallR(424, 479, 70, 212, 0x9a8f94, 172, plas); for (let x = 420; x < 480; x++) for (let r = 0; r < 4; r++) tmPut(B, x, 67 + r, winter && r < 2 ? TM_SNOW[3] : r === 0 ? 0xb8b0b2 : 0x6e666e, 0, r ? 0.2 : -0.8, 171, OBJ);
+      for (let f = 0; f < 4; f++) { const y = 78 + f * 25; lamp(431, y, 17, 12, 8, false, 170, f === 1); lamp(455, y, 17, 12, 8, f === 2, 170, f === 0 || f === 3); for (let x = 428; x < 478; x++) { tmPut(B, x, y + 13, 0xc4bcbc, 0, -0.7, 168, OBJ); tmPut(B, x, y + 18, 0x6a626a, 0, 0.5, 168, OBJ); for (let r = 14; r < 18; r++) if (x % 3 === 0) tmPut(B, x, y + r, 0x57505a, 0, 0, 168, OBJ); } if (f % 2) tmBox(B, 449, y + 8, 454, y + 12, 0xd8d4d0, 0, 0, 167, OBJ); }
+      // Nhà gỗ hai tầng (tiệm mì) + quán cà phê
+      wallR(256, 322, 118, 212, 0x8a6248, 166, wood); roof(256, 322, 100, 118, 7, 164); lamp(266, 126, 20, 15, 5, false, 163); lamp(294, 126, 20, 15, 5, false, 163, true); roof(258, 320, 146, 154, 9, 160); lamp(262, 166, 26, 40, 9, false, 162); lamp(292, 166, 26, 40, 9, false, 162);
+      for (let k = 0; k < 6; k++) for (let y = 160; y < 172; y++) for (let x = 0; x < 9; x++) tmPut(B, 262 + k * 9.6 + x, y, x === 8 ? 0x1f3650 : (k === 1 || k === 3) && Math.hypot(x - 4, y - 166) < 2.6 ? 0xf0e8d8 : 0x33567c, x % 5 === 0 ? -0.3 : 0.1, 0.1, 158, OBJ); // noren
+      wallR(330, 420, 124, 212, 0xd4c4ac, 167, plas); for (let x = 327; x <= 423; x++) for (let r = 0; r < 5; r++) tmPut(B, x, 119 + r, winter && r < 2 ? TM_SNOW[3] : r === 0 ? 0xe4d8c4 : r < 4 ? 0xb8a488 : 0x7a6858, 0, r === 0 ? -0.8 : r === 4 ? 0.6 : 0, 165, OBJ);
+      lamp(340, 130, 15, 12, 7, false, 164, true); lamp(364, 130, 15, 12, 7, false, 164); lamp(396, 130, 15, 12, 7, false, 164, true); lamp(336, 160, 50, 40, 12, false, 162); lamp(392, 160, 20, 50, 10, false, 162);
+      for (let y = 150; y <= 158; y++) for (let x = 332 - (y - 150) * 0.4; x <= 418 + (y - 150) * 0.4; x++) tmPut(B, x, y, winter && y < 152 ? TM_SNOW[3] : Math.floor((x + 400) / 7) % 2 ? 0xefe4d0 : 0x3f7a6a, 0, -0.55, 158, OBJ);
+      [348, 360, 372].forEach(function (x) { for (let y = 172; y < 176; y++) dfPut(B, x, y, 0x3a3038, 0, 0, 160, OBJ); for (let y = 0; y < 3; y++) for (let j = -1 - y; j <= 1 + y; j++) dfPut(B, x + j, 176 + y, 0xc85a40, 0, -0.4, 160, OBJ); });
+      // Biển neon dọc: tách cà phê + ba vạch
+      for (let y = 88; y <= 118; y++) for (let x = 402; x <= 416; x++) { const e = x === 402 || x === 416 || y === 88 || y === 118; dfPut(B, x, y, e ? 0x5a5260 : 0x231c30, 0, 0, 157, OBJ); }
+      D.neon = []; const NE = ["..o.o....", "...o.o...", ".cccccc..", ".cccccccc", ".cccccc.c", ".ccccccc.", "..cccc...", "........."]; NE.forEach(function (r, y) { for (let x = 0; x < 9; x++) if (r[x] !== ".") D.neon.push([405 + x, 92 + y, r[x] === "c" ? 0xff7a5a : 0xffe0b0]); }); [102, 106, 110].forEach(function (y, k) { for (let x = 0; x < 9 - k * 2; x++) { D.neon.push([405 + x, y, 0x5ce0d0]); D.neon.push([405 + x, y + 1, 0x5ce0d0]); } });
+      dfOutline(B, dark ? 0x12142a : 0x2c2632, 173, BB); dfMerge(L, B, BB);
+
+      // Cây vỉa hè + đèn đường
+      const T = tmReuse(B, BB), TB = { x0: 138, y0: 84, x1: 300, y1: 216 };
+      if (winter) pxBare(T, 224, 212, -1.5, 27, 5, 5, 140, 0x57423c); else tmTree(T, D, 226, 213, 82, 5, S, false, 140); if (!winter) dfOutline(T, dark ? 0x121a26 : dfMixHex(S.leaf[0], 0x2a2430, 0.6), 141, TB);
+      for (let x = 214; x <= 238; x++) { tmPut(T, x, 212, 0x8a8c94, 0, -0.7, 139, OBJ); tmPut(T, x, 213, 0x54565e, 0, 0.3, 139, OBJ); }
+      const IR = 0x343b46, IL = 0x5a6474, lx = RN.LAMP[0], lyy = RN.LAMP[1];
+      for (let y = lyy + 2; y <= 213; y++) for (let x = 0; x < 3; x++) dfPut(T, 168 + x, y, x ? IR : IL, x - 1, 0, 137, OBJ); tmBox(T, 166, 203, 172, 213, IR, 0, -0.1, 137, OBJ);
+      for (let k = 0; k <= 16; k++) { const a = k / 16 * Math.PI / 2, x = 169 - (1 - Math.cos(a)) * 15, y = lyy + 3 - Math.sin(a) * 8; dfPut(T, x, y, IL, 0, -0.7, 137, OBJ); dfPut(T, x, y + 1, IR, 0, 0.4, 137, OBJ); }
+      for (let y = 0; y < 6; y++) for (let x = -(4 + y); x <= 4 + y; x++) dfPut(T, lx + x, lyy - 6 + y, winter && y < 2 ? TM_SNOW[3] : y < 2 ? IL : IR, x / 12, y < 2 ? -0.7 : 0.2, 136, OBJ); for (let x = -8; x <= 8; x++) dfPut(T, lx + x, lyy, 0xfff0c4, 0, 0, 136, OBJ | UNL | DF.EMIS); for (let x = -5; x <= 5; x++) dfPut(T, lx + x, lyy + 1, 0xffe2a0, 0, 0, 136, OBJ | UNL | DF.EMIS);
+      dfMerge(L, T, TB);
+
+      // ---- Trạm chờ ----
+      const H = tmReuse(T, TB), HB = { x0: 292, y0: 128, x1: 479, y1: 216 }, MT = [0x343a48, 0x4c5466, 0x6c7688, 0x98a4b4];
+      for (let y = 148; y <= 206; y++) for (let x = 306; x <= 410; x++) { // kính lưng: nhìn xuyên thấy tiệm phía sau
+        const i = y * VIRTUAL_W + x; let c = dfMixHex(L.col[i], dark ? 0x32426a : 0xbcd0d8, 0.3); const st = (((x - y * 0.6) % 34) + 34) % 34; if (st < 4 || (st > 6 && st < 8)) c = dfMixHex(c, 0xffffff, dark ? 0.08 : 0.24);
+        dfPut(H, x, y, c, 0, 0, 116, (L.fl[i] & UNL) | OBJ);
+      }
+      [148, 206].forEach(function (y) { for (let x = 306; x <= 410; x++) { dfPut(H, x, y, MT[2], 0, -0.4, 115, OBJ); dfPut(H, x, y + 1, MT[0], 0, 0.4, 115, OBJ); } }); [341, 376].forEach(function (x) { for (let y = 148; y <= 207; y++) dfPut(H, x, y, MT[1], 0, 0, 115, OBJ); });
+      // Hộp áp phích sáng đèn: núi, trăng, tàu
+      for (let y = 154; y <= 203; y++) for (let x = 382; x <= 410; x++) {
+        const f = x < 384 || x > 408 || y < 156 || y > 201; if (f) { dfPut(H, x, y, x === 382 || y === 154 ? MT[2] : MT[0], x < 384 ? -0.5 : 0.4, 0, 113, OBJ); continue; }
+        const v = (y - 156) / 45, m1 = 178 + Math.abs(x - 393) * 0.9 + 1.2 * Math.sin(x), m2 = 187 - Math.max(0, 9 - Math.abs(x - 404)) * 0.8;
+        let c = v < 0.2 ? 0x35578f : v < 0.36 ? 0x5a72a8 : v < 0.5 ? 0x9a86b0 : 0xeaa68a; if (Math.hypot(x - 401, y - 166) < 4.3) c = 0xffefc0; if (y > m1) c = y < m1 + 4 && Math.abs(x - 393) < 5 ? 0xf6f2ec : 0x44507e; if (y > m2) c = 0x2a3358; if (y > 193) c = 0xf2e2c4; if (y === 196 && x > 386 && x < 404) c = 0xc04a40; if (y === 198 && x > 386 && x < 398) c = 0x6a5a5a;
+        dfPut(H, x, y, c, 0, 0, 113, OBJ | UNL | DF.EMIS);
+      }
+      for (let x = 312; x <= 370; x++) { [[183, 3], [186, 1], [193, 4], [194, 2], [195, 1]].forEach(function (q) { dfPut(H, x, q[0], [0x5a3a28, 0x7c5238, 0xa87650, 0xc8946a, 0xe0b084][q[1]], 0, q[0] === 193 ? -0.85 : 0, q[0] > 190 ? 110 : 112, OBJ); }); } [316, 340, 366].forEach(function (x) { for (let y = 182; y <= 212; y++) dfPut(H, x, y, MT[y > 195 ? 1 : 2], 0.2, 0, 111, OBJ); });
+      [302, 411].forEach(function (x0) { for (let y = 144; y <= 212; y++) for (let x = 0; x < 4; x++) dfPut(H, x0 + x, y, MT[x === 0 ? 3 : x < 3 ? 2 : 0], x / 2 - 0.7, 0, 108, OBJ); tmBox(H, x0 - 1, 210, x0 + 4, 213, MT[1], 0, -0.2, 108, OBJ); });
+      for (let x = 294; x <= 423; x++) for (let r = 0; r < 10; r++) { const cv = Math.round(3 * Math.pow(Math.abs(x - 358) / 64, 2)); tmPut(H, x, 135 + r + cv, winter && r < 3 ? TM_SNOW[r < 2 ? 3 : 2] : r === 0 ? MT[3] : r < 4 ? 0x46705f : r === 4 ? 0x6a9a84 : r < 8 ? MT[1] : MT[0], (x - 358) / 200, r < 4 ? -0.75 : 0.35, 106, OBJ); }
+      for (let x = 312; x <= 404; x++) { dfPut(H, x, RN.STRIP - 1, 0xf4fbff, 0, 0, 105, OBJ | UNL | DF.EMIS); if (x > 316 && x < 400) dfPut(H, x, RN.STRIP, 0xd4ecf8, 0, 0, 105, OBJ | UNL | DF.EMIS); }
+      // Ô dựng ở góc
+      tmLine(H, 376, 212, 379, 190, 1, 0x8a6a4a, 0, 0, 109, OBJ); for (let y = 194; y <= 210; y++) { const w = (y - 192) * 0.13 + 0.6; for (let x = -w; x <= w; x++) dfPut(H, 378.6 - (y - 194) * 0.13 + x, y, x < 0 ? 0xd86a5a : 0xa84440, x * 0.4, 0, 108, OBJ); }
+
+      // Máy bán nước, thùng rác, cột trạm
+      for (let y = 154; y <= 212; y++) for (let x = 424; x <= 453; x++) dfPut(H, x, y, winter && y < 156 ? TM_SNOW[3] : y > 209 ? 0x2a2026 : x > 450 ? 0x8a2c2c : x < 426 ? 0xe26a5c : 0xc8443c, x > 450 ? 0.8 : x < 426 ? -0.6 : 0, y === 154 ? -0.8 : 0, 104, OBJ);
+      for (let y = 157; y <= 161; y++) for (let x = 427; x <= 448; x++) dfPut(H, x, y, (y === 159 && x > 429 && x < 442) || (x > 443 && x < 447 && y > 157 && y < 161) ? 0xd84a40 : 0xfbf4e8, 0, 0, 103, OBJ | (dark ? UNL | DF.EMIS : 0));
+      const CAN = [0x3b7dd8, 0xe8b13a, 0x45b36b, 0xe0603a, 0xa06ad8, 0xf0e8e0];
+      for (let y = 164; y <= 190; y++) for (let x = 427; x <= 448; x++) { const r = Math.floor((y - 164) / 9), ry = (y - 164) % 9, k = Math.floor((x - 427) / 4), cx = (x - 427) % 4; let c = dark ? 0xeaf6fa : 0xe4eef0; if (ry === 8) c = 0x9aa8b0; else if (ry > 1 && cx < 3 && k < 5) { const cc = CAN[(k + r * 2) % 6]; c = ry === 2 ? 0xd4dce0 : cx === 0 ? dfMixHex(cc, 0xffffff, 0.4) : cx === 2 ? dfMixHex(cc, 0x201828, 0.22) : cc; } else if (ry === 0 && cx === 1 && k < 5) c = (k + r) % 4 ? 0x58c890 : 0xe05048; dfPut(H, x, y, c, 0, 0, 103, OBJ | UNL | DF.EMIS); }
+      tmBox(H, 443, 194, 447, 199, 0x7c828c, 0, 0, 103, OBJ); tmBox(H, 445, 195, 445, 197, 0x26262e, 0, 0, 102, OBJ); tmBox(H, 428, 200, 440, 206, 0x1c1c24, 0, 0, 103, OBJ); tmBox(H, 428, 199, 440, 199, 0x8a2c2c, 0, 0.5, 103, OBJ);
+      for (let y = 196; y <= 212; y++) for (let x = 456; x <= 464; x++) dfPut(H, x, y, y < 198 ? 0x86b0a0 : x === 460 ? 0x2f4a42 : 0x44685c, (x - 460) / 6, y < 198 ? -0.7 : 0, 104, OBJ);
+      for (let y = 148; y <= 212; y++) { dfPut(H, 471, y, MT[3], -0.5, 0, 104, OBJ); dfPut(H, 472, y, MT[1], 0.4, 0, 104, OBJ); }
+      for (let y = -9; y <= 9; y++) for (let x = -9; x <= 8; x++) { const d = Math.hypot(x, y); if (d > 9.2) continue; const bus = x > -6 && x < 6 && y > -5 && y < 4, wd = bus && y > -4 && y < 0 && x % 3 !== 0, wh = (x === -3 || x === 3) && y === 4; tmPut(H, 471 + x, 139 + y, d > 7.6 ? 0xf6f2ea : wd ? 0x2f66b0 : bus ? 0xf6f2ea : wh ? 0xf6f2ea : 0x2f66b0, x / 20, 0, 103, OBJ); }
+      tmBox(H, 466, 160, 477, 174, 0xf2ecdf, 0, 0, 103, OBJ); [163, 166, 169, 172].forEach(function (y, k) { tmBox(H, 468, y, 475 - k % 2 * 2, y, k ? 0x8a8c96 : 0xd84a40, 0, 0, 102, OBJ); });
+      dfOutline(H, dark ? 0x10121e : 0x242430, 117, HB); dfMerge(L, H, HB);
+
+      dfBakeAO(L, dark ? 0.45 : 0.36, { x0: 190, y0: 104, x1: 479, y1: 226 });
       const LB = dfBakeLight(L, dark
-        ? { lx: -0.3, ly: -0.95, amb: [0.13, 0.15, 0.24], key: [0.12, 0.14, 0.24], clamp: 0.98 }
-        : { lx: -0.28, ly: -0.96, amb: [0.5, 0.53, 0.58], key: [0.55, 0.57, 0.62], clamp: 1.0 });
-
-      const catCol = function (c) { return dark ? dfMixHex(c, 0x2a2440, 0.35) : c; };
-      D.cat = dfAscii(RAIN_CAT, { O: 0x3a2418, c: catCol(0xd98a3d), b: catCol(0xf2d2a0), E: dark ? 0xd8f27a : 0x4a6a2a, n: catCol(0xe58f8f) });
-      D.catBody = catCol(0xd98a3d);
-      D.car = dfMakeCar(dark);
-      D.rain = [];
-      for (let i = 0; i < 170; i++) {
-        const xr = hash01(i, 1, 51) * 520 - 20, r = hash01(i, 2, 51);
-        let gy = r < 0.6 ? 230 + Math.floor(hash01(i, 3, 51) * 38) : 213 + Math.floor(hash01(i, 3, 51) * 11);
-        const xRoof = xr + 145 * -0.22;
-        if (xRoof >= 282 && xRoof <= 407) gy = 145;
-        D.rain.push({ x: xr, gy: gy, v: 230 + hash01(i, 4, 51) * 90, len: 4 + Math.floor(hash01(i, 5, 51) * 3), ph: hash01(i, 6, 51) });
-      }
+        ? { lx: -0.3, ly: -0.95, amb: [0.13, 0.155, 0.27], key: [0.15, 0.19, 0.32], clamp: 0.98 }
+        : { lx: -0.3, ly: -0.92, amb: [0.44, 0.47, 0.54], key: winter ? [0.62, 0.64, 0.68] : [0.5, 0.52, 0.56], clamp: 1.0 });
+      D.leaf = winter ? [] : pxLeafList(L, 140, 90, 190);
+      D.road = pxWaterList(L, 230, 269); D.walk = pxWaterList(L, FL, 225); D.pud = Int32Array.from(pud);
+      const cat = function (c, k, rows) { const m = function (v) { return dark ? dfMixHex(v, 0x2a2440, 0.26) : v; }; return dfAscii(rows, { O: k === 3 ? 0x17141f : 0x33232a, c: m(c[0]), b: m(c[1]), E: dark ? 0xd8f27a : k === 3 ? 0xe8d060 : 0x4a6a2a, n: 0xe58f8f }); };
+      D.cats = RN_CATS.map(function (c, k) { return cat(c, k, k === 2 || k === 4 ? RN_LOAF : RN_CAT); }); D.catC = RN_CATS.map(function (c) { return dark ? dfMixHex(c[0], 0x2a2440, 0.26) : c[0]; });
+      D.bus = rnBus(dark);
+      const tr = dfSprite(150, 13); for (let c = 0; c < 3; c++) for (let y = 0; y < 13; y++) for (let x = 0; x < 48; x++) { const X = c * 50 + x; if (y === 0 && (x < 2 || x > 45)) continue; const w = y > 2 && y < 7 && x % 8 > 1 && x > 1 && x < 46; dfSp(tr, X, y, hz(w ? 0.05 : 0.16)(w ? (dark ? 0xffdc98 : 0xf2e4c0) : y === 9 ? 0xd86048 : y > 10 ? (dark ? 0x141a34 : 0x5a6272) : dark ? 0x56628a : 0xdcdfe2)); } D.train = tr;
+      D.rain = []; if (!winter) for (let i = 0; i < 210; i++) { const near = i % 4 === 0, xr = hash01(i, 1, 51) * 560 - 10, r = hash01(i, 2, 51); let gy = r < 0.62 ? 231 + Math.floor(hash01(i, 3, 51) * 38) : FL + Math.floor(hash01(i, 3, 51) * 12); const xe = xr - 138 * 0.2; if (xe >= 294 && xe <= 423 && r < 0.95) gy = 136; D.rain.push({ x: xr, gy: gy, v: near ? 330 : 240 + hash01(i, 4, 51) * 50, len: near ? 8 : 4 + (i % 3), ph: hash01(i, 6, 51), a: near ? 0.5 : 0.3 }); }
       return { layers: [LB], D: D, dark: dark };
     },
-    frame: function (B, t, focusActive) {
-      const D = B.D, dark = B.dark;
-      const boost = focusActive ? 1.18 : 1.0;
+
+    frame: function (B, t, focusActive, habitDone) {
+      const D = B.D, dark = B.dark, S = D.S, winter = D.season === "winter", FL = RN.FLOOR, boost = focusActive ? 1.2 : 1, calm = focusActive ? 0.55 : 1, n = Math.min(5, habitDone || 0), lx = RN.LAMP[0], ly = RN.LAMP[1], neonOn = hash01(Math.floor(t * 9), 1, 55) > 0.04;
+      // Xe buýt: vào trạm từ trái, dừng, rồi chạy tiếp (chu kỳ 44s)
+      const bu = dfCyc(t, 44, 0.12) * 44; let bx = null, moving = true;
+      if (bu < 5) { const e = 1 - Math.pow(1 - bu / 5, 2.2); bx = lerp(-130, 150, e); moving = bu < 4.4; } else if (bu < 11) { bx = 150; moving = false; } else if (bu < 16) bx = 150 + Math.pow((bu - 11) / 5, 2) * 350;
       dfCompose(B.layers[0], 0);
-      if (dark) {
-        dfLight(213, 108, 100, [1, 0.82, 0.55], 1.6 * boost);
-        dfLight(423, 178, 58, [0.72, 0.9, 1.0], 1.15 * boost);
-        dfLight(385, 180, 52, [1, 0.75, 0.48], 0.9 * boost);
-        dfLight(345, 156, 40, [0.95, 0.95, 1], 0.45 * boost);
-      } else {
-        dfLight(213, 108, 60, [1, 0.88, 0.66], 0.4 * boost);
-        dfLight(423, 178, 40, [0.8, 0.92, 1], 0.45 * boost);
-        dfLight(385, 180, 36, [1, 0.82, 0.6], 0.35 * boost);
-      }
+      const k0 = dark ? 1 : 0.36;
+      dfLight(lx, ly + 6, dark ? 118 : 70, [1, 0.82, 0.52], 1.5 * k0 * boost); dfLight(358, 152, 74, [0.86, 0.95, 1], 1.0 * k0 * boost); dfLight(438, 178, 60, [0.72, 0.92, 1], 1.0 * k0 * boost); dfLight(396, 184, 44, [1, 0.8, 0.62], 0.6 * k0 * boost); dfLight(280, 196, 52, [1, 0.72, 0.4], 1.0 * k0 * boost); dfLight(356, 206, 50, [1, 0.74, 0.44], 0.7 * k0 * boost);
+      if (dark && neonOn) dfLight(409, 104, 34, [1, 0.5, 0.42], 0.8);
       dfResolve();
-      if (dark) {
-        const st = Math.floor(t / 2.5);
-        for (let k = 0; k < D.wins.length; k++) if (hash01(k, st, 53) < 0.08) dfRect(D.wins[k].x, D.wins[k].y, 2, 2, D.wins[k].c);
+      if (dark) { const st = Math.floor(t / 2.5); for (let k = 0; k < D.wins.length; k++) if (hash01(k, st, 53) < 0.12) { const i = D.wins[k][0], c = dfToABGR(D.wins[k][1]); for (let j = 0; j < 2; j++) { dfOut32[i + j] = c; dfOut32[i + j + VIRTUAL_W] = c; } } }
+      if (D.beac && Math.sin(t * 2) > 0.2) for (let k = 0; k < D.beac.length; k++) tmAddSky(D.beac[k][0], D.beac[k][1], 0xff5a4a, dark ? 0.9 : 0.4);
+      const tu = dfCyc(t, 27, 0.55); if (tu < 0.42) dfBlit(D.train, 330 - (tu / 0.42) * 520, 158, { mask: function (i) { return dfBG.z[i] >= 217; } });
+      for (let b = 0; b < 2; b++) { const cy = 166 + b * 20; for (let x = 0; x < 300; x++) { const q = x + t * (b ? -2.2 : 3) * calm, d = Math.sin(q * 0.019 + b * 2) + 0.6 * Math.sin(q * 0.047 + b); if (d < 0.3) continue; const hh = Math.round(2 + d * 4); for (let y = cy - hh; y <= cy + 2; y++) { const i = y * VIRTUAL_W + x; if (dfBG.z[i] > (b ? 180 : 218) && !(dfBG.fl[i] & DF.SKY)) dfBlendI(i, dark ? S.hazeN : S.hazeD, y === cy - hh ? 0.2 : 0.42); } } }
+      pxRustle(D.leaf, t, calm, S.leaf[dark ? 2 : 4], dark ? 0.35 : 0.6);
+      if (neonOn) for (let k = 0; k < D.neon.length; k++) { const q = D.neon[k]; dfPx(q[0], q[1], dark ? q[2] : dfMixHex(q[2], 0x8a8088, 0.25)); } if (dark && neonOn) { dfGlow(409, 97, 13, 0xff7050, 0.16); dfGlow(409, 107, 10, 0x40d0c0, 0.12); }
+
+      // Nón đèn đường: chỉ sáng trong khối hơi ẩm
+      for (let y = ly + 2; y <= FL; y++) { const hw = 8 + (y - ly) * 0.27, a = (dark ? 0.15 : 0.035) * boost * (1 - (y - ly) / 165); for (let x = Math.ceil(lx - hw); x <= lx + hw; x++) dfAdd(x, y, 0xffe2a4, a * (Math.abs(x - lx) < hw * 0.55 ? 1 : 0.5)); }
+      dfGlow(lx, ly + 1, 12, 0xffe8b0, dark ? 0.32 * boost : 0.14);
+      if (dark) { dfGlow(438, 177, 17, 0xbfe4ff, 0.1 * boost); dfGlow(396, 178, 14, 0xffc8a0, 0.08 * boost); }
+
+      // Mèo trú mưa: một con cam luôn ở đó, mỗi habit thêm một con
+      const seat = [[322, 180], [345, 180], [348, 205], [308, 200], [324, 205], [360, 180]];
+      const cats = function () { for (let k = 0; k <= n; k++) {
+        const s = D.cats[k], x = seat[k][0], y = seat[k][1], loaf = s.h < 10, c = D.catC[k];
+        if (!loaf) { const sw = Math.sin(t * 1.3 + k * 2); for (let j = 0; j < 8; j++) { const tx = x + 11 + Math.round(j * 0.6 + sw * j * 0.2), ty = y + 11 - j; dfPx(tx + 1, ty, 0x33232a); dfPx(tx - 1, ty, 0x33232a); dfPx(tx, ty, c); } }
+        dfBlit(s, x, y);
+        if (dfCyc(t, 4.1 + k * 0.7, k * 0.23) < 0.04) { if (loaf) { dfPx(x + 3, y + 3, c); dfPx(x + 6, y + 3, c); } else { dfPx(x + 3, y + 4, c); dfPx(x + 7, y + 4, c); } }
+      } }; cats();
+      if (focusActive) { for (let y = 188; y < 193; y++) for (let x = 333; x < 337; x++) dfPx(x, y, y === 188 ? 0xe8e4dc : x === 333 ? 0xf08a5a : 0xc8583c); for (let k = 0; k < 6; k++) { const u = dfCyc(t, 3.8, k / 6); dfBlend(335 + Math.sin(u * 6 + k) * 2, 187 - u * 16, 0xf6f2ea, (1 - u) * 0.6); } }
+
+      // Mặt đường ướt + vũng nước
+      pxMirror(D.walk, t, { line: FL, stretch: 1.6, amp0: 0.3, amp1: 0.03, a: winter ? 0.12 : 0.24, fall: 0.004 });
+      pxMirror(D.road, t, { line: FL, stretch: 1.75, amp0: 0.9, amp1: 0.03, a: winter ? 0.3 : dark ? 0.62 : 0.46, fall: 0.0052 });
+      pxMirror(D.pud, t, { line: FL, stretch: 1.75, amp0: 0.5, amp1: 0.012, a: 0.62, fall: 0.003 });
+      if (dark) { const st = Math.floor(t * 8), cs = [[lx, 0xffd690, 5], [438, 0xbfe4ff, 4], [358, 0xd4ecff, 3], [280, 0xffb878, 4]]; for (let ci = 0; ci < 4; ci++) { const s = cs[ci]; for (let y = 230; y < 268; y++) { if (hash01(y, st, s[0]) < 0.32) continue; const hw = Math.max(1, Math.round(s[2] * (1 - (y - 230) / 46))), jx = Math.round((hash01(y, st, 3) - 0.5) * 3); for (let dx = -hw; dx <= hw; dx++) tmBlendWater(s[0] + jx + dx, y, s[1], 0.26 * (1 - (y - 230) / 42)); } } }
+
+      if (bx !== null) {
+        const X = Math.round(bx), Y = 208 + (moving && Math.sin(t * 17) > 0.7 ? 1 : 0), s = D.bus;
+        for (let y = 0; y < 20; y++) for (let x = 0; x < s.w; x++) { const c = s.p[(s.h - 3 - Math.floor(y * 1.5)) * s.w + x]; if (c !== -1) tmBlendWater(X + x + Math.round(Math.sin(t * 6 + y) * 0.7), Y + 43 + y, c, 0.46 - y * 0.02); }
+        for (let x = 4; x < 116; x++) { dfBlend(X + x, Y + 43, 0x0c0e18, 0.55); dfBlend(X + x, Y + 44, 0x0c0e18, 0.3); }
+        dfBlit(s, X, Y);
+        const wx = Math.floor(t * 14) % 2; if (moving) [24, 92].forEach(function (c) { dfPx(X + c + (wx ? 3 : 0), Y + 36 + (wx ? 0 : 3), 0x24242e); dfPx(X + c - (wx ? 3 : 0), Y + 36 - (wx ? 0 : 3), 0x24242e); });
+        if (dark) { for (let d = 1; d < 74; d++) { const hw = 1 + d * 0.16; for (let y = Math.round(28 + d * 0.12 - hw); y <= 28 + d * 0.12 + hw; y++) dfAdd(X + 120 + d, Y + y, 0xfff0c8, 0.17 * (1 - d / 74)); } dfGlow(X + 119, Y + 28, 6, 0xfff0c0, 0.5); dfGlow(X + 1, Y + 28, moving ? 4 : 7, 0xff5040, moving ? 0.35 : 0.6); }
+        if (moving && !winter) for (let k = 0; k < 16; k++) { const h = Math.floor(t * 18); dfBlend(X + (k % 2 ? 14 : 82) - hash01(k, h, 9) * 12, Y + 43 - hash01(k, h, 10) * 6, dark ? 0x9fb2d8 : 0xf0f5f8, 0.7); }
       }
-      const ra = dark ? 0.42 : 0.3;
-      for (let y = 213; y < VIRTUAL_H; y++) {
-        const sy = 424 - y; if (sy < 100) continue;
-        const road = y >= 229, a = road ? ra * (1 - ((y - 229) / 41) * 0.5) : ra * 0.55;
-        const j = Math.round(Math.sin(y * 0.8 + t * 3) * (road ? 1 : 0.6));
-        for (let x = 150; x < VIRTUAL_W; x++) {
-          const i = y * VIRTUAL_W + x; if (!dfWaterOnly(i)) continue;
-          const sx = clamp(x + j, 0, VIRTUAL_W - 1), si = sy * VIRTUAL_W + sx;
-          if (!(dfBG.fl[si] & DF.OBJ)) continue;
-          const sc = dfOut32[si];
-          dfBlendI(i, ((sc & 255) << 16) | (sc & 0xff00) | ((sc >>> 16) & 255), dfBG.col[i] === 0x5d6674 ? Math.min(0.6, a * 1.6) : a);
-        }
-      }
-      if (dark) {
-        const st = Math.floor(t * 8);
-        const cols = [[213, 0xffd690, 4], [423, 0xbfe4ff, 3], [385, 0xffb878, 3]];
-        for (let ci = 0; ci < cols.length; ci++) {
-          const s = cols[ci];
-          for (let y = 230; y < 266; y++) {
-            if (hash01(y, st, s[0]) < 0.3) continue;
-            const hw = Math.max(1, Math.round(s[2] * (1 - (y - 230) / 40))), jx = Math.round((hash01(y, st, 3) - 0.5) * 2);
-            for (let dx = -hw; dx <= hw; dx++) dfAdd(s[0] + jx + dx, y, s[1], 0.22 * (1 - (y - 230) / 40));
-          }
-        }
-      }
-      for (let y = 108; y <= 211; y++) {
-        const hw = 3 + (y - 107) * 0.26;
-        for (let x = Math.floor(213 - hw); x <= Math.ceil(213 + hw); x++) {
-          const d = Math.abs(x - 213) / hw;
-          if (d < 1) dfAdd(x, y, 0xffe6b0, (dark ? 0.13 : 0.04) * boost * (d < 0.55 ? 1 : 0.5) * (1 - (y - 107) / 150));
-        }
-      }
-      dfGlow(213, 107, 9, 0xfff0c0, dark ? 0.4 * boost : 0.18);
-      if (dark) { dfGlow(423, 176, 14, 0xbfe4ff, 0.12 * boost); dfGlow(385, 180, 12, 0xffc890, 0.12 * boost); }
-      const cu = dfCyc(t, 17);
-      if (cu < 0.4) {
-        const p = cu / 0.4, x = Math.round(500 - p * 580), y = 233;
-        if (dark) {
-          for (let d = 1; d < 70; d++) {
-            const hw = 1 + d * 0.22;
-            for (let yy = Math.round(241 - hw * 0.5); yy <= Math.round(241 + hw * 0.6); yy++) {
-              dfAdd(x - d, yy, 0xfff0c0, 0.16 * (1 - d / 70) * (Math.abs(yy - 241) < hw * 0.3 ? 1 : 0.5));
-            }
-          }
-        }
-        dfBlit(D.car, x, y);
-        for (let k = 0; k < 7; k++) for (let xx = 0; xx < D.car.w; xx++) {
-          const c = D.car.p[(16 - k) * D.car.w + xx]; if (c === -1) continue;
-          const X = x + xx, Y = 250 + k;
-          if (dfInb(X, Y) && dfWaterOnly(Y * VIRTUAL_W + X)) dfBlendI(Y * VIRTUAL_W + X, c, 0.28 * (1 - k / 8));
-        }
-        for (let k = 0; k < 10; k++) {
-          const sx = x + 38 + Math.floor(hash01(k, Math.floor(t * 20), 9) * 10);
-          const sy = 246 - Math.floor(hash01(k, Math.floor(t * 20), 10) * 6);
-          dfBlend(sx, sy, dark ? 0x8fa3c8 : 0xe8eef2, 0.7);
-        }
-        if (dark) { dfGlow(x + 2, 241, 4, 0xfff3c0, 0.5); dfGlow(x + 42, 241, 3, 0xff6050, 0.4); }
-      }
-      const cxp = 324, cyp = 176;
-      dfBlit(D.cat, cxp, cyp);
-      if (dfCyc(t, 4.3) < 0.04) { dfPx(cxp + 3, cyp + 4, D.catBody); dfPx(cxp + 7, cyp + 4, D.catBody); }
-      const sw = Math.sin(t * 1.4), tail = [];
-      for (let s = 0; s < 8; s++) tail.push([cxp + 12 + Math.round(s * 0.6 + sw * s * 0.18), cyp + 11 - s + Math.round(Math.max(0, s - 5) * 0.4)]);
-      const n4 = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-      for (let ti = 0; ti < tail.length; ti++) for (let oi = 0; oi < 4; oi++) dfPx(tail[ti][0] + n4[oi][0], tail[ti][1] + n4[oi][1], 0x3a2418);
-      for (let ti = 0; ti < tail.length; ti++) dfPx(tail[ti][0], tail[ti][1], D.catBody);
-      if (dark) { dfAdd(cxp + 3, cyp + 4, 0xd8f27a, 0.4); dfAdd(cxp + 7, cyp + 4, 0xd8f27a, 0.4); }
-      const drips = [292, 318, 347, 371, 398];
-      for (let k = 0; k < drips.length; k++) {
-        const dx0 = drips[k], u = dfCyc(t, 1.4 + k * 0.27, k * 0.31), y = Math.round(152 + u * u * 60);
-        if (y < 211) { dfPx(dx0, y, dark ? 0x9fb2d6 : 0xe9f0f4); dfPx(dx0, y + 1, dark ? 0x7f92b8 : 0xd2dde4); }
-        else { dfBlend(dx0 - 1, 211, 0xe9f0f4, 0.6); dfBlend(dx0 + 1, 211, 0xe9f0f4, 0.6); }
-      }
-      for (let k = 0; k < 14; k++) {
-        const f = t / 1.3 + k / 14, id = Math.floor(f), u = dfFract(f), puddle = k < 3;
-        const rx0 = puddle ? 226 + hash01(k, id, 61) * 26 : 150 + hash01(k, id, 61) * 330;
-        const ry0 = puddle ? 219 : 232 + hash01(k, id, 62) * 34;
-        const r = 1 + u * 5, a = (1 - u) * 0.5;
-        for (let q = 0; q < 20; q++) {
-          const an = (q / 20) * Math.PI * 2, X = Math.round(rx0 + Math.cos(an) * r), Y = Math.round(ry0 + Math.sin(an) * r * 0.35);
-          if (dfInb(X, Y) && dfWaterOnly(Y * VIRTUAL_W + X)) dfBlendI(Y * VIRTUAL_W + X, dark ? 0x7084b0 : 0xdfe6ec, a);
+
+      const rc = dark ? 0xa8bae0 : 0xf6fafc;
+      if (!winter) {
+        for (let k = 0; k < 6; k++) { const x = [297, 320, 343, 371, 396, 420][k], u = dfCyc(t, 1.4 + k * 0.23, k * 0.31), y = Math.round(147 + u * u * 66); if (y < 212) { dfBlend(x, y, rc, 0.9); dfBlend(x, y + 1, rc, 0.6); } else { dfBlend(x - 1, 212, rc, 0.6); dfBlend(x + 1, 212, rc, 0.6); } }
+        for (let k = 0; k < 24; k++) { const f = t / 1.2 * (0.7 + 0.3 * calm) + k / 24 * 7, id = Math.floor(f), u = dfFract(f), rx = hash01(k, id, 61) * VIRTUAL_W, ry = k % 5 ? 232 + hash01(k, id, 62) * 34 : 219, r = 1 + u * (k % 5 ? 6 : 4), a = (1 - u) * (dark ? 0.42 : 0.55); for (let q = 0; q < 22; q++) { const an = q / 22 * 6.283; tmBlendWater(rx + Math.cos(an) * r, ry + Math.sin(an) * r * 0.34, rc, a); } }
+        const cnt = Math.floor(D.rain.length * (focusActive ? 0.62 : 1));
+        for (let di = 0; di < cnt; di++) {
+          const d = D.rain[di], span = d.gy + 26, u = dfFract(d.ph + t * d.v / span), y = u * span - 26;
+          if (u > 0.955) { const X = d.x - d.gy * 0.2; dfBlend(X - 1, d.gy - 1, rc, 0.6); dfBlend(X + 2, d.gy - 1, rc, 0.6); dfBlend(X, d.gy, rc, 0.4); if (u > 0.98) dfBlend(X + 1, d.gy - 2, rc, 0.4); continue; }
+          for (let k = 0; k < d.len; k++) { const Y = Math.round(y) - k, X = Math.round(d.x - Y * 0.2); if (Y < 0) break; const cone = dark && Y > ly && Math.abs(X - lx) < 8 + (Y - ly) * 0.27; dfBlend(X, Y, cone ? 0xffeec0 : rc, (cone ? 0.8 : d.a) * (1 - k / (d.len + 2))); }
         }
       }
-      const rc = dark ? 0x9fb2d6 : 0xf4f8fa;
-      for (let di = 0; di < D.rain.length; di++) {
-        const d = D.rain[di];
-        const span = d.gy + 24, u = dfFract(d.ph + (t * d.v) / span), y = u * span - 24;
-        if (u > 0.965) {
-          const X = Math.round(d.x + d.gy * -0.22);
-          dfBlend(X - 1, d.gy - 1, rc, 0.7); dfBlend(X + 1, d.gy - 1, rc, 0.7); dfBlend(X, d.gy, rc, 0.5);
-          continue;
-        }
-        for (let k = 0; k < d.len; k++) {
-          const Y = Math.round(y) - k; if (Y < 0 || Y >= VIRTUAL_H) continue;
-          let X = Math.round(d.x + Y * -0.22); X = ((X % VIRTUAL_W) + VIRTUAL_W) % VIRTUAL_W;
-          const inCone = dark && Y > 108 && Math.abs(X - 213) < 3 + (Y - 107) * 0.26;
-          dfBlend(X, Y, inCone ? 0xfff0c8 : rc, (inCone ? 0.85 : 0.5) * (1 - k / (d.len + 1)));
-        }
-      }
+      if (D.season !== "summer") pxWeather(D, t, calm, dark, {});
     }
   };
 
   // --- SCENE 4: FLOATING ISLAND OBSERVATORY (Đảo Nổi Thiên Văn) ---
+  // Layer 0: trời + hành tinh; layer 1: đảo chính (nhấp nhô nguyên khối); biển mây trôi vẽ theo frame, đè lên chân đảo.
+  const IS = { OX: 398, OY: 158, TREE: 296, LAN: [321, 138], WIN: [363, 141], PL: [92, 70] };
+  const IS_SEASON = {
+    spring: { day: [0x93ace4, 0xb0bcea, 0xcfc8ea, 0xe8d0e4, 0xf8dad8, 0xfee9d4], night: [0x070a20, 0x0e1234, 0x181a48, 0x262459, 0x383066, 0x4c3c70], grass: [0x2f5a40, 0x427a48, 0x64a052, 0x92c666, 0xc6e48a], fl: [0xf2a0bf, 0xffd6e4, 0xf7e27a] },
+    summer: { day: [0x5f9fe8, 0x82b8f0, 0xaacef4, 0xcfe2f5, 0xeaf0f2, 0xfbf3e0], night: [0x040a22, 0x08143a, 0x0f2050, 0x1a2c62, 0x2a3a70, 0x3c4a7c], grass: [0x24543c, 0x347646, 0x529c4e, 0x80c05c, 0xb2de76], fl: [0x8a78d8, 0xffffff, 0xf6d65a] },
+    autumn: { day: [0x979ed2, 0xb5abd6, 0xd6bace, 0xefc7ba, 0xfad6b0, 0xfee6ba], night: [0x0a0822, 0x150f34, 0x231846, 0x352256, 0x4a2e60, 0x603c64], grass: [0x54452e, 0x7a6438, 0xa48646, 0xcaaa5c, 0xe8d08a], fl: [0xd8643a, 0xf0a04a, 0xf6d27a] },
+    winter: { day: [0x9fb2d4, 0xb4c4e0, 0xcad5ea, 0xdde4f0, 0xecebf2, 0xf8efe8], night: [0x060e20, 0x0c1a34, 0x152a48, 0x203c5c, 0x30506e, 0x44647e], grass: [0x8fa4be, 0xb4c6da, 0xd6e2ee, 0xf0f6fb, 0xffffff], fl: [0xf0f6fb, 0xd6e2ee, 0xc93a42] }
+  };
+  const IS_STARS = [[176, 88], [203, 66], [236, 74], [262, 48], [300, 40], [282, 82]]; // habit nối dần từng đoạn
   function isTop(x) {
-    let t = 148 + Math.round(1.5 * Math.sin(x * 0.09) + 1 * Math.sin(x * 0.23 + 0.4));
-    if (x < 272) t += Math.round((272 - x) * 0.55);
-    if (x > 430) t += Math.round((x - 430) * 0.55);
+    let t = 158 + Math.round(1.3 * Math.sin(x * 0.09) + 0.8 * Math.sin(x * 0.23 + 0.4));
+    if (x > 344 && x < 436) t = 158;
+    if (x < 276) t += Math.round(Math.pow((276 - x) / 18, 1.6) * 6);
+    if (x > 446) t += Math.round(Math.pow((x - 446) / 18, 1.5) * 5);
     return t;
   }
-  function isBot(x) {
-    const tt = Math.abs(x - 350) / 90;
-    const j = Math.round(3 * Math.sin(x * 0.27) + 2 * Math.sin(x * 0.61 + 1.7) + hash01(x >> 2, 5, 9) * 3);
-    return Math.round(isTop(x) + 4 + (1 - Math.pow(tt, 1.5)) * 70 + j * (1 - tt * 0.5));
+  function isBot(x) { // ba khối nhũ đá, khối giữa sâu nhất
+    const lobe = function (c, w, d) { const u = Math.abs(x - c) / w; return u < 1 ? d * Math.pow(1 - u, 0.72) : 0; };
+    return Math.round(isTop(x) + 5 + Math.max(lobe(378, 74, 78), lobe(304, 46, 46), lobe(440, 28, 42)) + 2.4 * Math.sin(x * 0.45) + hash01(x >> 2, 5, 9) * 4);
   }
-  function isCloudTop(x) {
-    let top = 240;
-    for (let k = -1; k <= 16; k++) {
-      const cx = k * 34 + ((k & 1) ? 10 : 0);
-      const r = 20 + (k % 3) * 5;
-      const dx = x - cx;
-      if (Math.abs(dx) < r) {
-        const y = Math.round(244 - Math.sqrt(r * r - dx * dx) * 0.62);
-        if (y < top) top = y;
-      }
-    }
-    return top;
-  }
-  function dfMakeIslet(w, h, seed, dark) {
-    const s = dfSprite(w, h), cx = (w - 1) / 2;
+  // Đảo con ở xa: đất, đá, và một vật nhỏ trên lưng
+  function isIslet(w, h, up, seed, C, S, kind, winter, dark) {
+    const s = dfSprite(w, h + up), cx = (w - 1) / 2, P = function (x, y, c) { dfSp(s, x, y + up, C(c)); };
     for (let y = 0; y < h; y++) {
-      const v = Math.max(0, (y - 2) / Math.max(1, h - 2));
-      const hw = y < 2 ? w / 2 - 1 : (w / 2 - 1) * (1 - Math.pow(v, 1.45)) + Math.sin(y * 1.4 + seed) * 1.3;
-      const shift = Math.sin(v * 3.1 + seed) * 1.2;
-      for (let x = 0; x < w; x++) {
-        if (Math.abs(x - cx - shift) > hw) continue;
-        let c;
-        if (y === 0) c = dark ? 0x3f6a5a : 0x84bd62;
-        else if (y === 1) c = dark ? 0x2e5244 : 0x5a9a52;
-        else if (y === 2) c = dark ? 0x3a3446 : 0x6e5a5e;
-        else c = x < cx + shift - hw * 0.25 ? (dark ? 0x4d4460 : 0xa68f86) : x > cx + shift + hw * 0.30 ? (dark ? 0x2a2436 : 0x54424c) : (dark ? 0x3b334c : 0x8a7470);
-        dfSp(s, x, y, c);
-      }
+      const v = y / h, hw = (w / 2 - 0.6) * (y < 2 ? 1 : 1 - Math.pow(v, 1.3)) + 1.1 * Math.sin(y * 1.3 + seed), sf = Math.sin(v * 3 + seed) * w * 0.05;
+      for (let x = 0; x < w; x++) { const u = (x - cx - sf) / Math.max(1, hw); if (Math.abs(u) > 1) continue; P(x, y, y === 0 ? S.grass[4] : y === 1 ? S.grass[3] : y === 2 ? S.grass[1] : PX_ROCK[u < -0.25 ? 4 : u < 0.3 ? 3 : 2]); }
     }
-    const vx = Math.round(cx + (hash01(seed, 4, 7) - 0.5) * 3);
-    if (h >= 8) dfSp(s, vx, h - 1, dark ? 0x2a4a3a : 0x4e382c);
-    dfSpOutline(s, dark ? 0x120e1e : 0x2a1e28);
+    const ball = function (bx, by, r) { for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + 0.6) P(bx + x, by + y, S.leaf[winter ? (y < 0 ? 4 : 2) : x + y < -r * 0.4 ? 3 : x + y > r * 0.6 ? 1 : 2]); };
+    if (kind === 1) { P(cx, -1, 0x4a3430); P(cx, -2, 0x4a3430); P(cx, -3, 0x4a3430); ball(Math.round(cx), -6, Math.min(4, up - 7)); ball(Math.round(cx - w * 0.28), -2, 2); } else if (kind === 2) {
+      for (let y = 1; y < up - 6; y++) for (let x = -3; x <= 3; x++) P(cx + 3 + x, -y, x < 0 ? 0xe4dccc : 0xbcb0a0);
+      for (let y = 0; y < 6; y++) for (let x = -Math.round(4.6 - y * 0.8); x <= 4.6 - y * 0.8; x++) P(cx + 3 + x, -(up - 6) - y, winter ? 0xf0f6fb : x < 0 ? 0xb06a62 : 0x8a4a4a);
+      s.lamp = [Math.round(cx + 3), up - 5]; if (dark) { dfSp(s, cx + 3, up - 5, 0xffd890); dfSp(s, cx + 3, up - 4, 0xffc870); } else dfSp(s, cx + 3, up - 5, C(0x4a5068)); ball(Math.round(cx - w * 0.26), -2, 3);
+    } else { ball(Math.round(cx - 2), -2, 2); ball(Math.round(cx + 2), -1, 1); }
     return s;
   }
 
   DF_SCENES.island = {
-    bake: function (dark) {
-      const BGL = dfNewLayer(), D = { dark: dark };
-      dfSkyGrad(BGL, 0, 269, dark ? [0x060a1c, 0x0b1230, 0x141a40, 0x201d4a, 0x2a2252] : [0xa8b8e6, 0xc3c3e8, 0xe3cbe0, 0xf6d6d3, 0xfbe4cf], DF.SKY | DF.UNLIT, 250);
-      D.stars = [];
+    seasonal: true,
+    bake: function (dark, season) {
+      const S0 = IS_SEASON[season] || IS_SEASON.spring, winter = season === "winter", OBJ = DF.OBJ, UNL = DF.UNLIT;
+      const S = Object.assign({}, TM_SEASON[season] || TM_SEASON.spring, S0), sky = dark ? S.night : S.day, D = { dark: dark, season: season, S: S, crowns: [] };
+      const G = tmNewLayer();
+      pxSky(G, 252, sky); for (let y = 253; y < VIRTUAL_H; y++) tmFlat(G, y, 0, VIRTUAL_W - 1, sky[5], 250, DF.SKY | UNL);
       if (dark) {
-        for (let k = 0; k < 80; k++) {
-          const x = Math.floor(hash01(k, 1, 71) * VIRTUAL_W), y = Math.floor(hash01(k, 2, 71) * 210), b = hash01(k, 3, 71);
-          dfPut(BGL, x, y, b > 0.85 ? 0xffffff : 0x7f8cc0, 0, 0, 249, DF.SKY | DF.UNLIT);
-          if (b > 0.85) D.stars.push({ x: x, y: y, k: k });
+        // Dải Ngân Hà: các mảng mềm chéo khung hình, không rắc hạt
+        for (let y = 0, f = 0; y < 190; y++) for (let x = Math.max(0, Math.floor((176 - y - 40) / 0.42) & ~1), xe = Math.min(VIRTUAL_W, (176 - y + 40) / 0.42); x < xe; x++) {
+          const d = (y - 176 + x * 0.42) / 30; if (!(x & 1)) f = Math.exp(-d * d) * (0.62 + 0.3 * Math.sin(x * 0.043 + y * 0.03) + 0.24 * Math.sin(x * 0.017 - y * 0.071 + 2) - (Math.abs(d + 0.12 * Math.sin(x * 0.05)) < 0.16 ? 0.4 : 0));
+          const g = f + (dfBay(x, y) - 0.5) * 0.2, lv = g > 0.76 ? 0.13 : g > 0.52 ? 0.085 : g > 0.28 ? 0.045 : 0;
+          if (lv) { const i = y * VIRTUAL_W + x; G.col[i] = dfMixHex(G.col[i], f > 0.72 ? 0xd8c8f4 : 0x9c9cf0, lv); }
         }
+        pxStars(G, D, 150, 71, 214, 0xc4c8f8, [IS.PL[0], IS.PL[1], 34]);
+      } else D.stars = [];
+      // Hành tinh có vành đai: ban ngày chỉ còn bóng mờ lẫn vào trời
+      const px0 = IS.PL[0], py0 = IS.PL[1], R = 21, PC = [0x4a4a86, 0x6a64a6, 0x9484bc, 0xc4a4c4, 0xeccac0];
+      const planet = function (x, y, c) { const i = y * VIRTUAL_W + x; if (x < 0 || y < 0) return; G.col[i] = dark ? c : dfMixHex(G.col[i], dfMixHex(c, 0xffffff, 0.35), 0.4); G.fl[i] = DF.CLOUD | UNL; };
+      const ring = function (front) { for (let y = -12; y <= 12; y++) for (let x = -42; x <= 42; x++) { const yy = y + x * 0.2, d = Math.hypot(x / 40, yy / 9.5); if (d > 1 || d < 0.66 || (d > 0.82 && d < 0.86) || (yy > 0) !== front) continue; if (!front && Math.hypot(x, y) < R) continue; planet(px0 + x, py0 + y, d > 0.86 ? 0xa890c0 : x < 0 ? 0xf0d4c4 : 0xc8a8bc); } };
+      ring(false);
+      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+        if (Math.hypot(x, y) > R + 0.2) continue;
+        const l = (-x * 0.72 - y * 0.55) / R, band = Math.sin((y + x * 0.2) * 0.55 + 0.6 * Math.sin(x * 0.12)) * 0.22, k = l + band;
+        planet(px0 + x, py0 + y, PC[k > 0.5 ? 4 : k > 0.16 ? 3 : k > -0.2 ? 2 : k > -0.55 ? 1 : 0]);
       }
-      const CL = dark ? [0x56609a, 0x454f86, 0x363e6c, 0x2a3058] : [0xffffff, 0xf8eef2, 0xeadbe8, 0xd6c6dc];
-      for (let x = 0; x < VIRTUAL_W; x++) {
-        const top = isCloudTop(x), lp = ((x % 34) + 34) % 34;
-        for (let y = top; y < VIRTUAL_H; y++) {
-          const k = y - top;
-          let c = k < 2 ? CL[0] : k < 6 ? (lp < 14 ? CL[0] : CL[1]) : k < 14 ? CL[1] : k < 24 ? CL[2] : CL[3];
-          if (k >= 5 && k <= 6 && dfBay(x, y) < 0.5) c = CL[1];
-          if (k >= 13 && k <= 14 && dfBay(x, y) < 0.5) c = CL[2];
-          dfPut(BGL, x, y, c, 0, 0, 245, DF.CLOUD | DF.UNLIT);
-        }
-      }
-      const LB0 = dfBakeLight(BGL, { lx: 0, ly: -1, amb: [1, 1, 1], key: [0, 0, 0], clamp: 1 });
+      ring(true);
+      if (dark) for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++) if (Math.hypot(x, y) <= 5.2) G.col[(py0 - 34 + y) * VIRTUAL_W + px0 + 62 + x] = x + y < -2 ? 0xfdf4e4 : x + y < 3 ? 0xd8c8d4 : 0x9488b0;
+      const LB0 = dfBakeLight(G, { lx: 0, ly: -1, amb: [1, 1, 1], key: [0, 0, 0], clamp: 1, flat: true });
 
-      const I = dfNewLayer();
-      const RK = [0x3a2e3a, 0x54424c, 0x6e5a5e, 0x8a7470, 0xa68f86, 0xc2ab9c];
-      const im = function (x, y) { return x >= 262 && x <= 440 && y >= isTop(x) && y <= isBot(x); };
-      const R = dfNewLayer();
-      dfRockMass(R, im, { x0: 260, y0: 140, x1: 442, y1: 236 }, RK, 23, 120, { cell: [22, 12], body: 3, strata: 11, soilTop: isTop, soilDepth: 8, soil: [0x3a2a26, 0x543c32, 0x6e5040], fl: DF.OBJ });
-      for (let k = 0; k < 15; k++) {
-        const x = Math.round(274 + hash01(k, 1, 81) * 152), y0 = isBot(x) + 1;
-        const len = 5 + Math.floor(hash01(k, 2, 81) * 16 * (1 - Math.abs(x - 350) / 120));
-        for (let s = 0; s < len; s++) {
-          const xx = x + Math.round(Math.sin(s * 0.5 + k) * 0.8);
-          dfPut(R, xx, y0 + s, s % 4 === 3 ? 0x6e5040 : 0x4e382c, 0, 0, 122, DF.OBJ);
-          if (hash01(k, s, 82) > 0.82) dfPut(R, xx + (s % 2 ? 1 : -1), y0 + s, dark ? 0x2f6a4a : 0x5a9a52, 0, -0.3, 122, DF.OBJ);
+      // ---- Đảo chính ----
+      const I = tmNewLayer(), Q = tmNewLayer(), IB = { x0: 206, y0: 60, x1: 479, y1: 262 };
+      const segId = [], rowJ = [], wob = []; for (let k = 0; k < 40; k++) segId.push(hash01(k, 2, 23)); for (let y = 0; y < 250; y++) rowJ.push((hash01((y + 3) >> 3, 1, 27) - 0.5) * 6); for (let x = 0; x < VIRTUAL_W; x++) wob.push(Math.round(1.4 * Math.sin(x * 0.2)));
+      const seg = []; for (let k = 0; seg.length < 260; k++) { const h0 = hash01(k, 1, 23), w = h0 < 0.4 ? 6 + Math.floor(h0 * 12) : 12 + Math.floor(h0 * 14); for (let j = 0; j < w; j++) seg.push([k, j / w, j]); }
+      for (let x = 258; x <= 464; x++) {
+        const top = isTop(x), bot = isBot(x);
+        for (let y = top; y <= bot && y < 238; y++) {
+          const r = y - top, q = seg[clamp(Math.round(x - 250 + (x < 378 ? -1 : 1) * r * 0.16 + rowJ[y]), 0, 259)], id = segId[q[0]], hh = 13 + Math.floor(id * 12), ly = (y + Math.floor(id * 50) + wob[x]) % hh, blk = hash01(q[0], Math.floor((y + id * 50) / hh), 29), left = q[1] < 0.3 + blk * 0.35;
+          let c = PX_ROCK[(left ? 4 : 3) - (blk < 0.3 ? 1 : 0)], nx = left ? -0.62 : 0.56, ny = 0.12;
+          if (r < 9) { c = [0x3a2a28, 0x553c32, 0x6e5040][r < 3 ? 1 : hash01(x >> 2, y, 31) > 0.6 ? 2 : 1]; nx = 0; ny = 0.1; } else if (q[2] === 0 && blk > 0.2) { c = PX_ROCK[1]; nx = 0.3; } else if (ly === 0) { c = PX_ROCK[5]; ny = -0.7; nx *= 0.4; } else if (ly === hh - 1) { c = PX_ROCK[2]; ny = 0.6; }
+          const deep = (y - top) / 86; if (bot - y < 3) { c = PX_ROCK[1]; ny = 0.7; }
+          tmPut(Q, x, y, c, nx, ny + 0.3 * deep, 120, OBJ, clamp(deep * 0.7 - 0.05, 0, 0.6));
         }
       }
-      const CRY = dark ? [0x3fc8c0, 0x8ff6ea, 0xe6fffb] : [0x5fb8b0, 0x8fe0d4, 0xd6fff6];
-      D.crystals = [];
-      [318, 344, 371, 395].forEach(function (x, k) {
-        const y0 = isBot(x) - 4 - Math.floor(hash01(k, 1, 91) * 6);
-        D.crystals.push([x, y0 + 4]);
-        for (let sh = -1; sh <= 1; sh++) {
-          const hgt = 5 + Math.floor(hash01(k, sh + 2, 92) * 4) - Math.abs(sh) * 2, bx = x + sh * 3;
-          for (let s = 0; s < hgt; s++) {
-            const hw = Math.max(0, Math.round((1 - s / hgt) * 1.4));
-            for (let dx = -hw; dx <= hw; dx++) dfPut(R, bx + dx, y0 + s + Math.abs(sh), dx < 0 ? CRY[2] : dx > 0 ? CRY[0] : CRY[1], dx * 0.5, 0.3, 121, DF.OBJ | (dark ? DF.UNLIT | DF.EMIS : 0));
-          }
-        }
+      for (let k = 0; k < 17; k++) { // rễ và dây leo
+        const x = Math.round(268 + hash01(k, 1, 81) * 190), y0 = isBot(x) - 1, len = Math.min(236 - y0, 5 + Math.floor(hash01(k, 2, 81) * 15));
+        for (let s = 0; s < len; s++) { const xx = x + Math.round(Math.sin(s * 0.45 + k) * (0.6 + s * 0.08)); dfPut(Q, xx, y0 + s, s % 4 === 3 ? 0x6e5040 : 0x4e382c, -0.2, 0, 122, OBJ); if (s % 3 === 1 && k % 3) dfPut(Q, xx + (s % 2 ? 1 : -1), y0 + s, S.grass[1], 0, -0.2, 122, OBJ); }
+      }
+      const CRY = [0x2f9fa8, 0x5fd8d2, 0xb8fff4]; D.cry = [];
+      [[318, -14, -1], [352, -22, 1], [388, -16, -1], [418, -20, 1], [446, -12, 1]].forEach(function (c, k) {
+        const x0 = c[0], y0 = isBot(c[0]) + c[1] + 6; D.cry.push([x0, y0 + 4]);
+        for (let b = -2; b <= 2; b++) { const len = [5, 9, 13, 10, 6][b + 2] - (k % 2) * 2; for (let s = 0; s < len; s++) { const w = s > len - 3 ? 0 : s < 3 || s > len - 6 ? 1 : 2; for (let j = -w; j <= w; j++) dfPut(Q, x0 + b * 3.4 + b * s * 0.2 + j, y0 + s, CRY[j < 0 ? 2 : j > 0 ? 0 : 1], j * 0.6, 0.2, 116, dark ? OBJ | UNL | DF.EMIS : OBJ); } }
       });
-      dfGrassCap(R, 262, 440, isTop, [0x2e5a3e, 0x3f7a48, 0x5a9a52, 0x84bd62, 0xb0d87a], 13, 118, { droop: 3, flowers: 0.08, flowerCols: [0xf2a7c3, 0xf7e27a, 0xffffff], fl: DF.OBJ });
-      for (let x = 412; x <= 430; x++) for (let y = isTop(x); y <= isTop(x) + 2; y++) {
-        if (Math.hypot((x - 421) / 9.5, (y - isTop(x) - 1) / 2) <= 1.05) {
-          dfPut(R, x, y, y === isTop(x) ? (dark ? 0x5a7cc0 : 0xbfe6f2) : dark ? 0x2a4a80 : 0x7cc0d8, 0, -0.9, 117, DF.OBJ | DF.UNLIT);
-        }
+      for (let x = 258; x <= 464; x++) { // cỏ + mép rủ
+        const top = isTop(x), dr = hash01(x >> 1, 3, 33) > 0.6 ? 3 + Math.floor(hash01(x, 4, 33) * 5) : 0;
+        for (let r = -1; r < 5 + dr; r++) { const h = hash01((x + r * 3) >> 2, r, 35); if (r === -1 && h < 0.4) continue; tmPut(Q, x, top + r, S.grass[r < 1 ? 4 : r === 1 ? 3 : r < 4 ? 2 : r === 4 ? 1 : 0], 0, r < 4 ? -0.82 : 0.1, 118, OBJ); }
+        const h2 = hash01(x, 7, 33); if (h2 > 0.84 && (x < 340 || x > 436)) { const f = S.fl[x % 3]; dfPut(Q, x, top - 2, f, 0, -0.7, 117, OBJ); dfPut(Q, x + 1, top - 2, f, 0.2, -0.7, 117, OBJ); }
       }
-      dfOutline(R, 0x241a24, 123); dfMerge(I, R);
+      for (let x = 306; x < 396; x++) { const y = isTop(x) + 1; for (let r = 0; r < 2; r++) if ((x + r) % 9 > 1) dfPut(Q, x, y + r, winter ? 0xb8c6d8 : r ? 0xa89c8c : 0xd8ccb8, 0, -0.8, 117, OBJ); } // lối đá
+      for (let x = 442; x <= 463; x++) for (let r = 0; r < 3; r++) dfPut(Q, x, isTop(x) + r, dark ? [0x7f9ad8, 0x4a68a8, 0x34508c][r] : [0xe8fbff, 0x9fdcec, 0x74bcd6][r], 0, -0.9, 115, OBJ | UNL);
+      dfOutline(Q, dark ? 0x151230 : 0x2e2438, 123, IB); dfMerge(I, Q, IB);
 
-      // Tree with lantern branch
-      const Tt = dfNewLayer(), BK = [0x2f2224, 0x4a3430, 0x664a3e];
-      for (let y = 112; y <= 148; y++) {
-        const hw = y > 140 ? 3 : 2;
-        for (let xx = -hw; xx <= hw; xx++) dfPut(Tt, 292 + xx, y, BK[xx < 0 ? 2 : xx > 0 ? 0 : 1], xx * 0.45, 0, 116, DF.OBJ);
-      }
-      for (let s = 0; s <= 16; s++) {
-        const xx = 293 + s, y = Math.round(124 - s * 0.25);
-        dfPut(Tt, xx, y, BK[2], 0, -0.6, 116, DF.OBJ);
-        dfPut(Tt, xx, y + 1, BK[0], 0, 0.4, 116, DF.OBJ);
-      }
-      const LF = dark ? [0x1c3a34, 0x285044, 0x386a50, 0x4f8a5c, 0x74ac6c] : [0x24503a, 0x34704a, 0x4e9150, 0x76b55c, 0xa6d276];
-      [[292, 102, 18, 13, 1], [276, 112, 12, 9, 2], [309, 110, 13, 9, 3], [291, 90, 12, 9, 4]].forEach(function (c) {
-        dfLeafCluster(Tt, c[0], c[1], c[2], c[3], c[4], LF, 115, DF.OBJ | DF.TRANSL);
-      });
-      for (let y = 140; y <= 147; y++) dfPut(Tt, 318, y, 0x6e4a36, 0, 0, 115, DF.OBJ);
-      for (let x = 330; x <= 344; x++) { dfPut(Tt, x, 143, 0xb98458, 0, -0.7, 114, DF.OBJ); dfPut(Tt, x, 144, 0x8f6240, 0, 0.3, 114, DF.OBJ); }
-      [331, 343].forEach(function (lx) { for (let y = 145; y <= 147; y++) dfPut(Tt, lx, y, 0x5a3d2a, 0, 0, 114, DF.OBJ); });
-      dfOutline(Tt, 0x1a2220, 117); dfMerge(I, Tt);
+      // Đảo con bên trái + cầu dây
+      tmReuse(Q, IB);
+      for (let x = 210; x <= 240; x++) { const u = (x - 225) / 15.5, bot = 172 + 26 * Math.pow(1 - Math.abs(u), 0.8) + 2 * Math.sin(x * 0.8); for (let y = 166; y <= bot; y++) { const r = y - 166; tmPut(Q, x, y, r < 1 ? S.grass[4] : r < 3 ? S.grass[2] : r < 5 ? S.grass[1] : r < 8 ? 0x553c32 : PX_ROCK[u < -0.2 ? 4 : u < 0.35 ? 3 : 2], r < 3 ? 0 : u, r < 3 ? -0.8 : 0.2, 119, OBJ); } }
+      for (let y = 148; y < 166; y++) dfPut(Q, 218, y, 0x5a4a50, -0.3, 0, 110, OBJ); for (let x = 216; x <= 220; x++) for (let y = 143; y <= 148; y++) dfPut(Q, x, y, y === 143 || y === 148 || x === 216 || x === 220 ? 0x4a3c44 : dark ? 0xffdc92 : 0xf0e2b8, 0, 0, 110, dark ? OBJ | UNL | DF.EMIS : OBJ);
+      for (let k = 0; k <= 30; k++) { const u = k / 30, x = 238 + u * 26, y = 167 + Math.sin(u * Math.PI) * 5 + u * -1; dfPut(Q, x, y, k % 3 ? 0xb08a60 : 0x6e4e38, 0, -0.8, 112, OBJ); dfPut(Q, x, y + 1, 0x5a3f30, 0, 0.4, 112, OBJ); dfPut(Q, x, y - 6 + Math.sin(u * Math.PI), 0xc8ae84, 0, -0.5, 111, OBJ); if (k % 6 === 0) for (let j = 1; j < 6; j++) dfPut(Q, x, y - j, 0x8a6a4a, 0, 0, 111, OBJ); }
+      dfOutline(Q, dark ? 0x151230 : 0x2e2438, 123, IB); dfMerge(I, Q, IB);
 
-      // Observatory
-      const O = dfNewLayer(), ocx = 383, STONE = [0xa99d8b, 0xc6bba9, 0xdcd3c3];
-      for (let y = 127; y <= 149; y++) for (let x = ocx - 21; x <= ocx + 21; x++) {
-        const u = (x - ocx) / 21, row = Math.floor((y - 127) / 4), seam = (y - 127) % 4 === 3 || (x + row * 5) % 10 === 0;
-        dfPut(O, x, y, seam ? STONE[0] : hash01(Math.floor((x + row * 5) / 10), row, 93) > 0.6 ? STONE[2] : STONE[1], u * 0.85, 0, 114, DF.OBJ);
+      // Cây lớn + đèn lồng + ghế
+      tmReuse(Q, IB);
+      if (winter) pxBare(Q, IS.TREE, 160, -1.62, 22, 5, 9, 114, 0x57423c); else tmTree(Q, D, IS.TREE, 160, 66, 9, S, false, 114);
+      tmLine(Q, IS.TREE + 1, 142, 322, 129, 2, 0x574038, 0, -0.3, 114, OBJ);
+      if (!winter) dfOutline(Q, dark ? 0x141a2c : dfMixHex(S.leaf[0], 0x2a2430, 0.6), 115, IB); dfMerge(I, Q, IB);
+      tmReuse(Q, IB);
+      tmBox(Q, 332, 153, 345, 154, 0xb98458, 0, -0.7, 111, OBJ); tmBox(Q, 332, 149, 345, 150, 0xa06f48, 0, -0.3, 112, OBJ); [333, 344].forEach(function (x) { tmBox(Q, x, 149, x, 158, 0x5a3d2a, 0, 0, 111, OBJ); });
+      // ---- Đài thiên văn: tháp phụ mái nhọn + thân tròn + vòm ----
+      const ox = IS.OX, ST = [0x9d9084, 0xc0b3a2, 0xdcd1c0, 0xefe6d6], COP = [0x3d6e6a, 0x569088, 0x78b0a2, 0xa8d4c2], lit = dark ? OBJ | UNL | DF.EMIS : OBJ; D.win = [];
+      const wall = function (cx, hw, y0, y1, z, sd) { for (let y = y0; y <= y1; y++) for (let x = -hw; x <= hw; x++) { const row = (y - y0) >> 2, seam = (y - y0) % 4 === 3 || (x + 60 + row * 5) % 10 === 0; tmPut(Q, cx + x, y, seam ? ST[0] : hash01(Math.floor((x + 60 + row * 5) / 10), row, sd) > 0.62 ? ST[2] : ST[1], (x / hw) * 0.92, seam && (y - y0) % 4 === 3 ? 0.3 : 0, z, OBJ, y - y0 < 4 ? 0.7 : 0); } };
+      const arch = function (cx, y0, w, h, z, store) { const px = []; for (let y = 0; y < h; y++) for (let x = -w - 1; x <= w + 1; x++) { const cut = y < w ? Math.abs(x) > w - (w - y) * 0.8 + 0.6 : Math.abs(x) > w; if (cut) { if (Math.abs(x) <= w + 1 && y > 0) dfPut(Q, cx + x, y0 + y, ST[0], 0, 0, z, OBJ); continue; } const bar = x === 0 || y === (h >> 1); dfPut(Q, cx + x, y0 + y, bar ? 0x5a4a44 : dark ? (y < h / 2 ? 0xffe0a0 : 0xffc878) : 0x8fb0cc, 0, 0, z, bar ? OBJ : lit); if (!bar) px.push((y0 + y) * VIRTUAL_W + cx + x); } if (store) D.win.push(px); };
+      wall(363, 9, 127, 158, 110, 93); // tháp phụ
+      for (let y = 0; y <= 20; y++) { const hw = Math.round(13 * Math.pow(y / 20, 0.82)); for (let x = -hw; x <= hw; x++) tmPut(Q, 363 + x, 107 + y, winter && y < 18 - (hash01(x + 40 >> 1, 1, 37) > 0.5 ? 2 : 0) ? TM_SNOW[x > hw * 0.4 ? 1 : 3] : COP[y === 20 ? 3 : (y % 5 === 4 || (x + 40 + (y / 5 | 0) * 2) % 5 === 0) ? 0 : 1], (x / (hw + 1)) * 0.75, -0.55, 108, OBJ); }
+      for (let y = 100; y < 107; y++) dfPut(Q, 363, y, 0xc8a050, 0, 0, 108, OBJ);
+      arch(363, 136, 3, 11, 107, true);
+      wall(ox, 27, 130, 158, 106, 95);
+      for (let x = -30; x <= 30; x++) { tmPut(Q, ox + x, 127, winter ? TM_SNOW[3] : ST[3], x / 40, -0.8, 104, OBJ); tmPut(Q, ox + x, 128, ST[2], x / 40, 0, 104, OBJ); tmPut(Q, ox + x, 129, ST[0], x / 40, 0.6, 104, OBJ); }
+      arch(ox - 17, 138, 3, 11, 103, true); arch(ox + 17, 138, 3, 11, 103, true);
+      for (let y = 0; y < 21; y++) for (let x = -7; x <= 7; x++) { const w = y < 6 ? Math.sqrt(49 - (6 - y) * (6 - y)) : 7; if (Math.abs(x) > w) continue; const f = Math.abs(x) > w - 1.6 || y < 2; dfPut(Q, ox + x, 137 + y, f ? ST[3] : x === 0 ? 0x3c2620 : (y === 8 || y === 16) ? 0xa87c40 : 0x74482f, 0, 0, 103, OBJ); }
+      for (let k = 0; k < 2; k++) tmBox(Q, ox - 9 - k * 3, 158 + k, ox + 9 + k * 3, 158 + k, ST[3 - k], 0, -0.7, 102, OBJ);
+      const RR = 27, cyD = 126, slit = -0.42; // vòm đồng, khe mở lệch trái
+      for (let y = -RR; y <= 0; y++) for (let x = -RR; x <= RR; x++) {
+        if (x * x + y * y > RR * RR + 4) continue;
+        const rowR = Math.sqrt(Math.max(1, RR * RR - y * y)), u = clamp(x / rowR, -1, 1), a = Math.asin(u) / Math.PI + 0.5, seam = dfFract(a * 9) < 0.09, rib = (y + 40) % 9 === 0, open = Math.abs(u - slit) < 0.15 && y < -3;
+        const sn = winter && -y > 15 + 3 * Math.sin(x * 0.5) && !open;
+        let c = seam ? COP[0] : rib ? COP[3] : COP[2], fl = OBJ;
+        if (open) { c = dark ? (Math.abs(u - slit) < 0.07 ? 0xffd890 : 0xe0924c) : 0x2c3448; fl = dark ? OBJ | UNL | DF.EMIS : OBJ; } else if (Math.abs(Math.abs(u - slit) - 0.18) < 0.035 && y < -2) c = COP[3];
+        dfPut(Q, ox + x, cyD + y, sn ? TM_SNOW[seam ? 2 : 3] : c, x / RR, y / RR, 101, fl);
       }
-      for (let x = ocx - 23; x <= ocx + 23; x++) { dfPut(O, x, 125, 0xe6ddcd, 0, -0.7, 113, DF.OBJ); dfPut(O, x, 126, 0x8f8473, 0, 0.4, 113, DF.OBJ); }
-      for (let y = 136; y <= 149; y++) for (let x = ocx - 5; x <= ocx + 5; x++) {
-        const r = y - 136; if (r === 0 && Math.abs(x - ocx) > 2) continue; if (r === 1 && Math.abs(x - ocx) > 4) continue;
-        dfPut(O, x, y, Math.abs(x - ocx) >= 4 || r <= 1 ? 0x4a3024 : x === ocx ? 0x5a3a2c : 0x6e4a36, 0, 0, 113, DF.OBJ);
-      }
-      for (let y = 131; y <= 135; y++) for (let x = 366; x <= 371; x++) {
-        const d = Math.hypot(x - 368.5, y - 133);
-        if (d <= 2.9) dfPut(O, x, y, d > 2.1 ? 0x6b5a48 : dark ? 0xffd690 : 0x3a4458, 0, 0, 113, DF.OBJ | (dark && d <= 2.1 ? DF.UNLIT | DF.EMIS : 0));
-      }
-      for (let y = 103; y <= 124; y++) for (let x = ocx - 21; x <= ocx + 21; x++) {
-        const dx = x - ocx, dy = y - 124, rr = 21; if (dx * dx + dy * dy > rr * rr + 2) continue;
-        const rowR = Math.sqrt(Math.max(1, rr * rr - dy * dy)), u = clamp(dx / rowR, -1, 1);
-        const seam = dfFract((Math.asin(u) / Math.PI + 0.5) * 8) < 0.1;
-        const slit = Math.abs(u) < 0.13 && y < 121;
-        let c = seam ? 0x8c95a2 : 0xbcc5cf, fl = DF.OBJ;
-        if (slit) { c = dark ? 0x8a5a36 : 0x2a2a38; fl = DF.OBJ | (dark ? DF.UNLIT | DF.EMIS : 0); }
-        dfPut(O, x, y, c, dx / rr, dy / rr, 112, fl);
-      }
-      for (let y = 99; y <= 102; y++) dfPut(O, ocx, y, 0x5a5664, 0, 0, 112, DF.OBJ);
-      dfPut(O, ocx + 1, 99, 0xd8473e, 0, 0, 112, DF.OBJ);
-      dfPut(O, ocx + 2, 99, 0xd8473e, 0, 0, 112, DF.OBJ);
-      dfPut(O, ocx + 1, 100, 0xd8473e, 0, 0, 112, DF.OBJ);
-      dfOutline(O, 0x221c26, 115); dfMerge(I, O);
+      for (let x = -28; x <= 28; x++) dfPut(Q, ox + x, 126, x % 4 ? 0xa87c40 : 0xd8b060, x / 40, -0.3, 100, OBJ);
+      for (let y = 92; y < 99; y++) dfPut(Q, ox + 1, y, 0xc8a050, 0, 0, 100, OBJ); dfPut(Q, ox + 1, 91, 0xf0d084, 0, -0.5, 100, OBJ); dfPut(Q, ox, 92, 0xf0d084, 0, -0.5, 100, OBJ);
+      // Kính viễn vọng: ống đồng 3 đoạn thò ra khỏi khe
+      const ta = -2.25, tc = Math.cos(ta), ts = Math.sin(ta), bx = ox - 7, bY = 113;
+      for (let d = 0; d < 37; d++) { const w = d < 12 ? 2.4 : d < 25 ? 3.2 : 4, ringed = d === 12 || d === 25 || d > 34; for (let j = -Math.round(w * 2); j <= Math.round(w * 2); j++) { const o = j / 2; dfPut(Q, bx + tc * d - ts * o, bY + ts * d + tc * o, ringed ? 0xf4dc94 : o < -w * 0.3 ? 0xd8a850 : o < w * 0.4 ? 0xb07c38 : 0x7a5228, -ts * (-o / w) * 0.7, tc * (o / w) * 0.7, 98, OBJ); } }
+      D.lens = [bx + tc * 37, bY + ts * 37]; D.dir = [tc, ts];
+      dfLeafCluster(Q, 436, 156, 7, 5, 4, S.shrub, 100, OBJ); dfLeafCluster(Q, 349, 157, 5, 3, 6, S.shrub, 100, OBJ);
+      dfOutline(Q, dark ? 0x151230 : 0x2e2438, 113, IB); dfMerge(I, Q, IB);
+      [[330, 22], [368, 20], [434, 24]].forEach(function (q) { for (let x = q[0]; x < q[0] + q[1]; x++) for (let r = -1; r < 4; r++) { const i = (isTop(x) + r) * VIRTUAL_W + x; if (I.z[i] === 118 || I.z[i] === 117) I.sh[i] = 165; } });
 
-      dfBakeAO(I, dark ? 0.5 : 0.36, { x0: 255, y0: 80, x1: 445, y1: 245 });
+      dfBakeAO(I, dark ? 0.5 : 0.4, { x0: 256, y0: 98, x1: 466, y1: 246 });
       const LB1 = dfBakeLight(I, dark
-        ? { lx: -0.5, ly: -0.86, amb: [0.15, 0.16, 0.3], key: [0.3, 0.38, 0.66], clamp: 0.98 }
-        : { lx: -0.7, ly: -0.7, amb: [0.52, 0.48, 0.6], key: [1.0, 0.86, 0.76], clamp: 1.05 });
-
-      D.islets = [
-        { s: dfMakeIslet(18, 12, 3, dark), x: 226, y: 174, ph: 1.1, amp: 2 },
-        { s: dfMakeIslet(12, 9, 5, dark), x: 452, y: 122, ph: 2.3, amp: 2 },
-        { s: dfMakeIslet(10, 7, 7, dark), x: 272, y: 206, ph: 0.4, amp: 1.5 }
+        ? { lx: -0.62, ly: -0.72, amb: [0.17, 0.18, 0.36], key: [0.36, 0.42, 0.74], clamp: 0.98 }
+        : { lx: -0.72, ly: -0.62, amb: [0.5, 0.48, 0.62], key: S.keyD.map(function (k, j) { return k * [1.02, 0.94, 0.88][j]; }), clamp: 1.05 });
+      D.leaf = winter ? [] : pxLeafList(I, 114, 86, 150);
+      const Cf = function (f) { return function (c) { return dfMixHex(pxNight(c, dark, 0.5), sky[4], f); }; };
+      D.far = [
+        { s: isIslet(46, 24, 19, 3, Cf(0.42), S, 2, winter, dark), x: 128, y: 142, ph: 0.4, a: 1.6 },
+        { s: isIslet(26, 15, 13, 5, Cf(0.56), S, 1, winter, dark), x: 52, y: 176, ph: 2.1, a: 1.2 },
+        { s: isIslet(20, 11, 7, 7, Cf(0.64), S, 0, winter, dark), x: 200, y: 196, ph: 3.3, a: 1.2 },
+        { s: isIslet(17, 10, 11, 9, Cf(0.6), S, 1, winter, dark), x: 452, y: 86, ph: 1.3, a: 1.4 }
       ];
-      D.wisps = [];
-      for (let k = 0; k < 3; k++) {
-        const w = 40 + Math.floor(hash01(k, 1, 97) * 30), h = 9 + Math.floor(hash01(k, 2, 97) * 5);
-        D.wisps.push({
-          s: dark ? dfCloudSprite(w, h, k + 11, 0x3a3f72, 0x30366a, 0x282c5a) : dfCloudSprite(w, h, k + 11, 0xffffff, 0xfbeef2, 0xecdce8),
-          x0: hash01(k, 3, 97) * 600, y: 40 + k * 44, v: 2 + hash01(k, 4, 97) * 2.5
-        });
-      }
-      D.kite = dfAscii([
-        ".....O.....", "....OrO....", "...OrRrO...", "..OrRXRrO..", ".OrrRXRrrO.", "OXXXXXXXXXO",
-        ".OyyYXYyyO.", "..OyYXYyO..", "...OyXyO...", "....OyO....", ".....O....."
-      ], { O: 0x3a2228, r: 0xe0533f, R: 0xf07a5e, y: 0xf2c14e, Y: 0xf8d978, X: 0x6b4a3a });
-      D.birds = [["O...O", ".O.O.", "..O.."], [".....", "OOOOO", "..O.."]].map(function (g) { return dfAscii(g, { O: 0x4a4a62 }); });
+      const w0 = dark ? 0xb0b4f0 : 0xffffff, tint = sky[5], bank = function (f, g) { return dark ? [dfMixHex(tint, w0, 0.32 * f + g), dfMixHex(tint, w0, 0.16 * f + g), dfMixHex(tint, sky[3], 0.3), dfMixHex(tint, sky[2], 0.55)] : [dfMixHex(w0, tint, g), dfMixHex(w0, sky[4], 0.5), dfMixHex(sky[3], 0xffffff, 0.3), dfMixHex(sky[2], 0xffffff, 0.12)]; };
+      D.bank = [pxCloudBank(52, 501, bank(0.5, 0.0).map(function (c) { return dfMixHex(c, sky[5], 0.45); }), 26, 9, 22, 22), pxCloudBank(48, 503, bank(1, 0), 20, 13, 30, 26), pxCloudBank(34, 507, bank(1.3, 0.04), 15, 16, 34, 28)];
+      const cc = dark ? [dfMixHex(sky[4], w0, 0.18), sky[4], sky[3], sky[3]] : [0xffffff, dfMixHex(sky[4], 0xffffff, 0.6), dfMixHex(sky[3], 0xffffff, 0.4), dfMixHex(sky[2], 0xffffff, 0.3)];
+      D.clouds = []; for (let k = 0; k < 3; k++) { const w = 48 + Math.floor(hash01(k, 1, 97) * 46), h = 13 + Math.floor(hash01(k, 2, 97) * 9); D.clouds.push({ s: pxCloud(w, h, k + 41, cc), x0: k * 190 + hash01(k, 3, 97) * 60, y: 22 + ((k * 2) % 3) * 40, v: 1.4 + hash01(k, 4, 97) * 1.8 }); }
+      D.kite = dfAscii([".....O.....", "....OrO....", "...OrRrO...", "..OrRXRrO..", ".OrrRXRrrO.", "OXXXXXXXXXO", ".OyyYXYyyO.", "..OyYXYyO..", "...OyXyO...", "....OyO....", ".....O....."], { O: 0x3a2228, r: 0xe0533f, R: 0xf07a5e, y: 0xf2c14e, Y: 0xf8d978, X: 0x6b4a3a });
+      const BAL = ["....ooo....", "..oaabaao..", ".oaabbbaao.", "oaaabbbaaao", "oaaabbbaaao", "oaaabbbaaao", ".oaabbbaao.", "..oabbbao..", "...oabao...", "....r.r....", "....r.r....", "....www....", "....www...."];
+      D.bal = [[0xd8584a, 0xf8e4c0], [0xe8a040, 0xfff0d0], [0x4a90b8, 0xe8f4f4], [0x7a68b8, 0xe8dcf4], [0x5a9a68, 0xf0f4d0]].map(function (c) { return dfAscii(BAL, { o: dfMixHex(c[0], 0x3a2a48, 0.45), a: c[0], b: c[1], r: 0x6a5050, w: 0x8a5a3c }); });
+      D.birds = DF_GULL.map(function (g) { return dfAscii(g, { O: 0x6a6a8c }); });
       return { layers: [LB0, LB1], D: D, dark: dark };
     },
-    frame: function (B, t, focusActive) {
-      const D = B.D, dark = B.dark;
-      const boost = focusActive ? 1.18 : 1.0;
-      dfCompose(B.layers[0], 0);
+
+    frame: function (B, t, focusActive, habitDone) {
+      const D = B.D, dark = B.dark, S = D.S, boost = focusActive ? 1.22 : 1, wind = focusActive ? 0.6 : 1, n = Math.min(5, habitDone || 0), fk = pxLamp(t, 3), warm = [1, 0.74, 0.42];
+      const bob = Math.round(1.6 * Math.sin(t * 0.55)), sway = Math.round(Math.sin(t * 1.1) * 1.4 * wind), lx = IS.LAN[0] + sway, ly = IS.LAN[1] + bob;
+      dfCompose(B.layers[0], 0); dfCompose(B.layers[1], 1, 0, bob);
       if (dark) {
-        for (let x = 0; x < VIRTUAL_W; x++) {
-          const yc = 66 + 18 * Math.sin(x * 0.015 + t * 0.22) + 9 * Math.sin(x * 0.037 - t * 0.32 + 1.1);
-          const hh = 34 + 14 * Math.sin(x * 0.025 + t * 0.28);
-          const ray = 0.55 + 0.45 * Math.sin(x * 0.14 + t * 0.7) * Math.cos(x * 0.031 - t * 0.45);
-          for (let y = Math.max(0, Math.floor(yc - hh)); y <= yc + 5 && y < VIRTUAL_H; y++) {
-            const i = y * VIRTUAL_W + x; if (!dfSkyOnly(i)) continue;
-            const v = (y - (yc - hh)) / (hh + 5);
-            let a = v < 0.76 ? v / 0.76 : 1 - (v - 0.76) / 0.24; a *= ray;
-            const lv = Math.floor(a * 3.4 + (dfBay(x, y) - 0.5) * 0.75);
-            if (lv <= 0) continue;
-            dfAddI(i, v > 0.72 ? 0x6ff5bc : v > 0.42 ? 0x52d8d0 : 0x9b7af2, (Math.min(3, lv) / 3) * 0.36);
-          }
-        }
-        for (let k = 0; k < D.stars.length; k++) {
-          const s = D.stars[k];
-          if (hash01(s.k, Math.floor(t * 1.5), 7) > 0.55) {
-            dfAdd(s.x - 1, s.y, 0x9fb0e8, 0.5); dfAdd(s.x + 1, s.y, 0x9fb0e8, 0.5);
-            dfAdd(s.x, s.y - 1, 0x9fb0e8, 0.5); dfAdd(s.x, s.y + 1, 0x9fb0e8, 0.5);
-          }
-        }
-        const su = dfCyc(t, 11);
-        if (su < 0.09) {
-          const p = su / 0.09, hx = 60 + p * 130, hy = 26 + p * 48;
-          for (let k = 0; k < 12; k++) {
-            const X = Math.round(hx - k * 2.7), Y = Math.round(hy - k * 1.0);
-            if (dfInb(X, Y) && dfSkyOnly(Y * VIRTUAL_W + X)) dfAddI(Y * VIRTUAL_W + X, 0xffffff, (1 - k / 12) * 0.8 * (1 - p * 0.5));
-          }
-        }
-      }
-      for (let k = 0; k < D.wisps.length; k++) {
-        const c = D.wisps[k], span = VIRTUAL_W + c.s.w * 2;
-        dfBlit(c.s, (((c.x0 + t * c.v) % span) + span) % span - c.s.w, c.y, { mask: dfSkyOnly, alpha: 0.9 });
-      }
-      if (!dark && D.birds) {
-        const bps = [[((t * 11) % 560) - 40, 60 + 5 * Math.sin(t * 0.8)], [((t * 11 + 18) % 560) - 40, 66 + 5 * Math.sin(t * 0.8 + 1)]];
-        for (let k = 0; k < bps.length; k++) dfBlit(D.birds[Math.floor(t * 4 + k) % 2], bps[k][0], bps[k][1], { mask: dfSkyOnly });
-      }
-      const oy = Math.round(Math.sin((t * Math.PI * 2) / 6) * 2);
-      dfCompose(B.layers[1], 1, 0, oy);
-      const wy0 = isTop(439) + oy + 1, wy1 = isCloudTop(441) + 2;
-      const WC = dark ? [0x5a7cb4, 0x7fa6d8, 0xc9e2ff, 0x3c5488] : [0xa9d4e8, 0xd7f0f8, 0xffffff, 0x7fb0cc];
-      for (let y = wy0; y <= wy1; y++) {
-        const r = y - wy0, w = 3 + Math.floor(r / 40), xo = r < 5 ? Math.round(r * 0.4) : 2;
-        for (let k = -1; k <= w; k++) {
-          const x = 438 + xo + k;
-          if (k === -1 || k === w) { dfBlend(x, y, WC[3], 0.8); continue; }
-          const v = ((((y - t * 70 + k * 5) % 9) + 9) % 9);
-          dfPx(x, y, v < 2 ? WC[2] : v < 5 ? WC[1] : WC[0]);
-        }
-      }
-      for (let k = 0; k < 5; k++) {
-        const u = dfCyc(t, 2, k / 5);
-        dfDisc(Math.round(441 + (k - 2) * 4), Math.round(wy1 - u * 6), Math.round(1 + u * 3), dark ? 0x9fb8e8 : 0xffffff, (1 - u) * 0.6);
-      }
-      for (let k = 0; k < D.islets.length; k++) {
-        const s = D.islets[k];
-        dfBlit(s.s, s.x, s.y + Math.round(Math.sin(t * 1.1 + s.ph) * s.amp));
-      }
-      const lsw = Math.round(Math.sin(t * 1.3) * 1.2), lx = 309 + lsw, ly = 129 + oy;
-      if (dark) {
-        dfLight(lx, ly, 54, [1, 0.8, 0.48], 1.3 * boost);
-        dfLight(368, 133 + oy, 24, [1, 0.82, 0.5], 0.8 * boost);
-        dfLight(383, 112 + oy, 28, [1, 0.75, 0.45], 0.55 * boost);
-        for (let ci = 0; ci < D.crystals.length; ci++) dfLight(D.crystals[ci][0], D.crystals[ci][1] + oy, 22, [0.5, 1, 0.92], 0.7 * boost);
-      } else {
-        dfLight(lx, ly, 26, [1, 0.88, 0.66], 0.35 * boost);
-      }
+        dfLight(lx, ly, 46, warm, 1.25 * boost * fk, 1); dfLight(IS.WIN[0], 142 + bob, 24, warm, 0.8 * boost, 1); dfLight(IS.OX, 143 + bob, 40, warm, 0.8 * boost, 1);
+        dfLight(IS.OX - 12, 112 + bob, 30, warm, 0.75 * boost, 1); dfLight(218, 146 + bob, 30, warm, 1.1 * boost * fk, 1);
+        for (let k = 0; k < D.cry.length; k++) dfLight(D.cry[k][0], D.cry[k][1] + 4 + bob, 27, [0.3, 0.95, 0.95], 0.8 + 0.25 * Math.sin(t * 1.1 + k * 1.3), 1);
+      } else if (focusActive) { dfLight(lx, ly, 34, warm, 0.5 * fk, 1); dfLight(IS.OX - 12, 112 + bob, 26, warm, 0.5, 1); }
       dfResolve();
-      // Telescope
-      const th = -2.35 + 0.1 * Math.sin(t * 0.3), pX = 383, pY = 113 + oy, cs = Math.cos(th), sn = Math.sin(th);
-      const BR = dark ? [0x5a4630, 0x7a5f3a, 0xa8864a] : [0x8a6a36, 0xc9a25a, 0xf0d08a];
-      for (let pass = 0; pass < 2; pass++) for (let k = 0; k <= 22; k++) {
-        const thick = k < 4 ? 1 : k < 16 ? 1.5 : 2;
-        for (let o = -thick - pass * -1; o <= thick + (pass ? 0 : 1); o += 0.5) {
-          const X = Math.round(pX + cs * k - sn * o), Y = Math.round(pY + sn * k + cs * o);
-          if (pass === 0) { dfPx(X, Y, 0x221c26); continue; }
-          if (Math.abs(o) > thick) continue;
-          dfPx(X, Y, k === 8 || k === 15 ? BR[0] : o < -thick * 0.3 ? BR[2] : o > thick * 0.4 ? BR[0] : BR[1]);
-        }
+      if (dark) { pxTwinkle(D, t); pxMeteor(t, 14, 170, 18); pxAurora(t, { y: 96, h: 40, ph: 0.6, a: 0.34 * (focusActive ? 1.25 : 1), c: [0x5cf0b4, 0x48c4dc, 0x9a78f0] }); }
+      pxDrift(D.clouds, t, wind, dark ? 0.7 : 0.9, dfAirOnly);
+
+      // Habit ban đêm: nối chòm sao; ban ngày: khinh khí cầu
+      if (dark && n) {
+        for (let k = 0; k < Math.min(5, n); k++) { const a = IS_STARS[k], b = IS_STARS[k + 1], m = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let d = 5; d < m - 4; d += 1) if (d % 4 < 2) tmAddSky(a[0] + (b[0] - a[0]) * d / m, a[1] + (b[1] - a[1]) * d / m, 0xa8c4ff, 0.42); }
+        for (let k = 0; k <= Math.min(5, n); k++) { const a = IS_STARS[k], p = 0.75 + 0.25 * Math.sin(t * 1.4 + k); for (let j = -2; j <= 2; j++) { tmAddSky(a[0] + j, a[1], 0xdfeaff, p * (j ? 0.5 / Math.abs(j) : 1)); if (j) tmAddSky(a[0], a[1] + j, 0xdfeaff, p * 0.5 / Math.abs(j)); } }
       }
-      // Lantern + kite
-      dfPx(309, 125 + oy, 0x2a2026); dfPx(lx, 126 + oy, 0x2a2026);
-      dfRect(lx - 3, ly - 3, 7, 8, 0x3a2228);
-      dfRect(lx - 2, ly - 2, 5, 6, dark ? 0xffc870 : 0xf2a85a);
-      dfRect(lx - 1, ly - 1, 3, 4, dark ? 0xfff0c0 : 0xffd890);
-      if (dark || focusActive) dfGlow(lx, ly, 12, 0xffc870, dark ? 0.32 * boost : 0.16);
-      if (dark) {
-        dfGlow(368, 133 + oy, 6, 0xffd690, 0.25 * boost);
-        for (let ci = 0; ci < D.crystals.length; ci++) dfGlow(D.crystals[ci][0], D.crystals[ci][1] + oy, 7, 0x8ff6ea, 0.22 * boost);
+      for (let k = 0; k < D.far.length; k++) { const f = D.far[k], y = f.y - 19 + Math.round(f.a * Math.sin(t * 0.42 + f.ph)); dfBlit(f.s, f.x, y, { mask: tmExt }); if (dark && f.s.lamp) dfGlow(f.x + f.s.lamp[0], y + f.s.lamp[1], 5, 0xffb860, 0.35); }
+      if (!dark) for (let k = 0; k < n; k++) dfBlit(D.bal[k], [172, 246, 142, 206, 268][k] + 6 * Math.sin(t * 0.13 + k * 2), [104, 56, 48, 28, 26][k] + 6 * Math.sin(t * 0.21 + k), { mask: tmExt });
+      if (!dark) for (let k = 0; k < 3; k++) { const u = dfCyc(t, 52, 0.2); dfBlit(D.birds[Math.floor(t * 3.2 + k * 0.7) % 4 === 0 ? 1 : 0], -30 + u * 560 - k * 12, 122 - u * 40 + (k % 2 ? 6 : 0), { mask: tmExt }); }
+
+      // Biển mây: lớp sau, thác nước, lớp giữa, lớp trước
+      pxBankBlit2(D.bank[0], 196, t * 1.2 * wind);
+      const fx = 465, wc = dark ? [0x5a78b8, 0x8fb0ec, 0xc8dcff] : [0x9fd4e8, 0xd4f2fa, 0xffffff];
+      for (let y = 160 + bob; y < 250; y++) { const d = y - 160 - bob, w = 2 + Math.floor(d * 0.035), cx = fx + Math.round(Math.min(5, d * 0.16)); for (let x = -w; x <= w; x++) { const s = hash01(x + 9, Math.floor((y - t * 46) / 5), 71), a = (Math.abs(x) === w ? 0.45 : 0.88) * (d > 58 ? Math.max(0.12, 1 - (d - 58) / 36) : 1); dfBlend(cx + x, y, wc[s > 0.7 ? 2 : s > 0.36 ? 1 : 0], a); } }
+      const shd = function (x, y) { const q = Math.hypot((x - 372) / 92, (y - 250) / 15); return q < 1 ? (1 - q) * 0.42 : 0; }; shd.c = dark ? 0x0c1030 : 0x8c86b4;
+      pxBankBlit(D.bank[1], 219, t * 2.6 * wind, shd);
+      for (let k = 0; k < 9; k++) { const u = dfCyc(t, 3.4, k / 9); dfDisc(Math.round(470 - 14 + (k % 5) * 5 + Math.sin(k) * 4 - u * 7), Math.round(238 - u * 11), u < 0.5 ? 2 : 3, wc[2], (1 - u) * 0.4); }
+      if (dark) for (let k = 0; k < D.cry.length; k++) { const p = 0.13 + 0.05 * Math.sin(t * 1.1 + k * 1.3); dfGlow(D.cry[k][0], D.cry[k][1] + 5 + bob, 10, 0x50e8dc, p * 1.3); }
+      pxBankBlit(D.bank[2], 240, t * 4.6 * wind);
+
+      const lo = 0x2e2030; // đèn lồng đung đưa dưới cành
+      for (let y = 130 + bob; y < ly - 4; y++) dfPx(321 + Math.round(sway * (y - 130 - bob) / 8), y, 0x4a3c44);
+      for (let y = -5; y <= 5; y++) for (let x = -4; x <= 4; x++) { const e = Math.abs(x) + Math.abs(y) * 0.5; if (e > 5) continue; dfPx(lx + x, ly + y, Math.abs(y) === 5 ? lo : e > 4.2 ? 0xc8603a : dark || focusActive ? (e < 2 ? 0xfff2c4 : 0xffc468) : (Math.abs(x) === 2 ? 0xd87a4a : 0xf0a060)); }
+      if (dark || focusActive) dfGlow(lx, ly, 12, 0xffa850, dark ? 0.26 * boost * fk : 0.14);
+      if (n && !dark) for (let k = 0; k < D.win.length; k++) for (let j = 0; j < D.win[k].length; j++) dfBlendI(D.win[k][j] + bob * VIRTUAL_W, 0xffd890, Math.min(0.85, 0.3 + n * 0.12));
+      if (dark) { dfGlow(IS.OX - 12, 108 + bob, 13, 0xffa850, 0.13 * boost); dfGlow(218, 146 + bob, 9, 0xffb860, 0.24 * boost * fk); }
+      if (focusActive) { // Focus: ống kính bắt sáng, một luồng sáng mảnh hướng lên trời
+        const L0 = D.lens; for (let y = Math.floor(L0[1] + bob) - 1; y >= 0; y--) { const d = L0[1] + bob - y, cx = L0[0] + d * D.dir[0] / -D.dir[1], w = 2 + d * 0.06, a = 0.3 * (1 - d / 130) * (dark ? 1 : 0.7); for (let x = Math.ceil(cx - w); x <= cx + w; x++) tmAddSky(x, y, 0xcfe4ff, a * (Math.abs(x - cx) < w * 0.5 ? 1 : 0.5)); }
+        dfGlow(Math.round(L0[0]), Math.round(L0[1]) + bob, 7, 0xdcecff, 0.45);
       }
-      const kx = 205 + Math.round(6 * Math.sin(t * 0.5)), ky = 60 + Math.round(4 * Math.sin(t * 0.8 + 1));
-      const ax = 318, ay = 140 + oy, mx = (ax + kx + 5) / 2 - 6, my = (ay + ky + 10) / 2 + 22;
-      for (let s = 0; s <= 60; s++) {
-        const u = s / 60;
-        const X = (1 - u) * (1 - u) * ax + 2 * u * (1 - u) * mx + u * u * (kx + 5);
-        const Y = (1 - u) * (1 - u) * ay + 2 * u * (1 - u) * my + u * u * (ky + 10);
-        dfBlend(X, Y, dark ? 0x8a90b8 : 0x6b5a5a, 0.8);
+      if (D.leaf.length) { const o = bob * VIRTUAL_W, tq = Math.floor(t * 8) / 8 * 1.5 * wind, hi = S.leaf[dark ? 2 : 4]; for (let k = 0; k < D.leaf.length; k++) { const i = D.leaf[k]; if (Math.sin(tq - (i % VIRTUAL_W) * 0.09 + (k % 7) * 0.12) > 0.62) dfBlendI(i + o, hi, dark ? 0.35 : 0.7); } }
+      if (!dark && D.season !== "winter") { // diều, dây võng từ cọc bên cây
+        const kx = 226 + 11 * Math.sin(t * 0.5) * wind, ky = 88 + 7 * Math.sin(t * 0.83 + 1), x1 = 276, y1 = 156 + bob;
+        for (let k = 0; k <= 60; k++) { const u = k / 60; if (k % 3) dfBlend(lerp(kx, x1, u), lerp(ky + 6, y1, u) + Math.sin(u * Math.PI) * 15, 0x5a4a5c, 0.6); }
+        for (let k = 1; k < 9; k++) { const x = kx - 3 - k * 1.5 + Math.sin(t * 3 + k * 0.8) * 2, y = ky + 6 + k * 3; dfBlend(x, y, 0x5a4a5c, 0.8); if (k % 3 === 0) { dfPx(x - 1, y, 0xe0533f); dfPx(x + 1, y, 0xe0533f); } }
+        dfBlit(D.kite, kx - 5, ky - 5);
       }
-      for (let k = 1; k <= 11; k++) {
-        const X = kx + 5 + Math.sin(t * 3 + k * 0.7) * k * 0.4, Y = ky + 10 + k * 2;
-        dfPx(X, Y, 0x3a2228);
-        if (k % 3 === 0) { dfPx(X - 1, Y, k % 6 ? 0xe0533f : 0x6fb6e0); dfPx(X + 1, Y, k % 6 ? 0xe0533f : 0x6fb6e0); }
-      }
-      dfBlit(D.kite, kx, ky);
-      if (dark || focusActive) {
-        const ffCount = dark ? (focusActive ? 18 : 14) : 6;
-        for (let k = 0; k < ffCount; k++) {
-          const u = t * 0.25 + k * 0.7;
-          const X = 286 + Math.sin(u * 1.3 + k) * 34 + Math.sin(u * 0.7) * 10;
-          const Y = 110 + oy + Math.cos(u * 1.1 + k * 2) * 24;
-          const g = 0.5 + 0.5 * Math.sin(t * 2.2 + k * 1.7);
-          if (g > 0.25) {
-            dfAdd(X, Y, 0xe8ff9a, g * (dark ? 0.9 : 0.45));
-            if (g > 0.7) dfGlow(Math.round(X), Math.round(Y), 2, 0xc8f070, dark ? 0.3 : 0.15);
-          }
-        }
-      }
+      pxWeather(D, t, wind, dark, { fly: 13, x0: 262, x1: 452, y0: 118, y1: 164 });
     }
   };
 
-  const DEFERRED_CACHE = {};
-  function getDeferredBake(sceneId, isDark) {
-    const key = sceneId + "|" + (isDark ? "dark" : "light");
-    if (!DEFERRED_CACHE[key] && DF_SCENES[sceneId]) {
-      DEFERRED_CACHE[key] = DF_SCENES[sceneId].bake(isDark);
+  // --- SCENE 5: JAPANESE TEMPLE (Chùa Nhật Bản — nhìn từ gian tatami ra vườn chùa, 4 mùa) ---
+  // Layer 0 = ngoài trời (sky → hills → pagodas → pond), layer 1 = nội thất (lintel, shoji, engawa, tatami, lamp).
+  // Lamps bên trong chỉ chiếu layer 1, đèn vườn chỉ chiếu layer 0 (dfLight onlyLayer) nên ánh sáng không "xuyên" qua cửa.
+  const TM = {
+    HERO_X: 384, HERO_BASE: 189, MID_X: 288, HALL_X: 324, TOP: 20, SILL: 243, ENGAWA: 224,
+    PIL_L: 8, SHOJI_L: 33, PIL_R0: 428, PIL_R1: 437, VPX: 318, VPY: 178, MOON_X: 326, MOON_Y: 58, ANDON_X: 459, TSURI_X: 416, TORO_X: 393,
+    VX0: 32, VX1: 429 // khoảng nhìn thấy qua cửa: layer ngoài trời chỉ bake trong dải này
+  };
+  const TM_STONE = [0x3b3f48, 0x545963, 0x70757e, 0x8e9298, 0xacafb0];
+  const TM_SNOW = [0x9fb2cc, 0xbccbdf, 0xd8e3ef, 0xf1f6fb];
+  const TM_PINE = [0x1d3a34, 0x2b5243, 0x3f6d4c, 0x5c8c58];
+  const TM_TILE = [0x2c3642, 0x3f4c5a, 0x556474, 0x728394, 0x93a3b0];
+  const TM_WOOD = [0x4a3226, 0x664633, 0x835d43, 0x9f7754, 0xba9169];
+  const TM_SEASON = {
+    spring: {
+      day: [0x82b4dc, 0x9cc5e4, 0xb8d6ea, 0xd3e3ea, 0xeae5e2, 0xf6ded8], night: [0x0d1230, 0x151b40, 0x1f2751, 0x2c3460, 0x3d416c, 0x514b75],
+      hazeD: 0xe2e2e6, hazeN: 0x3b3f69, far: 0x7f97ad, mid: 0x6f9384, near: [0x3f6650, 0x55815a, 0xd99fb0],
+      leaf: [0xa9607e, 0xd0809c, 0xeba7ba, 0xf9ced7, 0xfff0ef], moss: [0x34553a, 0x4b7544, 0x6d9a50, 0x97bd64], shrub: [0x2f5a3c, 0x477a47, 0xc9688c, 0xf0a3b8],
+      waterD: 0x6ba0ac, waterN: 0x1c2b54, keyD: [1.0, 0.9, 0.78], ambD: [0.5, 0.52, 0.6], petal: [0xf9cfd9, 0xf2aabd, 0xfff1f2]
+    },
+    summer: {
+      day: [0x4c9bd8, 0x6db1e3, 0x92c8ec, 0xb8dcf1, 0xd6eaf2, 0xe7f1ee], night: [0x07132e, 0x0c1d41, 0x132a55, 0x1c3966, 0x284a76, 0x365b83],
+      hazeD: 0xcfe3ea, hazeN: 0x264670, far: 0x6d95ae, mid: 0x558a74, near: [0x2c5e46, 0x3f7a4c, 0x5c9753],
+      leaf: [0x1f5038, 0x2f6c41, 0x4a8c4a, 0x74b058, 0xa3d06d], moss: [0x26503a, 0x397042, 0x57944c, 0x86bb5e], shrub: [0x23523a, 0x357344, 0x52944d, 0x7db75d],
+      waterD: 0x4f94a6, waterN: 0x122c50, keyD: [1.08, 0.98, 0.8], ambD: [0.46, 0.52, 0.62], petal: [0xdff59a, 0xf4ffc4, 0xb8e070]
+    },
+    autumn: {
+      day: [0x7aa5cb, 0x9abad1, 0xbccdd3, 0xd9d6c8, 0xecdcbc, 0xf3d4a6], night: [0x0d0f27, 0x161838, 0x212349, 0x312f58, 0x453a60, 0x5c4760],
+      hazeD: 0xe9d9be, hazeN: 0x443a5c, far: 0x8790a2, mid: 0x9a8268, near: [0x6b5a42, 0xa4643a, 0xc98d42],
+      leaf: [0x74261f, 0xa23524, 0xcb4f2a, 0xe57f38, 0xf5bb58], moss: [0x4a4a30, 0x6a6a3a, 0x8f8a48, 0xb8a85c], shrub: [0x54442e, 0x86512f, 0xb8602f, 0xd98a3e],
+      waterD: 0x6d929a, waterN: 0x211f48, keyD: [1.08, 0.88, 0.64], ambD: [0.5, 0.49, 0.56], petal: [0xe0552c, 0xf09a3e, 0xb93a28]
+    },
+    winter: {
+      day: [0x8fa7c0, 0xa5b9cd, 0xbbcad9, 0xcfd9e3, 0xe0e5ea, 0xebedef], night: [0x0b1527, 0x132139, 0x1d2f4b, 0x293f5e, 0x395171, 0x4c6682],
+      hazeD: 0xdde4eb, hazeN: 0x3a5270, far: 0x9fb2c6, mid: 0x8ba0b4, near: [0x4d6473, 0x8ea5b8, 0xd5e0ea],
+      leaf: [0x4a3d3c, 0x5f4e49, 0x8296ae, 0xd4e0ec, 0xf4f8fc], moss: [0x9db0c8, 0xbccbdd, 0xd9e4ef, 0xf3f7fb], shrub: [0x3d5a50, 0x8fa5bd, 0xd3dfeb, 0xf4f8fc],
+      waterD: 0x7e9cb0, waterN: 0x1a3150, keyD: [0.92, 0.88, 0.82], ambD: [0.54, 0.58, 0.66], petal: [0xffffff, 0xe6eef7, 0xcfdcea]
     }
-    return DEFERRED_CACHE[key] || null;
+  };
+
+  // Layer nháp dùng chung cho các vật có outline: khỏi cấp phát lại ~1.2MB mỗi vật
+  function tmReuse(L, bb) { L.col.fill(-1, bb.y0 * VIRTUAL_W, (bb.y1 + 1) * VIRTUAL_W); L.sh.fill(0, bb.y0 * VIRTUAL_W, (bb.y1 + 1) * VIRTUAL_W); return L; }
+  function tmNewLayer() { const L = dfNewLayer(); L.sh = new Uint8Array(PIXEL_COUNT); return L; }
+  // dfPut + key-light occlusion (0..1): bóng đổ là dữ liệu cho pass ánh sáng, không vẽ vào albedo
+  function tmPut(L, x, y, c, nx, ny, z, fl, sh) {
+    if (x < 0 || x >= VIRTUAL_W || y < 0 || y >= VIRTUAL_H) return;
+    const i = y * VIRTUAL_W + x;
+    L.col[i] = c; L.nx[i] = nx * 127; L.ny[i] = ny * 127; L.z[i] = z; L.fl[i] = fl; L.sh[i] = sh ? sh * 255 : 0;
+  }
+  // Dải ngang phẳng, unlit: tô thẳng typed array
+  function tmFlat(L, y, x0, x1, c, z, fl) {
+    const a = y * VIRTUAL_W + x0, b = y * VIRTUAL_W + x1 + 1;
+    L.col.fill(c, a, b); L.z.fill(z, a, b); L.fl.fill(fl, a, b);
+  }
+  function tmSky(L, y1, cols) {
+    const n = cols.length - 1;
+    for (let y = TM.TOP; y <= y1; y++) {
+      const tt = (y / y1) * n, b = Math.min(n - 1, Math.floor(tt)), f = clamp((tt - b - 0.76) / 0.24, 0, 1);
+      tmFlat(L, y, TM.VX0, TM.VX1, cols[b], 250, DF.SKY | DF.UNLIT);
+      if (f > 0) for (let x = TM.VX0; x <= TM.VX1; x++) if (f > dfBay(x, y)) L.col[y * VIRTUAL_W + x] = cols[b + 1];
+    }
+  }
+  function tmBox(L, x0, y0, x1, y1, c, nx, ny, z, fl, sh) {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tmPut(L, x, y, c, nx, ny, z, fl, sh);
+  }
+  function tmLine(L, x0, y0, x1, y1, w, c, nx, ny, z, fl) {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+    for (let k = 0; k <= n; k++) {
+      const x = lerp(x0, x1, k / n), y = lerp(y0, y1, k / n);
+      for (let j = 0; j < w; j++) dfPut(L, x + j - (w >> 1), y, c, nx + (w > 1 ? (j / (w - 1) - 0.5) : 0), ny, z, fl);
+    }
   }
 
-  function renderDeferredInto(sceneId, isDark, tSec, focusActive, targetBuf32) {
-    const baked = getDeferredBake(sceneId, isDark);
+  // Mái ngói cong (hongawara): sườn dốc lõm, đầu đao hất lên, rãnh ngói hội tụ về nóc
+  function tmRoof(L, o) {
+    const cx = o.cx, C = o.C, z = o.z, R = o.R, rh = o.rh, N = Math.max(3, Math.round(R / 3));
+    for (let k = 0; k <= rh; k++) {
+      const v = k / rh, w = o.rt + (R - o.rt) * Math.pow(v, 1.6);
+      for (let x = -Math.round(w); x <= Math.round(w); x++) {
+        const e = Math.abs(x) / Math.max(1, w), lift = Math.round(o.up * Math.pow(Math.abs(x) / R, 3.4));
+        const y = o.yE - rh + k - lift;
+        const g = dfFract((x / Math.max(1, w)) * N + 0.5);
+        const hip = Math.abs(x) >= w - 1.5;
+        let c = g < 0.34 ? TM_TILE[1] : TM_TILE[2];
+        if (hip) c = TM_TILE[3];
+        else if (k === rh) c = g < 0.34 ? TM_TILE[0] : TM_TILE[4];
+        else if (k === rh - 1) c = TM_TILE[1];
+        let nx = (x < 0 ? -1 : 1) * e * e * 0.55, ny = -0.82 + 0.34 * v;
+        if (o.snow && k < rh - (hash01((x + 400) >> 1, o.seed, 3) > 0.45 ? 2 : 1)) {
+          c = hip ? TM_SNOW[3] : (g < 0.2 && v > 0.45 ? TM_SNOW[1] : TM_SNOW[2]);
+        }
+        tmPut(L, cx + x, y, C(c), nx, ny, z, DF.OBJ);
+      }
+    }
+  }
+
+  function tmPagoda(L, o) {
+    const cx = o.cx, C = o.C, z = o.z, RED = 0xb9442f, RED_D = 0x7f2c26, RED_L = 0xd2603f, PLAS = 0xeadfca, GRN = 0x4c7a66;
+    const storeys = [];
+    let y = o.base;
+    for (let k = 0; k < o.n; k++) {
+      const u = k / (o.n - 1), last = k === o.n - 1;
+      const R = Math.round(lerp(o.R0, o.R1, u)), b = Math.round(lerp(o.b0, o.b1, u)), bN = Math.round(lerp(o.b0, o.b1, (k + 1) / (o.n - 1)));
+      const P = Math.round(lerp(o.p0, o.p1, u)), rh = Math.round(P * 0.44) + (last ? 5 : 0), yE = y - (P - Math.round(P * 0.44));
+      const bay = Math.max(3, Math.round(b / 3)), px = [];
+      // Thân: cột son, tường vôi, chấn song xanh, cửa giữa
+      for (let yy = yE + 3; yy <= y; yy++) {
+        const r = yy - yE, sh = clamp(1 - (r - 4) / 6, 0, 1) * 0.85;
+        for (let x = -b; x <= b; x++) {
+          const ax = Math.abs(x), post = ax === b || ax === bay || (b > 16 && ax === b - 1);
+          let c = post ? RED : PLAS;
+          if (!post) {
+            const door = ax < bay, wt = yE + (o.fine ? 8 : 5);
+            if (yy >= wt && yy < y - (k ? 2 : 0)) {
+              c = door ? (x === 0 ? 0x3a231c : 0x6b3a28) : (ax > bay + 1 && ax < b - 2 ? ((x & 1) ? GRN : 0x2f5247) : PLAS);
+              if (door || (ax > bay + 1 && ax < b - 2)) px.push(yy * VIRTUAL_W + cx + x);
+            }
+          }
+          tmPut(L, cx + x, yy, C(c), (x / b) * 0.55, 0.05, z, DF.OBJ, sh);
+        }
+      }
+      // Lan can (kōran) của tầng trên
+      if (k && o.fine) {
+        for (let x = -b - 3; x <= b + 3; x++) {
+          tmPut(L, cx + x, y - 3, C(RED_L), 0, -0.6, z - 1, DF.OBJ);
+          tmPut(L, cx + x, y, C(RED_D), 0, 0.2, z - 1, DF.OBJ);
+          if ((x + 60) % 5 === 0) { tmPut(L, cx + x, y - 1, C(RED), 0, 0, z - 1, DF.OBJ); tmPut(L, cx + x, y - 2, C(RED), 0, 0, z - 1, DF.OBJ); }
+        }
+      }
+      // Đấu củng + rui đỡ mái
+      const br = o.fine ? 3 : 1;
+      for (let j = 0; j < br; j++) {
+        const w = b + 7 - j * 2;
+        for (let x = -w; x <= w; x++) tmPut(L, cx + x, yE + 3 + j, C(((x + 60 + j) % 4) < 2 ? RED : RED_D), 0, 0.5, z - 1, DF.OBJ, 0.8);
+      }
+      const rw = R - (o.fine ? 5 : 3);
+      for (let x = -rw; x <= rw; x++) {
+        const lift = Math.round(o.up * Math.pow(Math.abs(x) / R, 3.4));
+        tmPut(L, cx + x, yE + 1 - lift, C((x & 1) ? 0xd9c08c : RED_D), 0, 0.5, z - 1, DF.OBJ, 0.55);
+        if (o.fine) tmPut(L, cx + x, yE + 2 - lift, C(0x57241f), 0, 0.7, z - 1, DF.OBJ, 0.9);
+      }
+      tmRoof(L, { cx: cx, yE: yE, rh: rh, rt: last ? 2 : bN + 2, R: R, up: o.up, C: C, z: z - 2, snow: o.snow, seed: o.seed + k });
+      if (o.fine) [-1, 1].forEach(function (s) { // chuông gió đầu đao
+        tmPut(L, cx + s * (R - 1), yE + 2 - o.up, C(0xc9a24e), s * 0.4, 0, z - 2, DF.OBJ);
+        tmPut(L, cx + s * (R - 1), yE + 3 - o.up, C(0x8a6a34), s * 0.4, 0, z - 2, DF.OBJ);
+      });
+      storeys.push({ px: px, x: cx, y: Math.round((yE + 8 + y) / 2), b: b });
+      y -= P;
+    }
+    // Sōrin: đế, 9 vòng, ngọn lửa, bảo châu
+    const GOLD = [0x7c5a2c, 0xa87f3c, 0xcfa551, 0xf0d084];
+    let sy = y - 4;
+    const ring = function (w, c) { for (let x = -w; x <= w; x++) tmPut(L, cx + x, sy, C(c), w ? (x / w) * 0.8 : 0, -0.2, z - 3, DF.OBJ); sy--; };
+    if (o.fine) {
+      ring(4, GOLD[1]); ring(3, GOLD[2]); ring(3, GOLD[1]); ring(1, GOLD[0]);
+      for (let k = 0; k < 8; k++) { ring(k < 3 ? 3 : 2, GOLD[2]); ring(0, GOLD[0]); }
+      ring(1, GOLD[2]); ring(2, GOLD[3]); ring(1, GOLD[2]); ring(0, GOLD[1]); ring(1, GOLD[3]); ring(0, GOLD[3]);
+    } else {
+      ring(2, GOLD[1]); ring(1, GOLD[2]);
+      for (let k = 0; k < o.spire; k++) ring(k % 2 ? 1 : 0, GOLD[k % 2 ? 2 : 0]);
+    }
+    return storeys;
+  }
+
+  function tmHall(L, o) { // Chính điện (hondō): mái lớn, hiên cột, bậc đá
+    const cx = o.cx, C = o.C, z = o.z, base = o.base, px = [];
+    const yE = base - 15;
+    for (let y = yE + 2; y <= base - 2; y++) for (let x = -26; x <= 26; x++) {
+      const r = y - yE, post = (x + 26) % 13 === 0 || (x + 26) % 13 === 12, door = !post && r > 4;
+      let c = post ? 0x8a4632 : r <= 4 ? 0xdcd0ba : (((x + 26) % 13) % 3 === 0 ? 0x4b3126 : 0x7a5640);
+      if (door && ((x + 26) % 13) % 3 !== 0 && r < 11) px.push(y * VIRTUAL_W + cx + x);
+      tmPut(L, cx + x, y, C(c), x / 60, 0.05, z, DF.OBJ, clamp(1 - (r - 3) / 7, 0, 1) * 0.9);
+    }
+    for (let x = -34; x <= 34; x++) tmPut(L, cx + x, yE + 1 - Math.round(3 * Math.pow(Math.abs(x) / 38, 3.4)), C((x & 1) ? 0xcdb68a : 0x5a3328), 0, 0.5, z - 1, DF.OBJ, 0.6);
+    tmRoof(L, { cx: cx, yE: yE, rh: 20, rt: 15, R: 38, up: 3, C: C, z: z - 2, snow: o.snow, seed: 71 });
+    for (let x = -16; x <= 16; x++) for (let k = 0; k < 3; k++) {
+      const c = o.snow && k === 0 ? TM_SNOW[3] : TM_TILE[k === 0 ? 4 : k === 1 ? 2 : 1];
+      tmPut(L, cx + x, yE - 22 + k, C(c), 0, k ? 0.2 : -0.8, z - 3, DF.OBJ);
+    }
+    [-1, 1].forEach(function (s) { for (let k = 0; k < 4; k++) tmPut(L, cx + s * (16 + (k > 2 ? 0 : 1) - (k === 3 ? 1 : 0)), yE - 22 - k, C(0xb8934a), s * 0.5, -0.4, z - 3, DF.OBJ); });
+    for (let y = base - 1; y <= base; y++) for (let x = -31; x <= 31; x++) tmPut(L, cx + x, y, C(TM_STONE[y === base ? 2 : 3]), 0, y === base ? 0.2 : -0.7, z - 1, DF.OBJ);
+    return { px: px, x: cx, y: base - 6 };
+  }
+
+  function tmBranch(L, x, y, a, len, w, seed, cols, z, snow) {
+    const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+    tmLine(L, x, y, ex, ey, w, cols[1], -0.1, 0, z, DF.OBJ);
+    if (snow && len > 3.4 && Math.abs(Math.cos(a)) > 0.5) tmLine(L, x, y - 1, ex, ey - 1, 1, TM_SNOW[3], 0, -0.8, z, DF.OBJ);
+    if (len < 3.2) return;
+    const s = hash01(seed, 1, 91), n = len > 10 ? 3 : 2;
+    for (let k = 0; k < n; k++) {
+      const da = (k - (n - 1) / 2) * (0.85 + s * 0.4) + (hash01(seed, k, 93) - 0.5) * 0.55;
+      tmBranch(L, ex, ey, a + da, len * (0.6 + hash01(seed, k, 95) * 0.2), w > 2 ? 2 : 1, seed * 3 + k + 1, cols, z, snow);
+    }
+  }
+  // Cây theo mùa: thân + tán cụm (anh đào / phong), mùa đông trơ cành phủ tuyết
+  function tmTree(L, D, x, base, h, seed, S, winter, z) {
+    const bark = [0x35262a, 0x574038];
+    if (winter) { tmBranch(L, x, base, -Math.PI / 2 + (hash01(seed, 9, 1) - 0.5) * 0.3, h * 0.36, 3, seed, bark, z, true); return; }
+    const bend = (hash01(seed, 7, 1) > 0.5 ? 1 : -1) * h * 0.09;
+    tmLine(L, x - bend, base, x + bend, base - h * 0.27, 4, bark[1], 0, 0, z, DF.OBJ);
+    tmLine(L, x + bend, base - h * 0.27, x, base - h * 0.6, 3, bark[1], 0, 0, z, DF.OBJ);
+    for (let k = 0; k < 3; k++) dfPut(L, x - bend - 3 + k * 3, base, bark[0], 0, 0.4, z, DF.OBJ);
+    tmLine(L, x, base - h * 0.35, x - h * 0.28, base - h * 0.62, 1, bark[1], 0, 0, z, DF.OBJ);
+    tmLine(L, x + 1, base - h * 0.4, x + h * 0.3, base - h * 0.66, 1, bark[1], 0, 0, z, DF.OBJ);
+    [[0, -0.86, 0.34, 0.22], [-0.34, -0.66, 0.27, 0.17], [0.36, -0.68, 0.28, 0.17], [-0.08, -0.6, 0.26, 0.15], [0.16, -0.94, 0.2, 0.13]].forEach(function (q, k) {
+      const jx = (hash01(seed, k, 5) - 0.5) * h * 0.14;
+      dfLeafCluster(L, x + q[0] * h + jx, base + q[1] * h, q[2] * h, q[3] * h, seed + k * 3, S.leaf, z, DF.OBJ | DF.TRANSL);
+      D.crowns.push([x + q[0] * h + jx, base + q[1] * h, q[2] * h, q[3] * h]);
+    });
+  }
+  function tmPine(L, x, base, s, winter, z, seed) { // tùng uốn (niwaki): tán dẹt từng tầng
+    const p = [[0, 0], [-3 * s, -9 * s], [2 * s, -17 * s], [-1 * s, -26 * s]];
+    for (let k = 0; k < 3; k++) tmLine(L, x + p[k][0], base + p[k][1], x + p[k + 1][0], base + p[k + 1][1], 3 - (k > 1 ? 1 : 0), 0x54393a, 0, 0, z, DF.OBJ);
+    [[-13, -13, 10, 3.4], [11, -18, 9, 3.2], [-9, -23, 8, 3], [1, -30, 8, 3.6], [8, -9, 6, 2.4]].forEach(function (q, k) {
+      const cx = x + q[0] * s, cy = base + q[1] * s;
+      tmLine(L, x, cy + 3, cx, cy + 1, 1, 0x54393a, 0, 0, z, DF.OBJ);
+      dfLeafCluster(L, cx, cy, q[2] * s, q[3] * s, seed + k, TM_PINE, z, DF.OBJ);
+      if (winter) for (let xx = -q[2] * s * 0.85; xx <= q[2] * s * 0.85; xx++) {
+        const top = cy - q[3] * s * Math.sqrt(Math.max(0, 1 - Math.pow(xx / (q[2] * s), 2)));
+        dfPut(L, cx + xx, top - 1, TM_SNOW[3], 0, -0.8, z, DF.OBJ); dfPut(L, cx + xx, top, TM_SNOW[2], 0, -0.6, z, DF.OBJ);
+      }
+    });
+  }
+  function tmRock(L, cx, cy, rx, ry, seed, z, snow) {
+    for (let y = Math.floor(cy - ry); y <= cy; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry, lob = 1 + 0.12 * Math.sin(Math.atan2(dy, dx) * 4 + seed);
+      if (Math.hypot(dx, dy) > lob) continue;
+      const f = dx + dy * 0.3 < -0.25 ? 0 : dx < 0.35 ? 1 : 2, top = Math.hypot(dx, dy - 1.6 / ry) > lob;
+      dfPut(L, x, y, snow && top ? TM_SNOW[3] : TM_STONE[top ? 3 : 2], [-0.6, 0.05, 0.6][f], top ? -0.8 : -0.15, z, DF.OBJ);
+    }
+  }
+
+  const tmPondTop = function (x) { return 197 + Math.round(1.5 * Math.sin(x * 0.043 + 0.6) + 0.9 * Math.sin(x * 0.12)); };
+  const tmNearBank = function (x) { return x > 352 ? 222 - Math.round(7 * Math.pow(clamp((x - 352) / 50, 0, 1), 0.8) + Math.sin(x * 0.3)) : 223; };
+  const tmExt = function (i) { return dfTopL[i] === 0; };
+
+  function tmBlendExt(x, y, c, a) { x = Math.round(x); y = Math.round(y); if (dfInb(x, y)) { const i = y * VIRTUAL_W + x; if (dfTopL[i] === 0) dfBlendI(i, c, a); } }
+  function tmBlendWater(x, y, c, a) { x = Math.round(x); y = Math.round(y); if (dfInb(x, y)) { const i = y * VIRTUAL_W + x; if (dfWaterOnly(i)) dfBlendI(i, c, a); } }
+  function tmAddSky(x, y, c, a) { x = Math.round(x); y = Math.round(y); if (dfInb(x, y)) { const i = y * VIRTUAL_W + x; if (dfSkyOnly(i)) dfAddI(i, c, a); } }
+  function tmGlowExt(x, y, r, c, a) {
+    x = Math.round(x); y = Math.round(y);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const d = Math.hypot(dx, dy) / r;
+      if (d < 1 && dfInb(x + dx, y + dy) && tmExt((y + dy) * VIRTUAL_W + x + dx)) dfAddI((y + dy) * VIRTUAL_W + x + dx, c, a * (1 - d));
+    }
+  }
+
+  // Khung shoji: nan gỗ + giấy washi (DF.TRANSL đánh dấu giấy để bóng cành cây chỉ rơi trên giấy)
+  function tmShoji(L, x0, x1, y0, y1, dark, nv, nh) {
+    const koshi = y1 - 24, gx = (x1 - x0) / nv, gy = (koshi - y0) / nh, barX = [], pap = dark ? DF.OBJ | DF.TRANSL : DF.OBJ | DF.TRANSL | DF.UNLIT;
+    for (let k = 1; k < nv; k++) barX.push(x0 + Math.round(k * gx));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const edge = x < x0 + 2 || x > x1 - 2 || y < y0 + 2 || y > y1 - 2 || (y >= koshi - 2 && y <= koshi);
+      if (edge) { dfPut(L, x, y, TM_WOOD[x === x0 || y === koshi - 2 ? 4 : 3], x < x0 + 2 ? -0.5 : x > x1 - 2 ? 0.5 : 0, y === koshi - 2 ? -0.6 : 0, 66, DF.OBJ); continue; }
+      if (y > koshi) { dfPut(L, x, y, (y - koshi) % 7 === 0 ? TM_WOOD[1] : TM_WOOD[2], 0, (y - koshi) % 7 === 1 ? -0.5 : 0, 70, DF.OBJ); continue; }
+      if (barX.indexOf(x) !== -1 || Math.round((y - y0) % gy) === 0) tmPut(L, x, y, dark ? TM_WOOD[2] : TM_WOOD[3], 0, 0, 68, DF.OBJ);
+      else {
+        const v = (y - y0) / (koshi - y0);
+        const c = dark ? 0xd8cbb2 : (v < 0.3 ? 0xfaf4e4 : v < 0.72 ? 0xf5ecd6 : 0xecdfc4);
+        tmPut(L, x, y, c, 0, -0.1, 72, pap);
+      }
+    }
+  }
+
+  function tmInterior(dark, season, S, D, P) {
+    const L = tmNewLayer(), W = TM_WOOD, winter = season === "winter", OBJ = DF.OBJ;
+    // Nắng/trăng xiên qua cửa: chiếu ngược từng pixel sàn về mặt phẳng cửa để biết cột / shoji nào chắn
+    const shade = function (x, y) {
+      const xo = x - (y - 236) * 1.25;
+      if (y > 259 - (x % 2) * 0) return 0.92;
+      if (xo > 425 || (xo > -3 && xo < 11)) return 0.92;
+      if (xo >= 11 && xo <= 36) return (Math.floor(xo - 11) % 6 === 0 || (y % 5 === 0)) ? 0.85 : 0.5;
+      return 0;
+    };
+    // Sàn engawa: ván chạy dọc hiên, rộng dần về phía mắt nhìn
+    const rows = [224, 226, 229, 233, 238, 243];
+    for (let r = 0; r < 5; r++) for (let y = rows[r]; y < rows[r + 1]; y++) for (let x = TM.PIL_L + 1; x < VIRTUAL_W; x++) {
+      const k = y - rows[r], jx = 120 + hash01(r, 1, 501) * 210, j = x === Math.round(TM.VPX + (jx - TM.VPX) * (y - TM.VPY) / 60);
+      const grain = hash01((x + r * 37) >> 4, y, 503) > 0.72;
+      let c = W[k === 0 ? 4 : grain ? 2 : 3];
+      if (k === rows[r + 1] - rows[r] - 1 && r < 4 || j) c = W[1];
+      if (winter && y - 224 < 3.2 + 1.5 * Math.sin(x * 0.045 + 1) + 1.1 * Math.sin(x * 0.13)) c = TM_SNOW[y === 224 ? 3 : y - 224 < 2 ? 2 : 1];
+      tmPut(L, x, y, c, 0, k === 0 ? -0.95 : -0.72, 84, OBJ, shade(x, y));
+    }
+    // Ngưỡng cửa (shikii) với 2 rãnh trượt
+    for (let y = 243; y <= 246; y++) for (let x = 0; x < VIRTUAL_W; x++) tmPut(L, x, y, W[[4, 1, 3, 0][y - 243]], 0, y === 243 ? -0.9 : -0.5, 80, OBJ, shade(x, y));
+    // Tatami: chiếu lát theo phối cảnh, viền heri hội tụ về điểm tụ
+    for (let y = 247; y < VIRTUAL_H; y++) for (let x = 0; x < VIRTUAL_W; x++) {
+      const p = (y - TM.VPY) / (269 - TM.VPY), xf = TM.VPX + (x - TM.VPX) / p, m = ((xf - 20) % 150 + 150) % 150, id = Math.floor((xf - 20) / 150) & 1;
+      const heri = m < 5 || (id ? y >= 256 && y <= 257 : false);
+      const weave = (y & 1) ? 0 : 1;
+      let c = [[0xb8a868, 0xc4b577], [0xaca266, 0xb8ae72]][id][weave];
+      if (hash01(xf >> 3, y, 507) > 0.86) c = dfMixHex(c, 0x8f8a4e, 0.35);
+      if (heri) c = (Math.floor(xf / 3) + (y >> 1)) % 4 === 0 ? 0x5d7a5e : 0x2f4a3c;
+      tmPut(L, x, y, c, id ? 0.08 : -0.08, -0.72, 76, OBJ, shade(x, y));
+    }
+    // Trên cùng: vách trát + xà nageshi + kamoi
+    for (let y = 0; y < TM.TOP; y++) for (let x = 0; x < VIRTUAL_W; x++) {
+      let c, ny = 0, sh = 0.75;
+      if (y < 8) c = y === 7 ? 0x9b8661 : hash01(x >> 3, y >> 1, 511) > 0.8 ? 0xc3ad84 : 0xcbb68e;
+      else if (y < 17) { const g = hash01((x + (y >> 1) * 23) >> 5, y, 513); c = y === 8 ? W[4] : y > 14 ? W[1] : g > 0.7 ? W[2] : W[3]; ny = y === 8 ? -0.7 : y > 14 ? 0.5 : 0; sh = 0.45; } else c = y === 18 ? W[0] : W[2];
+      tmPut(L, x, y, c, 0, ny, 58, OBJ, sh);
+    }
+    [66, 222, 378, 432].forEach(function (x) { // kugi-kakushi: ốp đồng che đinh
+      [[0, -2], [-1, -1], [0, -1], [1, -1], [-2, 0], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [0, 1], [1, 1], [0, 2]].forEach(function (q) { dfPut(L, x + q[0], 11 + q[1], q[0] + q[1] < 0 ? 0xe0bd6a : 0xa8803c, q[0] * 0.3, q[1] * 0.3, 54, OBJ); });
+    });
+    tmShoji(L, 9, TM.SHOJI_L, TM.TOP, 242, dark, 3, 11);
+    tmShoji(L, 438, 459, TM.TOP, 242, dark, 3, 11);
+    tmShoji(L, 460, 481, TM.TOP, 242, dark, 3, 11);
+    const pillar = function (x0, x1) {
+      for (let y = TM.TOP; y <= 246; y++) for (let x = x0; x <= x1; x++) {
+        const u = (x - x0) / (x1 - x0), g = hash01(x, y >> 5, 517) > 0.6;
+        tmPut(L, x, y, y > 240 ? W[1] : x === x0 ? W[4] : g ? W[2] : W[3], (u - 0.5) * 1.3, 0, 60, OBJ, u > 0.35 ? 0.5 : 0);
+      }
+    };
+    pillar(0, TM.PIL_L); pillar(TM.PIL_R0, TM.PIL_R1);
+
+    // ---- Đồ đạc góc phải-dưới ----
+    const PB = { x0: 300, y0: 18, x1: 478, y1: 268 };
+    const ax = TM.ANDON_X, em = dark ? DF.UNLIT | DF.EMIS | OBJ : OBJ;
+    for (let y = 211; y <= 246; y++) for (let x = ax - 9; x <= ax + 9; x++) {
+      const dx = Math.abs(x - ax), dy = Math.abs(y - 231), post = dx >= 8 || y < 213 || y > 244 || y === 222 || y === 236;
+      const heat = dx / 8 + dy / 17;
+      dfPut(P, x, y, post ? 0x4e3024 : dark ? (heat < 0.55 ? 0xfff4cf : heat < 0.95 ? 0xffe09a : heat < 1.35 ? 0xf9c06a : 0xe89c4c) : 0xf3e8cf, post ? (x < ax ? -0.5 : 0.5) : 0, 0, 38, post ? OBJ : em);
+    }
+    tmBox(P, ax - 9, 247, ax - 8, 252, 0x4e3024, -0.4, 0, 38, OBJ); tmBox(P, ax + 8, 247, ax + 9, 252, 0x3c241c, 0.4, 0, 38, OBJ);
+    tmBox(P, ax - 11, 253, ax + 11, 253, 0x7a4c36, 0, -0.8, 38, OBJ); tmBox(P, ax - 11, 254, ax + 11, 256, 0x4e3024, 0, 0.1, 38, OBJ);
+    // Bàn sơn mài thấp
+    for (let y = 249; y <= 253; y++) for (let x = 376 - (y - 249); x <= 434 + (y - 249) * 0.4; x++) dfPut(P, x, y, y === 249 ? 0xa35240 : (hash01(x >> 3, y, 521) > 0.75 ? 0x8a4032 : 0x79352b), 0, -0.85, 34, OBJ);
+    tmBox(P, 372, 254, 436, 255, 0x4d211d, 0, 0.2, 34, OBJ);
+    [375, 430].forEach(function (x) { tmBox(P, x, 256, x + 3, 264, 0x4d211d, -0.3, 0, 34, OBJ); });
+    // Chén trà + đế
+    tmBox(P, 388, 249, 398, 249, 0x3b2a24, 0, -0.6, 32, OBJ);
+    for (let y = 242; y <= 248; y++) { const w = y < 247 ? 4 : 3; for (let x = -w; x <= w; x++) dfPut(P, 393 + x, y, y === 242 ? 0x8fae6a : y === 243 ? 0xdfe6dc : y === 245 ? 0x4d6e86 : 0xc6d0c8, x / 5, y === 242 ? -0.8 : 0, 32, OBJ); }
+    // Lọ hoa theo mùa (ikebana)
+    const vx = 421, prof = [2, 2, 3, 4, 5, 5, 5, 4, 3];
+    prof.forEach(function (w, k) { for (let x = -w; x <= w; x++) dfPut(P, vx + x, 241 + k, k < 2 ? 0x9dc0b2 : x < -w + 2 ? 0xa9cbbd : 0x7ba394, x / (w + 1), 0, 32, OBJ); });
+    const dot = function (x, y, c) { dfPut(P, x, y, c, 0, -0.4, 31, OBJ); dfPut(P, x + 1, y, c, 0.3, -0.2, 31, OBJ); };
+    if (season === "autumn") { // susuki + dango ngắm trăng
+      tmBox(P, 400, 248, 413, 248, 0xc79a62, 0, -0.6, 31, OBJ);
+      [[0, 0], [5, 0], [10, 0], [2, -4], [7, -4], [5, -8]].forEach(function (q) { // viên tròn 4px, mỗi viên một mặt sáng / mặt tối
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if ((x % 3 || y % 3)) dfPut(P, 400 + q[0] + x, 244 + q[1] + y, x + y > 4 ? 0xc9b99d : 0xfaf5e8, x / 3 - 0.5, y / 3 - 0.6, 30, OBJ);
+      });
+    } else {
+      const stem = season === "summer" ? 0x4f8248 : 0x5d4338, bl = { spring: [0xf6bccb, 0xfde4ea], summer: [0x6a62c4, 0xa49be6], winter: [0xc93a42, 0xf4c95a] }[season];
+      [[-14, 22], [2, 29], [11, 18]].forEach(function (q, s) {
+        for (let k = 0; k <= 20; k++) { const u = k / 20; dfPut(P, vx + q[0] * u + Math.sin(u * 3 + s) * 1.2, 241 - q[1] * u, stem, 0, 0, 32, OBJ); }
+        const nb = season === "summer" ? 1 : 4;
+        for (let k = 0; k < nb; k++) {
+          const u = nb === 1 ? 1 : 0.45 + k * 0.18, x = Math.round(vx + q[0] * u + Math.sin(u * 3 + s) * 1.2) - (k % 2), y = Math.round(241 - q[1] * u);
+          if (season !== "summer") { dot(x, y, bl[0]); dot(x, y - 1, k % 2 ? bl[0] : bl[1]); }
+          if (season === "summer") { // hoa diên vĩ: 3 cánh dựng, 3 cánh rủ, họng vàng
+            [[0, -3, 1], [-1, -2, 1], [1, -2, 1], [0, -2, 0], [-3, 0, 0], [-2, -1, 0], [2, -1, 0], [3, 0, 0], [-3, 1, 1], [3, 1, 1], [-1, 0, 0], [0, 0, 0], [1, 0, 0], [0, 2, 1], [0, 1, 0], [-1, -1, 0], [1, -1, 0]].forEach(function (c) { dfPut(P, x + c[0], y + c[1], bl[c[2]], c[0] / 4, c[1] / 4 - 0.2, 31, OBJ); });
+            dfPut(P, x, y - 1, 0xf5cf52, 0, -0.3, 31, OBJ); tmLine(P, vx - 1 + s, 241, vx + q[0] * 0.5 - 4 + s * 3, 241 - q[1] * 0.85, 1, 0x6da35a, 0, 0, 33, OBJ); }
+        }
+      });
+    }
+    // Đèn đồng treo hiên (tsuri-dōrō)
+    const tx = TM.TSURI_X, BR = [0x3c4a40, 0x5a6b57, 0x7f8d6e, 0xa9ad82];
+    for (let y = TM.TOP; y < 27; y++) dfPut(P, tx, y, BR[y % 2 ? 1 : 2], 0, 0, 50, OBJ);
+    for (let k = 0; k < 4; k++) for (let x = -(2 + k * 2); x <= 2 + k * 2; x++) dfPut(P, tx + x, 27 + k - (Math.abs(x) === 8 ? 1 : 0), k === 3 ? BR[1] : BR[2], x / 9, -0.6, 50, OBJ);
+    for (let y = 31; y <= 39; y++) for (let x = -5; x <= 5; x++) { const f = Math.abs(x) === 5 || x === 0 || y === 31 || y === 39 || y === 35; dfPut(P, tx + x, y, f ? BR[1] : dark ? (Math.abs(x) < 4 ? 0xffcf82 : 0xf0a850) : 0x8a8f74, x / 7, 0, 50, f || !dark ? OBJ : em); }
+    tmBox(P, tx - 7, 40, tx + 7, 40, BR[2], 0, -0.5, 50, OBJ); tmBox(P, tx - 5, 41, tx + 5, 41, BR[0], 0, 0.5, 50, OBJ);
+    dfOutline(P, dark ? 0x140f18 : 0x2e2024, 55, PB); dfMerge(L, P, PB);
+    if (season === "autumn") [[-14, 25, 5], [-6, 32, 6], [5, 28, 5], [11, 19, 4]].forEach(function (q) { // cỏ lau susuki: vẽ sau outline để bông tơi, không viền
+      for (let k = 0; k <= 34; k++) {
+        const u = k / 34, x = vx + q[0] * u * u, y = 241 - q[1] * u + q[2] * u * u * u, s = q[0] < 0 ? -1 : 1;
+        if (u < 0.6) { dfPut(L, x, y, 0x9a9650, 0, 0, 30, OBJ); continue; }
+        dfPut(L, x, y, 0xf3e6c6, 0, -0.5, 30, OBJ); dfPut(L, x + s, y + 1, 0xd9c497, 0, 0, 30, OBJ);
+        if (k % 3 === 0) { dfPut(L, x + s * 2, y + 2, 0xd9c497, 0, 0, 30, OBJ); dfPut(L, x - s, y, 0xf3e6c6, 0, -0.3, 30, OBJ); }
+      }
+    });
+    // Bóng tiếp đất của bàn và đèn
+    for (let x = 362; x <= 474; x++) for (let y = 257; y <= 265; y++) {
+      const i = y * VIRTUAL_W + x; if (L.z[i] !== 76) continue;
+      if ((x > 374 && x < 440 && y > 260 + ((x & 1) ? 0 : 1) - 3) || (x > 447 && y < 259)) L.ao[i] = 150;
+    }
+    // Vụn mùa trên hiên: cánh hoa / lá phong
+    if (season === "spring" || season === "autumn") for (let k = 0; k < 15; k++) {
+      const x = 60 + Math.floor(Math.pow(hash01(k, 1, 531), 0.7) * 360), y = 226 + Math.floor(hash01(k, 2, 531) * 16), i = y * VIRTUAL_W + x;
+      if (L.z[i] !== 84) continue;
+      dfPut(L, x, y, S.petal[k % 3], 0, -0.7, 83, OBJ); dfPut(L, x + 1, y, S.petal[(k + 1) % 3], 0, -0.7, 83, OBJ);
+    }
+
+    // Bóng cành cây in trên giấy shoji
+    const sp = dfSprite(46, 120), leafy = !winter;
+    const seg = function (x0, y0, x1, y1, w) { const n = 40; for (let k = 0; k <= n; k++) for (let j = 0; j < w; j++) dfSp(sp, lerp(x0, x1, k / n), lerp(y0, y1, k / n) + j, 1); };
+    seg(45, 22, 26, 44, 3); seg(26, 44, 6, 52, 2); seg(30, 40, 20, 18, 1); seg(20, 47, 12, 76, 1); seg(38, 30, 34, 66, 1); seg(12, 51, 4, 34, 1);
+    if (leafy) for (let k = 0; k < 26; k++) {
+      const a = [[20, 18], [6, 52], [12, 76], [34, 66], [4, 34], [27, 42]][k % 6], x = a[0] + (hash01(k, 1, 541) - 0.5) * 15, y = a[1] + (hash01(k, 2, 541) - 0.5) * 17, r = 2 + Math.floor(hash01(k, 3, 541) * 2.6);
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy * 1.6 <= r * r) dfSp(sp, x + dx, y + dy, 1);
+    }
+    D.branch = []; for (let i = 0; i < sp.p.length; i++) if (sp.p[i] !== -1) D.branch.push([i % sp.w, (i / sp.w) | 0]);
+    return L;
+  }
+
+  // Shishi-odoshi: ống tre đầy nước → gục xuống → bật lại gõ đá (một nhịp chung 9s)
+  function tmShishi(t, dark) {
+    const u = dfCyc(t, 9, 0.2), REST = -0.5, DOWN = 0.55;
+    let a = REST + 0.1 * Math.min(1, u / 0.84);
+    if (u > 0.84 && u <= 0.88) a = lerp(REST + 0.1, DOWN, (u - 0.84) / 0.04); else if (u > 0.88 && u <= 0.93) a = DOWN; else if (u > 0.93 && u <= 0.95) a = lerp(DOWN, REST, (u - 0.93) / 0.02); else if (u > 0.95 && u < 0.965) a = REST + 0.14;
+    const px = 348, py = 213, ca = Math.cos(a), sa = Math.sin(a), hi = dark ? 0x5f7048 : 0xb9c46a, md = dark ? 0x414f36 : 0x8c9c48, lo = dark ? 0x2b3529 : 0x5c6a32;
+    for (let k = -10; k <= 11; k++) { const x = px + k * ca, y = py + k * sa, nd = k === -4 || k === 5; tmBlendExt(x, y - 1, nd ? md : hi, 1); tmBlendExt(x, y, nd ? lo : md, 1); tmBlendExt(x, y + 1, lo, 1); }
+    for (let k = 0; k < 13; k++) { tmBlendExt(359 + k, 202 - Math.round(k * 0.15), md, 1); tmBlendExt(359 + k, 203 - Math.round(k * 0.15), lo, 1); } // vòi tre
+    const wc = dark ? 0x9fb8e4 : 0xeffafc;
+    for (let y = 204; y < (a > 0 ? 220 : 208); y++) if ((y + Math.floor(t * 12)) % 4) tmBlendExt(358, y, wc, 0.8);
+    if (a > 0.3) for (let k = 0; k < 7; k++) tmBlendExt(px + 11 * ca + 1 + (k > 3 ? 1 : 0), py + 11 * sa + k, wc, 0.85);
+    if (u > 0.9) { const r = (u - 0.9) / 0.1; for (let k = 0; k < 28; k++) { const g = k / 28 * 6.283; tmBlendWater(336 + Math.cos(g) * (3 + r * 15), 214 + Math.sin(g) * (1 + r * 4), wc, (1 - r) * 0.6); } }
+  }
+
+  function tmWeather(D, t, wind, dark) {
+    const S = D.S, season = D.season;
+    const dim = function (c) { return dark ? dfMixHex(c, 0x3a4270, 0.35) : c; };
+    if (season === "winter") {
+      for (let k = 0; k < 150; k++) {
+        const near = k % 5 === 0, v = near ? 26 : 13 + hash01(k, 1, 601) * 8, y = (hash01(k, 2, 601) * 210 + t * v) % 210 + 19;
+        const x = (((hash01(k, 3, 601) * 520 - t * (near ? 9 : 5) * wind + Math.sin(t * 0.9 + k) * 4) % 420) + 420) % 420 + 20;
+        tmBlendExt(x, y, S.petal[k % 3], near ? 0.95 : 0.7); if (near) tmBlendExt(x + 1, y, S.petal[1], 0.75);
+      }
+      return;
+    }
+    if (season === "summer") {
+      if (!dark) return;
+      for (let k = 0; k < 16; k++) { // đom đóm
+        const x = 70 + hash01(k, 1, 611) * 330 + Math.sin(t * 0.37 + k * 2) * 13, y = 186 + hash01(k, 2, 611) * 34 + Math.cos(t * 0.46 + k) * 6, p = Math.sin(t * 1.5 + k * 1.9);
+        if (p < 0.1) continue;
+        tmBlendExt(x, y, 0xf4ffb0, p); tmGlowExt(x, y, 4, 0xb6d65a, 0.3 * p);
+      }
+      return;
+    }
+    const n = season === "spring" ? 52 : 30;
+    for (let k = 0; k < n; k++) {
+      const v = 9 + hash01(k, 1, 621) * 8, span = 212, prog = hash01(k, 2, 621) * span + t * v, y = 18 + prog % span, gen = Math.floor(prog / span);
+      const x = 440 - hash01(k, 3 + gen, 621) * 390 - (prog % span) * 0.55 * wind + Math.sin(t * 1.3 + k * 1.7) * 6;
+      const c = dim(S.petal[k % 3]), open = Math.floor(t * 4 + k) % 3;
+      tmBlendExt(x, y, c, 0.95); if (open) tmBlendExt(x + 1, y + (open === 2 ? 1 : 0), c, 0.85);
+      if (season === "autumn" && open === 1) tmBlendExt(x, y + 1, c, 0.9);
+    }
+    for (let k = 0; k < 3; k++) { // vài cánh lọt vào gian phòng
+      const u = dfCyc(t, 13, k / 3), x = 330 - u * 170 - k * 50 + Math.sin(t * 1.2 + k) * 7, y = 196 + u * 66;
+      if (u < 0.92 && y > 224) { dfBlend(x, y, dim(S.petal[k]), 0.95); dfBlend(x + 1, y, dim(S.petal[k]), 0.95); }
+    }
+  }
+
+  function tmIndoor(D, t, focusActive, dark, flick, boost, wind) {
+    const fl = dfLayersNow[1].LB.G.fl, sway = Math.round(Math.sin(t * 0.8) * 1.4 * wind), sway2 = Math.round(Math.sin(t * 0.8 - 0.9) * 1.2 * wind);
+    const sc = dark ? 0x1c2444 : 0xa38f74, sa = dark ? 0.2 : 0.42;
+    for (let k = 0; k < D.branch.length; k++) {
+      const q = D.branch[k], sx = q[0] < 22 ? sway : sway2;
+      [[437 + q[0] + sx, 44 + q[1]], [-8 + q[0] + sx, 78 + q[1]]].forEach(function (p) {
+        if (p[0] < 0 || p[0] >= VIRTUAL_W) return;
+        const i = p[1] * VIRTUAL_W + p[0]; if (dfTopL[i] === 1 && (fl[i] & DF.TRANSL)) dfBlendI(i, sc, sa);
+      });
+    }
+    if (dark) { dfGlow(TM.ANDON_X, 230, 20, 0xffb860, 0.1 * boost * flick); dfGlow(TM.TSURI_X, 35, 12, 0xff9c48, 0.13 * boost); tmGlowExt(TM.TORO_X, 205, 11, 0xff9a40, 0.22 * boost * flick); } else if (focusActive) dfGlow(TM.ANDON_X, 230, 13, 0xffd89a, 0.2 * flick);
+    // Hơi trà
+    for (let k = 0; k < 6; k++) {
+      const u = dfCyc(t, 4.2, k / 6), x = 393 + Math.round(Math.sin(u * 5 + t * 0.4 + k) * 2), y = Math.round(240 - u * 17), a = (1 - u) * (focusActive ? 0.55 : 0.36);
+      dfBlend(x, y, 0xf6f2ea, a); if (u > 0.3) dfBlend(x + 1, y - 1, 0xf6f2ea, a * 0.7);
+    }
+    if (focusActive) { // nén hương tập trung trên bàn
+      for (let y = 238; y < 249; y++) dfPx(381, y, 0x7a5a3a);
+      dfRect(379, 248, 5, 1, 0x8a8f94); dfPx(381, 237, Math.floor(t * 3) % 3 ? 0xff7a3a : 0xffb45a);
+      for (let k = 0; k < 9; k++) { const u = dfCyc(t, 5.5, k / 9); dfBlend(381 + Math.sin(u * 7 + t * 0.6) * 2.6 * u, 236 - u * 30, dark ? 0xb8bcd4 : 0xffffff, (1 - u) * 0.5); }
+    }
+    if (D.season === "summer") { // fūrin
+      const s = Math.sin(t * 1.7) * 2.2 * wind, x0 = 352;
+      for (let y = 20; y < 26; y++) dfPx(x0, y, dark ? 0x9aa6c4 : 0x5a5f6a);
+      [2, 4, 5, 5, 5, 5, 5, 4].forEach(function (w, k) { // bầu thủy tinh: vành sáng, vệt bóng bên trái, nét cá vàng lượn chéo
+        for (let x = -w; x <= w; x++) {
+          const rim = Math.abs(x) === w || k === 0 || k === 7, fish = (k === 3 && x >= 0 && x <= 2) || (k === 4 && x >= -2 && x <= 1) || (k === 2 && x === 3);
+          dfBlend(x0 + x, 26 + k, fish ? 0xe8574a : rim ? 0xdff6fb : x === -w + 2 && k < 5 ? 0xffffff : 0x8fcbe0, fish ? 0.95 : rim ? 0.85 : x === -w + 2 ? 0.8 : 0.42);
+        }
+      });
+      for (let y = 34; y < 39; y++) dfPx(x0 + s * (y - 30) / 12, y, dark ? 0x9aa6c4 : 0x5a5f6a);
+      for (let y = 39; y < 52; y++) for (let x = -2; x <= 2; x++) dfPx(x0 + x + s * (y - 30) / 12, y, y > 42 && y < 49 && x === 0 && y % 2 ? 0xc65a4c : dark ? 0xb9bfd6 : 0xf6f1e2);
+    }
+  }
+
+  DF_SCENES.temple = {
+    seasonal: true,
+    bake: function (dark, season) {
+      const S = TM_SEASON[season] || TM_SEASON.spring, winter = season === "winter";
+      const L = tmNewLayer(), D = { dark: dark, season: season, crowns: [], stars: [], leaf: [], pond: null };
+      const HAZE = dark ? S.hazeN : S.hazeD;
+      const hz = function (f) { return function (c) { return dfMixHex(c, HAZE, f); }; };
+      const UNL = DF.UNLIT, sky = dark ? S.night : S.day;
+      tmSky(L, 186, sky);
+
+      if (dark) {
+        const mx = TM.MOON_X, my = TM.MOON_Y, mr = season === "autumn" ? 14 : 11;
+        const hot = season === "autumn" ? [0xfff0cc, 0xf7dda6, 0xe3bf86] : [0xfbfcff, 0xe6ebf4, 0xc6d0e2];
+        for (let dy = -30; dy <= 30; dy++) for (let dx = -30; dx <= 30; dx++) {
+          const d = Math.hypot(dx, dy), x = mx + dx, y = my + dy;
+          if (d <= mr + 0.3) {
+            const cr = Math.sin(dx * 0.55 + 1) + Math.cos(dy * 0.6 + dx * 0.2);
+            dfPut(L, x, y, dx + dy < -mr * 0.75 ? hot[0] : cr > 1.25 && d < mr - 2 ? hot[2] : hot[1], 0, 0, 248, DF.SKY | UNL);
+          } else if (d < mr + 13) {
+            const c = L.col[y * VIRTUAL_W + x], f = d < mr + 5 ? 0.17 : 0.07;
+            dfPut(L, x, y, dfMixHex(c, hot[2], f), 0, 0, 249, DF.SKY | UNL);
+          }
+        }
+        for (let k = 0; k < 74; k++) {
+          const x = Math.floor(hash01(k, 1, 205) * VIRTUAL_W), y = 22 + Math.floor(Math.pow(hash01(k, 2, 205), 1.4) * 100), b = hash01(k, 3, 205);
+          if (Math.hypot(x - mx, y - my) < 30) continue;
+          dfPut(L, x, y, b > 0.84 ? 0xf6f8ff : dfMixHex(sky[2], 0xb8c6ea, 0.55), 0, 0, 249, DF.SKY | UNL);
+          if (b > 0.84) D.stars.push({ x: x, y: y, k: k });
+        }
+      }
+
+      // Núi xa → đồi rừng: mỗi lớp một sắc, lùi dần vào sương
+      const ridge = function (x, k) {
+        if (k === 0) return 139 - 25 * Math.exp(-Math.pow((x - 138) / 74, 2)) - 13 * Math.exp(-Math.pow((x - 262) / 50, 2)) - 5 * Math.sin(x * 0.031 + 0.5) - 2 * Math.sin(x * 0.11);
+        if (k === 1) return 157 - 11 * Math.exp(-Math.pow((x - 44) / 58, 2)) - 13 * Math.exp(-Math.pow((x - 238) / 62, 2)) - 3 * Math.sin(x * 0.047 + 2) - 1.4 * Math.sin(x * 0.19);
+        return 171 - 9 * Math.exp(-Math.pow((x - 300) / 72, 2)) - 2.5 * Math.sin(x * 0.06 + 1) - 1.5 * Math.sin(x * 0.27);
+      };
+      const RY = [0, 1, 2].map(function (k) { const a = new Float32Array(VIRTUAL_W); for (let x = 0; x < VIRTUAL_W; x++) a[x] = ridge(x, k); return a; });
+      const nightC = function (c, f) { return dark ? dfMixHex(c, 0x1a2348, f) : c; };
+      [[S.far, 0.56, 236], [S.mid, 0.4, 226]].forEach(function (pl, k) {
+        const C = hz(pl[1]), base = nightC(pl[0], 0.55);
+        const lit = C(winter ? dfMixHex(base, dark ? 0xaebfe4 : 0xffffff, 0.34) : dfMixHex(base, dark ? 0x9fb0dc : 0xfff3dc, 0.15)), body = C(base), foot = hz(Math.min(0.9, pl[1] + 0.26))(base);
+        for (let x = TM.VX0; x <= TM.VX1; x++) {
+          const top = Math.round(RY[k][x]), brk = top + 21 - k * 6 + 3 * Math.sin(x * 0.08);
+          for (let y = top; y < (k ? 187 : 174); y++) tmPut(L, x, y, y > brk ? foot : body, 0, 0, pl[2], UNL);
+        }
+        // Sống núi bắt sáng: các mảng tam giác thuôn dần xuống sườn, độ rộng không đều
+        for (let x0 = 14, n = 0; x0 < TM.VX1; n++) {
+          const w = 7 + hash01(n, k, 351) * (k ? 9 : 15), len = 9 + hash01(n, k, 353) * (k ? 8 : 14);
+          for (let d = 0; d < len; d++) for (let j = 0; j < w * (1 - d / len); j++) {
+            const x = Math.round(x0 + j + d * 0.75);
+            if (x >= TM.VX0 && x <= TM.VX1) tmPut(L, x, Math.round(RY[k][x] + d), lit, 0, 0, pl[2], UNL);
+          }
+          x0 += w + 6 + hash01(n, k, 355) * (k ? 14 : 24);
+        }
+        if (winter) for (let x = TM.VX0; x <= TM.VX1; x++) { // chỏm tuyết liền mạch dọc đỉnh núi
+          const n = 3 + Math.round(2.2 + 1.8 * Math.sin(x * 0.21 + k) + 1.4 * Math.sin(x * 0.57));
+          for (let d = 0; d < n - k; d++) tmPut(L, x, Math.round(RY[k][x] + d), C(dfMixHex(base, dark ? 0xc4d2f0 : 0xffffff, d < 2 ? 0.75 : 0.55)), 0, 0, pl[2], UNL);
+        }
+      });
+      // Tháp nhỏ trên đồi xa (silhouette thuần)
+      const farC = [hz(0.34)(nightC(0x5c5a68, 0.5)), hz(0.5)(nightC(0x8f7a78, 0.5))];
+      for (let k = 0; k < 3; k++) {
+        const y = 145 - k * 6, w = 8 - k;
+        for (let x = -w; x <= w; x++) { dfPut(L, 214 + x, y - 4 - (Math.abs(x) === w ? 1 : 0), farC[0], 0, 0, 224, UNL); if (Math.abs(x) < w - 2) dfPut(L, 214 + x, y - 5, farC[0], 0, 0, 224, UNL); }
+        for (let yy = y - 3; yy <= y; yy++) for (let x = -(w - 4); x <= w - 4; x++) dfPut(L, 214 + x, yy, farC[1], 0, 0, 224, UNL);
+      }
+      for (let y = 118; y < 128; y++) dfPut(L, 214, y, farC[0], 0, 0, 224, UNL);
+
+      // Rừng gần sau tường chùa: tuyết tùng nhọn + tán tròn đổi màu theo mùa
+      const nearBase = hz(0.28)(S.near[0]);
+      for (let x = TM.VX0; x <= TM.VX1; x++) for (let y = Math.round(RY[2][x]); y < 196; y++) tmPut(L, x, y, nearBase, 0, -0.3, 214, DF.OBJ);
+      const nearRamp = [S.near[0], dfMixHex(S.near[0], S.near[1], 0.6), S.near[1], S.near[2]].map(hz(0.2));
+      const cedar = TM_PINE.map(hz(0.3));
+      for (let k = 0; k < 34; k++) {
+        const x = k * 13 + hash01(k, 1, 301) * 10, r = hash01(k, 2, 301), y = ridge(x, 2) + 3 + r * 6;
+        if (x < 24) continue;
+        if (x > 436) break;
+        if (r > 0.62) {
+          const h = 17 + Math.floor(hash01(k, 3, 301) * 10);
+          for (let j = 0; j < h; j++) {
+            const w = Math.round((j / h) * 4.2 + ((j % 4) - 1.5) * 0.5);
+            for (let dx = -w; dx <= w; dx++) dfPut(L, x + dx, y - h * 0.55 + j, winter && j % 4 === 0 && dx <= 0 ? hz(0.15)(TM_SNOW[2]) : cedar[dx < 0 ? 2 : 1], dx / (w + 1) * 0.7, -0.2, 212, DF.OBJ);
+          }
+        } else dfLeafCluster(L, x, y, 8 + r * 9, 6 + r * 5, k + 11, nearRamp, 211, DF.OBJ);
+      }
+
+      const snow = winter;
+      const midS = tmPagoda(L, { cx: TM.MID_X, base: 171, n: 3, R0: 23, R1: 18, b0: 11, b1: 8, p0: 19, p1: 17, up: 2, spire: 13, C: hz(dark ? 0.3 : 0.32), z: 200, snow: snow, seed: 40, fine: false });
+      for (let k = 0; k < 7; k++) dfLeafCluster(L, 258 + k * 11, 177 + hash01(k, 4, 303) * 5, 9, 7, k + 60, nearRamp, 196, DF.OBJ);
+      const hall = tmHall(L, { cx: TM.HALL_X, base: 189, C: hz(0.12), z: 184, snow: snow });
+
+      // Tường vôi bao quanh (tsuiji-bei): mũ ngói, 5 chỉ ngang
+      for (let x = TM.VX0; x < 268; x++) {
+        for (let y = 181; y <= 193; y++) {
+          const r = y - 181;
+          let c, ny = 0, sh = 0;
+          if (r === 0) { c = winter ? TM_SNOW[3] : TM_TILE[3]; ny = -0.8; } else if (r <= 2) { c = winter && r === 1 ? TM_SNOW[2] : (x % 4 === 0 ? TM_TILE[1] : TM_TILE[2]); ny = -0.6; } else if (r === 3) { c = TM_TILE[0]; ny = 0.4; } else if (r <= 10) { c = r % 2 ? 0xcfa77f : 0xead9bd; sh = r < 6 ? 0.6 : 0; } else c = TM_STONE[r === 11 ? 3 : 2];
+          tmPut(L, x, y, hz(0.16)(c), 0, ny, 190, DF.OBJ, sh);
+        }
+      }
+
+      // Nền vườn, thềm đá, lối sỏi
+      for (let x = TM.VX0; x <= TM.VX1; x++) {
+        const pt = tmPondTop(x);
+        for (let y = x < 268 ? 193 : 189; y < pt; y++) {
+          const path = Math.abs(x - TM.HALL_X - (y - 189) * 1.2) < 7 + (y - 189) * 0.5;
+          const n = hash01((x + (y % 3) * 7) >> (y & 1 ? 4 : 3), y, 307);
+          dfPut(L, x, y, path ? (winter ? TM_SNOW[n > 0.6 ? 2 : 3] : n > 0.7 ? 0xb8ac98 : 0xd2c7b2) : S.moss[n > 0.86 ? 3 : n > 0.24 ? 2 : 1], 0, -0.75, 176, DF.OBJ);
+        }
+      }
+      [[354, 15], [270, 17], [421, 15], [226, 12], [TM.HALL_X, 30]].forEach(function (q) { // bóng đổ của tán cây / mái điện lên rêu
+        for (let y = 190; y < 200; y++) for (let x = q[0] - q[1]; x <= q[0] + q[1] + 6; x++) {
+          const i = y * VIRTUAL_W + x; if (L.z[i] === 176 && Math.abs(x - q[0] - 3) < q[1] + 2 - Math.abs(y - 194) * 1.5) L.sh[i] = 170;
+        }
+      });
+      const HB = { x0: 336, y0: 20, x1: 430, y1: 196 }, SUB = tmNewLayer(), H = SUB;
+      D.storeys = tmPagoda(H, { cx: TM.HERO_X, base: TM.HERO_BASE, n: 5, R0: 40, R1: 30, b0: 20, b1: 13, p0: 27, p1: 23, up: 4, C: function (c) { return c; }, z: 160, snow: snow, seed: 20, fine: true });
+      for (let k = 0; k < 3; k++) for (let x = -(25 + k * 3); x <= 25 + k * 3; x++) {
+        const seam = (x + 90 + k * 4) % 9 === 0;
+        tmPut(H, TM.HERO_X + x, TM.HERO_BASE + 1 + k, seam ? TM_STONE[1] : TM_STONE[k === 0 ? 4 : 3], 0, k === 0 ? -0.8 : 0.05, 158, DF.OBJ);
+      }
+      dfOutline(H, dark ? 0x171426 : 0x33232c, 161, HB); dfMerge(L, H, HB);
+
+      // Cây theo mùa + tùng uốn + bụi cắt tròn ven ao
+      const TB = { x0: 180, y0: 120, x1: 430, y1: 205 }, T = tmReuse(SUB, HB);
+      tmTree(T, D, 354, 194, 34, 5, S, winter, 150);
+      tmTree(T, D, 270, 194, 40, 9, S, winter, 150);
+      tmTree(T, D, 421, 194, 36, 14, S, winter, 150);
+      tmPine(T, 226, 196, 0.95, winter, 148, 3);
+      [[298, 195, 8, 5], [311, 196, 6, 4], [246, 196, 6, 4], [402, 196, 7, 5], [340, 196, 5, 3]].forEach(function (q, k) {
+        dfLeafCluster(T, q[0], q[1] - 1, q[2], q[3], k + 80, S.shrub, 146, DF.OBJ);
+      });
+      if (!winter) dfOutline(T, dark ? 0x181a2e : dfMixHex(S.leaf[0], 0x2a2430, 0.6), 151, TB);
+      dfMerge(L, T, TB);
+
+      // Ao: gương phản chiếu (tính lại mỗi frame từ chính ảnh đã chiếu sáng)
+      const wBase = dark ? S.waterN : S.waterD, pi = [], ps = [];
+      const wRow = []; for (let y = 0; y < 226; y++) wRow.push(dfMixHex(wBase, dark ? 0x0a1026 : 0x24505e, clamp((y - 197) / 60, 0, 1)));
+      for (let x = TM.VX0; x <= TM.VX1; x++) {
+        const pt = tmPondTop(x);
+        for (let y = pt; y < 226; y++) tmPut(L, x, y, wRow[y], 0, 0, 240, DF.WATER | UNL);
+        for (let k = 0; k < (hash01(x >> 2, 3, 311) > 0.55 ? 2 : 1); k++) dfPut(L, x, pt - 1 + k, TM_STONE[k ? 1 : 2], 0, k ? 0.3 : -0.5, 172, DF.OBJ);
+      }
+      // Bờ gần bên phải + đá + đèn đá yukimi
+      const NB = { x0: 20, y0: 180, x1: 440, y1: 228 }, N = tmReuse(SUB, TB);
+      for (let x = 340; x < 440; x++) for (let y = tmNearBank(x); y < 227; y++) {
+        const r = y - tmNearBank(x);
+        dfPut(N, x, y, r === 0 ? S.moss[3] : r < 3 ? S.moss[2] : S.moss[1], 0, r < 2 ? -0.85 : -0.3, 122, DF.OBJ);
+      }
+      tmRock(N, 368, 224, 9, 6, 2, 120, snow); tmRock(N, 414, 222, 9, 8, 5, 121, snow); tmRock(N, 60, 226, 13, 6, 4, 120, snow); tmRock(N, 78, 226, 8, 4, 7, 120, snow);
+      tmRock(N, 218, 199, 6, 4, 8, 140, snow); tmRock(N, 204, 199, 4, 3, 3, 140, snow); tmRock(N, 330, 199, 5, 3, 1, 140, snow);
+      const lx = TM.TORO_X, ly = 216; // yukimi-dōrō
+      for (let x = -9; x <= 9; x++) {
+        const h = 4 - Math.round(4 * Math.pow(Math.abs(x) / 9, 1.8));
+        for (let k = -h; k <= 1; k++) dfPut(N, lx + x, ly - 15 + k, snow && k < 0 ? TM_SNOW[3] : TM_STONE[k <= 0 ? 3 : 1], x / 12, k === 1 ? 0.6 : -0.7, 116, DF.OBJ);
+      }
+      tmBox(N, lx - 1, ly - 21, lx + 1, ly - 19, TM_STONE[3], 0, -0.3, 116, DF.OBJ);
+      for (let y = ly - 13; y <= ly - 8; y++) for (let x = -5; x <= 5; x++) {
+        const win = Math.abs(x) > 0 && Math.abs(x) < 4 && y > ly - 13 && y < ly - 8;
+        dfPut(N, lx + x, y, win ? (dark ? 0xffc36c : 0x3a3c42) : TM_STONE[2], x / 7, 0, 116, win && dark ? DF.OBJ | UNL | DF.EMIS : DF.OBJ);
+      }
+      tmBox(N, lx - 6, ly - 7, lx + 6, ly - 6, TM_STONE[3], 0, -0.6, 116, DF.OBJ);
+      for (let k = 0; k < 7; k++) { tmBox(N, lx - 5 - (k >> 1), ly - 5 + k, lx - 4 - (k >> 1), ly - 5 + k, TM_STONE[2], -0.5, 0, 116, DF.OBJ); tmBox(N, lx + 4 + (k >> 1), ly - 5 + k, lx + 5 + (k >> 1), ly - 5 + k, TM_STONE[1], 0.5, 0, 116, DF.OBJ); }
+      // Trụ máng tre shishi-odoshi
+      tmLine(N, 344, 226, 347, 213, 1, 0x8c9c48, -0.3, 0, 118, DF.OBJ); tmLine(N, 352, 226, 349, 213, 1, 0x6d7d3f, 0.3, 0, 118, DF.OBJ);
+      tmRock(N, 338, 225, 5, 4, 6, 119, snow);
+      dfOutline(N, dark ? 0x141828 : 0x2b3036, 123, NB); dfMerge(L, N, NB);
+
+      dfBakeAO(L, dark ? 0.5 : 0.42, { x0: TM.VX0, y0: 96, x1: TM.VX1, y1: 224 });
+      const LB0 = dfBakeLight(L, dark
+        ? { lx: -0.6, ly: -0.78, amb: [0.17, 0.2, 0.34], key: [0.36, 0.44, 0.72], clamp: 0.98 }
+        : { lx: -0.72, ly: -0.62, amb: S.ambD, key: S.keyD, clamp: 1.05 });
+
+      // Chỉ số pixel ao còn nhìn thấy
+      for (let y = 195; y < 224; y++) for (let x = TM.SHOJI_L + 1; x < TM.PIL_R0; x++) {
+        const i = y * VIRTUAL_W + x; if (L.fl[i] & DF.WATER) { pi.push(i); ps.push(tmPondTop(x)); }
+      }
+      D.pond = Int32Array.from(pi); D.pondTop = Uint8Array.from(ps);
+      const keep = function (zz) { return function (i) { return L.z[i] === zz; }; };
+      D.storeys.forEach(function (s) { s.px = s.px.filter(keep(160)); });
+      midS.forEach(function (s) { s.px = s.px.filter(keep(200)); });
+      hall.px = hall.px.filter(keep(184)); D.mid = midS; D.hall = hall;
+      if (!winter) for (let i = 130 * VIRTUAL_W; i < 200 * VIRTUAL_W; i++) if (L.z[i] === 150 && (L.fl[i] & DF.TRANSL) && hash01(i % VIRTUAL_W, (i / VIRTUAL_W) | 0, 331) > 0.72) D.leaf.push(i);
+
+      const LI = tmInterior(dark, season, S, D, tmReuse(SUB, NB));
+      dfBakeAO(LI, dark ? 0.55 : 0.4, { x0: 340, y0: 205, x1: 479, y1: 269 });
+      const LB1 = dfBakeLight(LI, dark
+        ? { lx: -0.5, ly: -0.8, amb: [0.055, 0.062, 0.12], key: [0.13, 0.18, 0.36], clamp: 0.9 }
+        : { lx: -0.62, ly: -0.74, amb: [0.37, 0.35, 0.38], key: [1.12, 0.96, 0.7], clamp: 1.03 });
+
+      D.clouds = [];
+      for (let k = 0; k < 4; k++) {
+        const big = season === "summer" ? 1.35 : 1, w = Math.round((44 + hash01(k, 1, 341) * 46) * big), h = Math.round((9 + hash01(k, 2, 341) * 6) * big);
+        const cc = dark ? [dfMixHex(sky[3], 0xaab8e0, 0.16), sky[3], sky[2]] : [0xffffff, dfMixHex(sky[4], 0xffffff, 0.45), dfMixHex(sky[3], 0xffffff, 0.18)];
+        D.clouds.push({ s: dfCloudSprite(w, h, k + 31, cc[0], cc[1], cc[2]), x0: k * 155 + hash01(k, 3, 341) * 60, y: 34 + ((k * 2) % 3) * 23 + Math.round(hash01(k, 4, 341) * 8), v: 1.1 + hash01(k, 5, 341) * 1.2 });
+      }
+      D.bird = DF_GULL.map(function (g) { return dfAscii(g, { O: 0x4b5566 }); });
+      D.haze = HAZE; D.S = S;
+      return { layers: [LB0, LB1], D: D, dark: dark };
+    },
+
+    frame: function (B, t, focusActive, habitDone) {
+      const D = B.D, dark = B.dark, S = D.S, season = D.season, done = Math.min(5, habitDone || 0);
+      const boost = focusActive ? 1.2 : 1, wind = focusActive ? 0.6 : 1;
+      const flick = 1 + (hash01(Math.floor(t * 6), 1, 401) - 0.5) * 0.08; // held steps, không nhấp nháy liên tục
+      dfCompose(B.layers[0], 0);
+      dfCompose(B.layers[1], 1);
+
+      // ---- Ánh sáng deferred ----
+      const lit = dark ? 1 + done : done; // số tầng tháp sáng đèn (ban đêm tầng trệt luôn sáng)
+      const warm = [1, 0.72, 0.38];
+      if (dark) {
+        for (let k = 0; k < Math.min(5, lit); k++) dfLight(D.storeys[k].x, D.storeys[k].y + 2, 30, warm, 0.95 * boost, 0);
+        dfLight(D.hall.x, D.hall.y + 3, 38, warm, 0.8 * boost, 0);
+        dfLight(TM.TORO_X, 206, 36, warm, 1.15 * boost * flick, 0);
+        dfLight(TM.ANDON_X, 232, 150, [1, 0.62, 0.27], 2.5 * boost * flick, 1);
+        dfLight(TM.TSURI_X, 36, 62, [1, 0.66, 0.32], 0.8 * boost, 1);
+      } else if (focusActive) {
+        dfLight(TM.ANDON_X, 230, 92, [1, 0.78, 0.48], 0.5 * flick, 1);
+      }
+      dfResolve();
+
+      // ---- Trời ----
+      if (dark) {
+        for (let k = 0; k < D.stars.length; k++) {
+          const s = D.stars[k];
+          if (hash01(s.k, Math.floor(t * 1.3), 7) > 0.6) { tmAddSky(s.x - 1, s.y, 0x9fb0d8, 0.4); tmAddSky(s.x + 1, s.y, 0x9fb0d8, 0.4); tmAddSky(s.x, s.y - 1, 0x9fb0d8, 0.4); tmAddSky(s.x, s.y + 1, 0x9fb0d8, 0.4); }
+        }
+        const su = dfCyc(t, 17, 0.4);
+        if (su < 0.045) for (let k = 0; k < 13; k++) tmAddSky(96 + (su / 0.045) * 92 - k * 2.4, 40 + (su / 0.045) * 30 - k * 0.8, 0xe8f0ff, (1 - k / 13) * 0.8);
+      }
+      for (let k = 0; k < D.clouds.length; k++) {
+        const c = D.clouds[k], span = VIRTUAL_W + c.s.w * 2;
+        dfBlit(c.s, ((c.x0 + t * c.v * wind) % span) - c.s.w, c.y, { mask: dfSkyOnly, alpha: dark ? 0.75 : 0.9 });
+      }
+      if (!dark) {
+        for (let k = 0; k < 4; k++) {
+          const u = dfCyc(t, 46, 0.1), bx = -30 + u * 420 - k * 11 + (k === 2 ? 5 : 0), by = 92 - u * 36 + (k % 2 ? 6 : 0) + k * 2 + Math.sin(t * 0.8 + k) * 1.5;
+          dfBlit(D.bird[Math.floor(t * 3.4 + k * 0.7) % 4 === 0 ? 1 : 0], bx, by, { mask: dfSkyOnly });
+        }
+      }
+
+      // ---- Sương vờn chân núi (nằm giữa các lớp theo z) ----
+      const z0 = dfBG.z;
+      for (let b = 0; b < 3; b++) {
+        const cy = 150 + b * 12, zMax = b === 2 ? 205 : 222, sp = (b % 2 ? -1 : 1) * (2.2 + b) * wind;
+        for (let x = TM.SHOJI_L + 1; x < TM.PIL_R0; x++) {
+          const q = x + t * sp, d = Math.sin(q * 0.021 + b * 2.1) + 0.6 * Math.sin(q * 0.047 + b) + 0.25 * Math.sin(q * 0.13);
+          if (d < 0.15) continue;
+          const hh = Math.round(1 + d * 2.6), top = cy - hh;
+          for (let y = top; y <= cy + 1; y++) {
+            const i = y * VIRTUAL_W + x;
+            if (dfTopL[i] === 0 && z0[i] > zMax && z0[i] < 245) dfBlendI(i, D.haze, y === top ? 0.3 : 0.55);
+          }
+        }
+      }
+
+      // ---- Cửa sổ sáng đèn ----
+      const glowPx = function (list, c0, c1, a) { for (let k = 0; k < list.length; k++) { const i = list[k]; if (dfTopL[i] === 0) dfBlendI(i, ((i % VIRTUAL_W) + ((i / VIRTUAL_W) | 0)) % 3 === 0 ? c1 : c0, a); } };
+      for (let k = 0; k < Math.min(5, lit); k++) glowPx(D.storeys[k].px, dark ? 0xffcf7a : 0xffdc94, dark ? 0xf2a850 : 0xfbc777, dark ? 0.95 : 0.85);
+      if (dark) { glowPx(D.hall.px, 0xf9c168, 0xe39a48, 0.9); for (let k = 0; k < 3; k++) glowPx(D.mid[k].px, 0xe0a860, 0xc98b50, 0.6); }
+      if (dark && done >= 5) dfGlow(TM.HERO_X, 36, 9, 0xffdf9a, 0.22 + 0.06 * Math.sin(t * 1.2));
+
+      // Khói hương trước chính điện
+      const nS = focusActive ? 11 : 7;
+      for (let k = 0; k < nS; k++) {
+        const u = dfCyc(t, 7.5, k / nS), x = 331 + Math.round(Math.sin(u * 5 + k * 0.4 + t * 0.25) * 2.4 * u + u * 5 * wind), y = Math.round(187 - u * 34);
+        const a = (1 - u) * (dark ? 0.32 : 0.5);
+        tmBlendExt(x, y, dark ? 0x9aa4c6 : 0xf5f3f0, a); tmBlendExt(x + 1, y, dark ? 0x9aa4c6 : 0xf5f3f0, a * 0.8);
+        if (u > 0.35) { tmBlendExt(x, y - 1, dark ? 0x9aa4c6 : 0xf5f3f0, a * 0.6); tmBlendExt(x + 1, y - 1, dark ? 0x9aa4c6 : 0xf5f3f0, a * 0.5); }
+      }
+      // Gió lướt qua tán lá: một sóng chung, tán nào cũng trễ pha theo x
+      const hi = S.leaf[dark ? 2 : 4];
+      for (let k = 0; k < D.leaf.length; k++) {
+        const i = D.leaf[k], x = i % VIRTUAL_W;
+        if (dfTopL[i] === 0 && Math.sin(Math.floor(t * 8) / 8 * 1.5 * wind - x * 0.09 + ((i / VIRTUAL_W) | 0) * 0.05 + (k % 7) * 0.12) > 0.62) dfBlendI(i, hi, dark ? 0.35 : 0.7);
+      }
+
+      // ---- Ao phản chiếu ----
+      const pond = D.pond, pt = D.pondTop, out = dfOut32, tt = Math.floor(t * 10) / 10;
+      let rowY = -1, dxA = 0;
+      for (let k = 0; k < pond.length; k++) {
+        const i = pond[k], y = (i / VIRTUAL_W) | 0, x = i - y * VIRTUAL_W, dep = y - pt[k];
+        if (dfTopL[i] !== 0) continue;
+        if (y !== rowY) { rowY = y; dxA = Math.round((Math.sin(tt * 1.3 + y * 1.1) + 0.6 * Math.sin(y * 0.47 - tt * 0.9)) * (0.4 + (y - 197) * 0.055)); }
+        const sx = clamp(x + (dep > 1 ? dxA : 0), TM.SHOJI_L + 1, TM.PIL_R0 - 1), sy = 195 - Math.floor((y - 195) * 2.4); // mặt nước phẳng: một trục phản chiếu cho cả ao, bờ cong chỉ che bớt
+        const s = out[sy * VIRTUAL_W + sx], d = out[i], a = 0.78 - dep * 0.012;
+        const r = (d & 255) + ((s & 255) - (d & 255)) * a, g = ((d >>> 8) & 255) + (((s >>> 8) & 255) - ((d >>> 8) & 255)) * a, bl = ((d >>> 16) & 255) + (((s >>> 16) & 255) - ((d >>> 16) & 255)) * a;
+        out[i] = (0xff000000 | (bl << 16) | (g << 8) | r) >>> 0;
+      }
+      const streak = dark ? 0x8fa4d8 : 0xf4fbfc;
+      for (let k = 0; k < 26; k++) {
+        const y = 200 + Math.floor(Math.pow(hash01(k, 1, 411), 0.8) * 23), len = 3 + Math.floor((y - 198) * 0.35 + hash01(k, 2, 411) * 4);
+        const ph = dfCyc(t, 5 + hash01(k, 3, 411) * 4, hash01(k, 4, 411)); if (ph > 0.6) continue;
+        const x0 = TM.SHOJI_L + 2 + Math.floor(hash01(k, 5 + Math.floor(t / 9 + k), 411) * 380);
+        for (let j = 0; j < len; j++) tmBlendWater(x0 + j, y, streak, 0.34 * Math.sin(ph / 0.6 * Math.PI));
+      }
+
+      // Habit: cá koi (ngày) / đèn hoa đăng (đêm)
+      for (let k = 0; k < Math.min(6, habitDone || 0); k++) {
+        if (dark) {
+          const x = 150 + k * 34 + Math.round(7 * Math.sin(t * 0.09 + k * 1.7)), y = 206 + (k * 5) % 11 + (Math.sin(t * 0.9 + k) > 0.3 ? 1 : 0);
+          for (let yy = 0; yy < 5; yy++) for (let xx = 0; xx < 5; xx++) tmBlendWater(x + xx, y - 5 + yy, yy === 4 ? 0x5a3a2a : xx === 0 || xx === 4 ? 0xe08a42 : yy < 1 ? 0xffb862 : 0xffe2a0, 1);
+          for (let yy = 1; yy < 7; yy++) for (let xx = 0; xx < 5; xx++) if ((yy + Math.floor(t * 3) + k) % 3) tmBlendWater(x + xx, y + yy, 0xffb45c, 0.5 - yy * 0.065);
+          tmGlowExt(x + 2, y - 2, 9, 0xffa850, 0.16);
+        } else {
+          const a = t * (0.16 + k * 0.012) + k * 2.1, cx = 172 + k * 30, x = cx + Math.cos(a) * 24, y = 211 + (k % 3) * 2 + Math.sin(a) * 4.5, dir = -Math.sin(a) >= 0 ? 1 : -1;
+          const wag = Math.round(Math.sin(t * 4 + k)), body = k % 3 === 0 ? 0xe8582c : k % 3 === 1 ? 0xf6ede0 : 0xe8a23c, spot = k % 3 === 1 ? 0xe0502c : 0xfbf3e6;
+          for (let j = -4; j <= 3; j++) { const xx = x + j * dir; tmBlendWater(xx, y, j === 0 || j === -2 ? spot : body, 0.85); if (j > -3 && j < 3) tmBlendWater(xx, y + 1, body, 0.7); }
+          tmBlendWater(x - 5 * dir, y + wag, body, 0.75); tmBlendWater(x - 6 * dir, y + wag, body, 0.5);
+        }
+      }
+
+      tmShishi(t, dark);
+      tmWeather(D, t, wind, dark);
+      tmIndoor(D, t, focusActive, dark, flick, boost, wind);
+    }
+  };
+
+  // Bake cache theo cảnh|sáng-tối|mùa (và khung giờ với cảnh phased). Giữ vài bản dùng gần nhất: mỗi bản nặng vài MB.
+  const DEFERRED_CACHE = new Map();
+  const DEFERRED_CACHE_MAX = 6;
+  function getDeferredBake(sceneId, isDark, season, phase) {
+    const def = DF_SCENES[sceneId];
+    if (!def) return null;
+    const key = sceneId + "|" + (isDark ? "dark" : "light") + (def.seasonal ? "|" + season : "") + (def.phased ? "|" + phase : "");
+    let baked = DEFERRED_CACHE.get(key);
+    if (baked) DEFERRED_CACHE.delete(key);
+    else baked = def.bake(isDark, season, phase);
+    DEFERRED_CACHE.set(key, baked);
+    if (DEFERRED_CACHE.size > DEFERRED_CACHE_MAX) DEFERRED_CACHE.delete(DEFERRED_CACHE.keys().next().value);
+    return baked;
+  }
+
+  function renderDeferredInto(sceneId, isDark, tSec, focusActive, targetBuf32, season, habitDone, phase) {
+    const baked = getDeferredBake(sceneId, isDark, season, phase);
     if (!baked || !targetBuf32) return;
     ensureDeferredScratch();
     dfOut32 = targetBuf32;
     dfLayersNow = [];
     dfDirty = null;
-    DF_SCENES[sceneId].frame(baked, tSec, focusActive);
+    DF_SCENES[sceneId].frame(baked, tSec, focusActive, habitDone || 0);
     dfOut32 = null;
     dfDirty = null;
   }
@@ -2486,12 +2521,8 @@
   // MOUNTABLE INSTANCE CONTROLLER
   // =========================================================================
 
-  let instanceCounter = 0;
-
   function mount(canvas, initialOpts) {
     const opts = initialOpts || {};
-    const id = ++instanceCounter;
-    const particles = createParticles(id * 97);
 
     const state = {
       scene: normalizeSceneId(opts.scene),
@@ -2528,7 +2559,7 @@
     let ctx = null;
     let imgData = null;
     let buf32 = null;
-    let rgbBuf = null; // lazily allocated only when lakeside renders
+    let mixBuf32 = null; // lazily allocated only while a seasonal deferred scene transitions
 
     try {
       if (canvas && typeof canvas.getContext === "function") {
@@ -2543,65 +2574,6 @@
       }
     } catch (e) {
       ctx = null;
-    }
-
-    function ensureRgbBuf() {
-      if (!rgbBuf) rgbBuf = new Uint32Array(PIXEL_COUNT);
-      return rgbBuf;
-    }
-
-    function toABGR(rgb) {
-      return (0xFF000000 | ((rgb & 255) << 16) | (rgb & 0x00FF00) | ((rgb >> 16) & 255)) >>> 0;
-    }
-
-    function setPixelRGB(x, y, rgb) {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
-      rgbBuf[iy * VIRTUAL_W + ix] = rgb;
-    }
-
-    function blendPixelRGB(x, y, rgb, alpha) {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      if (ix < 0 || ix >= VIRTUAL_W || iy < 0 || iy >= VIRTUAL_H) return;
-      const idx = iy * VIRTUAL_W + ix;
-      rgbBuf[idx] = mixRGB(rgbBuf[idx], rgb, alpha);
-    }
-
-    function addPointLight(world, lx, ly, radius, lightRGB, intensity, skipLayersMask) {
-      const x0 = Math.max(0, Math.floor(lx - radius));
-      const x1 = Math.min(VIRTUAL_W - 1, Math.ceil(lx + radius));
-      const y0 = Math.max(0, Math.floor(ly - radius));
-      const y1 = Math.min(VIRTUAL_H - 1, Math.ceil(ly + radius));
-      const rSqMax = radius * radius;
-      const lr = (lightRGB >> 16) & 255;
-      const lg = (lightRGB >> 8) & 255;
-      const lb = lightRGB & 255;
-
-      for (let y = y0; y <= y1; y++) {
-        const dy = y - ly;
-        const rowOff = y * VIRTUAL_W;
-        for (let x = x0; x <= x1; x++) {
-          const dx = x - lx;
-          const dSq = dx * dx + dy * dy;
-          if (dSq >= rSqMax) continue;
-          const i = rowOff + x;
-          if (skipLayersMask && world.layer[i] === L_FG_SILH) continue;
-          const falloff = 1 - Math.sqrt(dSq) / radius;
-          const dithered = clamp(falloff * falloff * intensity + bayerAt(x, y) * 0.08, 0, 1);
-          if (dithered <= 0.02) continue;
-          const base = rgbBuf[i];
-          const br = (base >> 16) & 255;
-          const bg = (base >> 8) & 255;
-          const bb = base & 255;
-          rgbBuf[i] = packRGB(
-            Math.min(255, Math.round(br + lr * dithered)),
-            Math.min(255, Math.round(bg + lg * dithered)),
-            Math.min(255, Math.round(bb + lb * dithered))
-          );
-        }
-      }
     }
 
     function resolveEffectiveHour() {
@@ -2625,20 +2597,7 @@
       return state.theme === "dark";
     }
 
-    function pickSkyRamp(phase, season) {
-      if (phase === "night") return SKY_RAMPS.night;
-      if (phase === "dusk") return SKY_RAMPS.dusk;
-      if (phase === "dawn") return SKY_RAMPS.dawn;
-      if (season === "spring") return SKY_RAMPS.daySpring;
-      if (season === "summer") return SKY_RAMPS.daySummer;
-      if (season === "autumn") return SKY_RAMPS.dayAutumn;
-      return SKY_RAMPS.dayWinter;
-    }
-
-    function renderLakesideFrame(nowMs, dtSec) {
-      const world = getStaticWorld();
-      ensureRgbBuf();
-
+    function advanceSeason(nowMs) {
       if (seasonProgress < 1) {
         if (isReducedMotion()) {
           seasonProgress = 1;
@@ -2649,780 +2608,32 @@
           if (seasonProgress >= 1) fromSeason = targetSeason;
         }
       }
-
-      const effectiveHour = resolveEffectiveHour();
-      const dayInfo = getDayPhase(effectiveHour);
-      const isNight = dayInfo.phase === "night";
-      const isDusk = dayInfo.phase === "dusk";
-      const isDawn = dayInfo.phase === "dawn";
-      const nf = dayInfo.nightFactor;
-      const paused = !state.animate;
-
-      let winterP = 0;
-      if (targetSeason === "winter" && fromSeason === "winter") winterP = 1;
-      else if (targetSeason === "winter") winterP = seasonProgress;
-      else if (fromSeason === "winter") winterP = 1 - seasonProgress;
-
-      let multR = 1, multG = 1, multB = 1;
-      let hazeRGB = packRGB(180, 212, 236);
-      let rimRGB = packRGB(255, 240, 200);
-      let rimStrength = 0.25;
-
-      if (isNight) {
-        multR = lerp(1, 0.36, nf);
-        multG = lerp(1, 0.44, nf);
-        multB = lerp(1, 0.72, nf);
-        hazeRGB = packRGB(24, 38, 68);
-        rimRGB = packRGB(154, 198, 248);
-        rimStrength = 0.58;
-      } else if (isDusk) {
-        multR = lerp(1.06, 0.54, nf);
-        multG = lerp(0.84, 0.42, nf);
-        multB = lerp(0.76, 0.64, nf);
-        hazeRGB = packRGB(156, 78, 88);
-        rimRGB = packRGB(255, 186, 88);
-        rimStrength = 0.85;
-      } else if (isDawn) {
-        multR = lerp(0.62, 1.04, 1 - nf);
-        multG = lerp(0.58, 0.94, 1 - nf);
-        multB = lerp(0.76, 0.92, 1 - nf);
-        hazeRGB = packRGB(194, 146, 152);
-        rimRGB = packRGB(255, 212, 144);
-        rimStrength = 0.65;
-      } else {
-        if (targetSeason === "winter") {
-          hazeRGB = packRGB(186, 208, 232);
-          rimRGB = packRGB(245, 250, 255);
-        } else if (targetSeason === "autumn") {
-          hazeRGB = packRGB(218, 196, 174);
-          rimRGB = packRGB(255, 220, 158);
-        }
-      }
-
-      if (!ctx || !imgData || !buf32) return;
-
-      const fromArr = seasonColorArray(world, fromSeason);
-      const toArr = seasonColorArray(world, targetSeason);
-      const skyRamp = pickSkyRamp(dayInfo.phase, targetSeason);
-      const layers = world.layer;
-      const thresholds = world.stageThreshold;
-      const rimMask = world.rimLight;
-      const shoreD = world.shoreDist;
-      const wNoise = world.noise;
-
-      // ---------- PASS 1: SKY + AURORA + STARS + SHOOTING STAR + CELESTIAL + CLOUDS + BIRDS ----------
-      for (let y = 0; y < HORIZON_Y; y++) {
-        const skyT = y / (HORIZON_Y - 1);
-        const rowOff = y * VIRTUAL_W;
-        for (let x = 0; x < VIRTUAL_W; x++) {
-          rgbBuf[rowOff + x] = ditherBand(skyRamp, skyT, x, y);
-        }
-      }
-
-      // Subtle Winter Night Polar Aurora Curtain
-      if (isNight && winterP > 0.35) {
-        const aurStr = 0.28 * clamp((winterP - 0.35) / 0.65, 0, 1);
-        const at = paused ? 0 : animTimeSec;
-        for (let x = 0; x < VIRTUAL_W; x++) {
-          const yc = 52 + 12 * Math.sin(x * 0.014 + at * 0.22) + 6 * Math.sin(x * 0.032 - at * 0.28 + 1.0);
-          const hh = 26 + 9 * Math.sin(x * 0.022 + at * 0.24);
-          const ray = 0.58 + 0.42 * Math.sin(x * 0.12 + at * 0.65) * Math.cos(x * 0.028 - at * 0.35);
-          for (let y = Math.max(0, Math.floor(yc - hh)); y <= yc + 4 && y < HORIZON_Y - 18; y++) {
-            const i = y * VIRTUAL_W + x;
-            if (layers[i] !== L_SKY) continue;
-            const v = (y - (yc - hh)) / (hh + 4);
-            let a = (v < 0.74 ? v / 0.74 : (1 - v) / 0.26) * ray;
-            const lv = Math.floor(a * 3.0 + (dfBay(x, y) - 0.5) * 0.7);
-            if (lv <= 0) continue;
-            const aCol = v > 0.70 ? packRGB(108, 242, 186) : (v > 0.40 ? packRGB(80, 214, 212) : packRGB(150, 122, 236));
-            rgbBuf[i] = mixRGB(rgbBuf[i], aCol, (Math.min(3, lv) / 3) * aurStr);
-          }
-        }
-      }
-
-      // Twinkling Stars + Occasional Shooting Star (Night & Dusk)
-      if (isNight || isDusk) {
-        const starVis = isNight ? 1.0 : clamp((nf - 0.15) * 1.4, 0, 0.8);
-        for (let s = 0; s < world.stars.length; s++) {
-          const st = world.stars[s];
-          const tw = 0.5 + 0.5 * Math.sin((paused ? 0.5 : animTimeSec) * st.speed + st.phase);
-          if (tw * starVis < 0.28) continue;
-          const col = st.warm
-            ? mixRGB(packRGB(140, 162, 206), packRGB(255, 236, 186), tw)
-            : mixRGB(packRGB(130, 160, 210), packRGB(238, 248, 255), tw);
-          setPixelRGB(st.x, st.y, col);
-          if (st.big && tw > 0.72) {
-            const dimCol = mixRGB(rgbBuf[st.y * VIRTUAL_W + st.x], col, 0.45);
-            if (st.x > 0 && layers[st.y * VIRTUAL_W + st.x - 1] === L_SKY) setPixelRGB(st.x - 1, st.y, dimCol);
-            if (st.x < VIRTUAL_W - 1 && layers[st.y * VIRTUAL_W + st.x + 1] === L_SKY) setPixelRGB(st.x + 1, st.y, dimCol);
-            if (st.y > 0 && layers[(st.y - 1) * VIRTUAL_W + st.x] === L_SKY) setPixelRGB(st.x, st.y - 1, dimCol);
-            if (st.y < HORIZON_Y - 1 && layers[(st.y + 1) * VIRTUAL_W + st.x] === L_SKY) setPixelRGB(st.x, st.y + 1, dimCol);
-          }
-        }
-        // Periodic shooting star streaking over the mountain pass
-        if (isNight && !paused) {
-          const su = dfCyc(animTimeSec, 12.5, 0.35);
-          if (su < 0.065) {
-            const p = su / 0.065;
-            const hx = 228 + p * 116;
-            const hy = 16 + p * 42;
-            for (let k = 0; k < 14; k++) {
-              const sx = Math.round(hx - k * 2.5);
-              const sy = Math.round(hy - k * 0.9);
-              if (sx >= 0 && sx < VIRTUAL_W && sy >= 0 && sy < HORIZON_Y && layers[sy * VIRTUAL_W + sx] === L_SKY) {
-                blendPixelRGB(sx, sy, k < 2 ? packRGB(255, 255, 255) : packRGB(190, 224, 255), (1 - k / 14) * 0.85 * (1 - p * 0.45));
-              }
-            }
-          }
-        }
-      }
-
-      // Celestial Body: Moon at Night / Golden Sun over Alpine Pass
-      const celX = (isDusk || isDawn) ? 204 : 158;
-      const celY = (isDusk || isDawn) ? 106 : (isNight ? 42 : 36);
-      const celR = (isDusk || isDawn) ? 11 : (isNight ? 9 : 8);
-      const celHaloR = (isDusk || isDawn) ? 56 : (isNight ? 36 : 30);
-      const celCoreCol = isNight
-        ? packRGB(238, 246, 255)
-        : ((isDusk || isDawn) ? packRGB(255, 224, 138) : packRGB(255, 248, 216));
-      const celHaloCol = isNight
-        ? packRGB(92, 136, 208)
-        : ((isDusk || isDawn) ? packRGB(246, 138, 72) : packRGB(255, 242, 198));
-
-      for (let y = Math.max(0, celY - celHaloR); y <= Math.min(HORIZON_Y - 1, celY + celHaloR); y++) {
-        for (let x = Math.max(0, celX - celHaloR); x <= Math.min(VIRTUAL_W - 1, celX + celHaloR); x++) {
-          const i = y * VIRTUAL_W + x;
-          if (layers[i] !== L_SKY) continue;
-          const dx = x - celX;
-          const dy = y - celY;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist <= celR) {
-            if (isNight) {
-              const cr = Math.sin(dx * 0.65 + dy * 0.45) + Math.cos(dx * 0.35 - dy * 0.75);
-              rgbBuf[i] = cr > 0.95 ? packRGB(194, 212, 236) : celCoreCol;
-            } else {
-              rgbBuf[i] = celCoreCol;
-            }
-          } else if (dist < celHaloR) {
-            const f = 1 - (dist - celR) / (celHaloR - celR);
-            const strength = f * f * (isNight ? 0.45 : 0.65);
-            if (strength + bayerAt(x, y) * 0.25 > 0.14) {
-              rgbBuf[i] = mixRGB(rgbBuf[i], celHaloCol, clamp(strength, 0, 0.75));
-            }
-          }
-        }
-      }
-
-      // Volumetric Drifting Pixel Clouds
-      const cloudTopCol = isNight
-        ? packRGB(58, 84, 128)
-        : (isDusk ? packRGB(248, 178, 126) : (isDawn ? packRGB(248, 208, 176) : packRGB(246, 250, 255)));
-      const cloudMidCol = isNight
-        ? packRGB(34, 52, 86)
-        : (isDusk ? packRGB(168, 92, 110) : (isDawn ? packRGB(196, 152, 166) : packRGB(210, 226, 242)));
-      const cloudBotCol = isNight
-        ? packRGB(20, 32, 58)
-        : (isDusk ? packRGB(76, 48, 84) : (isDawn ? packRGB(122, 108, 138) : packRGB(162, 188, 214)));
-
-      for (let c = 0; c < world.clouds.length; c++) {
-        const cl = world.clouds[c];
-        const cxBase = Math.floor((cl.x + (paused ? 0 : animTimeSec * cl.speed)) % (VIRTUAL_W + 80)) - 40;
-        for (let p = 0; p < cl.puffs.length; p++) {
-          const ox = cl.puffs[p][0], oy = cl.puffs[p][1], rx = cl.puffs[p][2], ry = cl.puffs[p][3];
-          const px0 = cxBase + ox;
-          const py0 = cl.y + oy;
-          for (let dy = -ry; dy <= ry; dy++) {
-            const y = py0 + dy;
-            if (y < 0 || y >= HORIZON_Y - 12) continue;
-            for (let dx = -rx; dx <= rx; dx++) {
-              const x = px0 + dx;
-              if (x < 0 || x >= VIRTUAL_W) continue;
-              const i = y * VIRTUAL_W + x;
-              if (layers[i] !== L_SKY) continue;
-              const ny = dy > 0 ? dy / (ry * 0.58) : dy / ry;
-              const nx = dx / rx;
-              const d = nx * nx + ny * ny;
-              if (d <= 1.0) {
-                if (d > 0.78 && bayerAt(x, y) <= 0.05) continue;
-                const litBottom = (isDusk || isDawn) && dy >= 0;
-                const litTop = !litBottom && dy < -ry * 0.25;
-                let cCol = cloudMidCol;
-                if (litBottom || litTop) cCol = cloudTopCol;
-                else if (dy > ry * 0.12) cCol = cloudBotCol;
-                rgbBuf[i] = cCol;
-              }
-            }
-          }
-        }
-      }
-
-      // Gliding Alpine Birds across the mountain valley pass (Dawn / Day / Dusk)
-      if (!isNight) {
-        const birdCol = isDusk ? packRGB(46, 32, 54) : (isDawn ? packRGB(64, 58, 86) : packRGB(52, 72, 96));
-        const bt = paused ? 3.5 : animTimeSec;
-        const flock = [
-          { x: ((125 + bt * 11.5) % 560) - 40, y: 66 + Math.sin(bt * 0.9) * 4, ph: 0 },
-          { x: ((112 + bt * 11.5) % 560) - 40, y: 72 + Math.sin(bt * 0.9 + 1.1) * 3.5, ph: 0.7 },
-          { x: ((320 - bt * 8.5 + 56000) % 560) - 40, y: 52 + Math.cos(bt * 0.75) * 3, ph: 1.4 }
-        ];
-        for (let b = 0; b < flock.length; b++) {
-          const bf = ALPINE_BIRD_FRAMES[Math.floor(bt * 3.8 + flock[b].ph) % 2];
-          const bx0 = Math.round(flock[b].x);
-          const by0 = Math.round(flock[b].y);
-          for (let ry = 0; ry < bf.length; ry++) {
-            const row = bf[ry];
-            for (let rx = 0; rx < row.length; rx++) {
-              if (row[rx] !== "O") continue;
-              const px = bx0 + rx, py = by0 + ry;
-              if (px >= 0 && px < VIRTUAL_W && py >= 0 && py < HORIZON_Y && layers[py * VIRTUAL_W + px] === L_SKY) {
-                rgbBuf[py * VIRTUAL_W + px] = birdCol;
-              }
-            }
-          }
-        }
-      }
-
-      // ---------- PASS 2: TERRAIN, MOUNTAINS, CABIN, WIND-RUSTLING CANOPY ----------
-      const cabinWinGlow = (dayInfo.windowsLit || state.focusActive);
-      const winFlicker = paused ? 0 : Math.sin(animTimeSec * 4.2) * 0.05;
-      const winColWarm = mixRGB(packRGB(255, 194, 78), packRGB(255, 232, 146), 0.65 + winFlicker);
-      const winColCore = packRGB(255, 242, 182);
-      const rustleTint = isNight ? packRGB(96, 134, 188) : (isDusk ? packRGB(255, 198, 126) : packRGB(236, 250, 212));
-
-      for (let y = 0; y < VIRTUAL_H; y++) {
-        const rowOff = y * VIRTUAL_W;
-        for (let x = 0; x < VIRTUAL_W; x++) {
-          const i = rowOff + x;
-          const lyr = layers[i];
-          if (lyr === L_SKY || lyr === L_LAKE) continue;
-
-          const active = seasonProgress >= 1 || computePixelActive(thresholds[i], seasonProgress);
-          let col = active ? toArr[i] : fromArr[i];
-
-          if (lyr === L_CABIN_WIN && cabinWinGlow) {
-            col = ((x + y) % 3 === 0) ? winColCore : winColWarm;
-          } else {
-            let r = Math.round(((col >> 16) & 255) * multR);
-            let g = Math.round(((col >> 8) & 255) * multG);
-            let b = Math.round((col & 255) * multB);
-            col = packRGB(r, g, b);
-
-            const rim = rimMask[i];
-            if (rim > 0) {
-              col = mixRGB(col, rimRGB, clamp(rim * rimStrength, 0, 0.85));
-            }
-
-            // Living breeze rustle across leafy tree crowns & pine needles (zero gaps!)
-            if (!paused && (lyr === L_FOLIAGE || lyr === L_PINE) && (((x >> 1) + (y >> 1)) % 3 === 0)) {
-              const gust = Math.sin(animTimeSec * 1.9 - x * 0.036 - y * 0.024) + 0.45 * Math.sin(animTimeSec * 3.1 + x * 0.08);
-              if (gust > 0.78) {
-                col = mixRGB(col, rustleTint, isNight ? 0.14 : 0.18);
-              }
-            }
-
-            if (lyr === L_MTN_FAR) {
-              const hazeAmt = clamp(0.18 + ((y - 70) / 110) * 0.38, 0.12, 0.56);
-              if (hazeAmt + bayerAt(x, y) * 0.16 > 0.15) col = mixRGB(col, hazeRGB, hazeAmt);
-            } else if (lyr === L_MTN_MID || lyr === L_DIST_PINE) {
-              const mistBand = clamp((y - 134) / 28, 0, 1);
-              if (mistBand > 0) {
-                const mistAmt = mistBand * 0.42;
-                if (mistAmt + bayerAt(x, y) * 0.22 > 0.14) col = mixRGB(col, hazeRGB, mistAmt);
-              }
-            }
-          }
-
-          rgbBuf[i] = col;
-        }
-      }
-
-      // ---------- PASS 2B: SWINGING PIER LANTERN & SWAYING LAKESIDE REEDS (BEFORE REFLECTION) ----------
-      const lanternSwayX = paused ? 0 : Math.round(Math.sin(animTimeSec * 1.65) * 0.85);
-      const liveLanternX = world.pierLanternX + lanternSwayX;
-      const liveLanternY = world.pierLanternY;
-      // Chain pixel connecting iron arm (193,150) to swinging lantern
-      setPixelRGB(world.pierLanternX + (lanternSwayX !== 0 ? Math.sign(lanternSwayX) : 0), 151, packRGB(42, 46, 60));
-      for (let ly = 152; ly <= 155; ly++) {
-        for (let lx = liveLanternX - 1; lx <= liveLanternX + 1; lx++) {
-          const isCap = ly === 152 || ly === 155;
-          let lc;
-          if (isCap) lc = packRGB(34, 38, 50);
-          else if (cabinWinGlow) lc = (lx === liveLanternX && ly === 153) ? winColCore : winColWarm;
-          else lc = packRGB(Math.round(168 * multR), Math.round(192 * multG), Math.round(212 * multB));
-          setPixelRGB(lx, ly, lc);
-        }
-      }
-
-      // Swaying shoreline reeds & cattails
-      const reedBaseCol = targetSeason === "winter"
-        ? packRGB(Math.round(142 * multR), Math.round(164 * multG), Math.round(196 * multB))
-        : (targetSeason === "autumn"
-          ? packRGB(Math.round(112 * multR), Math.round(92 * multG), Math.round(48 * multB))
-          : packRGB(Math.round(46 * multR), Math.round(92 * multG), Math.round(52 * multB)));
-      const reedTipCol = targetSeason === "winter"
-        ? packRGB(Math.round(218 * multR), Math.round(234 * multG), Math.round(252 * multB))
-        : (targetSeason === "autumn"
-          ? packRGB(Math.round(166 * multR), Math.round(132 * multG), Math.round(62 * multB))
-          : packRGB(Math.round(88 * multR), Math.round(142 * multG), Math.round(72 * multB)));
-      const cattailCol = targetSeason === "winter"
-        ? packRGB(Math.round(162 * multR), Math.round(146 * multG), Math.round(148 * multB))
-        : packRGB(Math.round(98 * multR), Math.round(56 * multG), Math.round(38 * multB));
-
-      for (let r = 0; r < world.reedClusters.length; r++) {
-        const rc = world.reedClusters[r];
-        const wind = paused ? 0.25 : Math.sin(animTimeSec * 1.85 + rc.phase) * 1.35 + Math.sin(animTimeSec * 3.2 + rc.phase) * 0.35;
-        for (let st = 0; st < rc.stalks.length; st++) {
-          const sx0 = rc.x + rc.stalks[st][0];
-          const sh = rc.stalks[st][1];
-          const hasCat = rc.stalks[st][2];
-          for (let dy = 0; dy < sh; dy++) {
-            const frac = dy / sh;
-            const bx = Math.round(sx0 + wind * frac * frac);
-            const by = rc.y - dy;
-            const isHead = hasCat && dy >= sh - 4 && dy <= sh - 2;
-            setPixelRGB(bx, by, isHead ? cattailCol : (frac > 0.6 ? reedTipCol : reedBaseCol));
-          }
-        }
-      }
-
-      // Drifting low valley mist bands hugging the far shoreline (Dawn / Dusk / Night / Winter)
-      if (isDawn || isDusk || isNight || winterP > 0.35) {
-        const mistAlpha = isDawn ? 0.24 : (winterP > 0.35 ? 0.20 : 0.14);
-        const mt = paused ? 0 : animTimeSec * 4.5;
-        for (let y = HORIZON_Y - 7; y < HORIZON_Y; y++) {
-          const rowFade = 1 - Math.abs(y - (HORIZON_Y - 3)) / 5;
-          for (let x = 0; x < VIRTUAL_W; x++) {
-            const i = y * VIRTUAL_W + x;
-            if (layers[i] === L_CABIN_WALL || layers[i] === L_CABIN_WIN || layers[i] === L_PIER || layers[i] === L_LANTERN) continue;
-            const w = Math.sin((x + mt) * 0.035) * Math.cos((x - mt * 0.6) * 0.017 + y * 0.4);
-            if (w > 0.15 && (w * rowFade + bayerAt(x, y) * 0.35 > 0.38)) {
-              blendPixelRGB(x, y, hazeRGB, mistAlpha * rowFade);
-            }
-          }
-        }
-      }
-
-      // ---------- PASS 3: MIRROR LAKE WATER REFLECTIONS + @ASYNKIMO ICE ----------
-      const waterTint = isNight
-        ? packRGB(12, 24, 48)
-        : (isDusk ? packRGB(46, 36, 62) : (targetSeason === "winter" ? packRGB(34, 58, 86) : packRGB(24, 64, 92)));
-      const iceStage = winterP * 0.58;
-      const iceMultR = lerp(1, multR + 0.16, 0.85);
-      const iceMultG = lerp(1, multG + 0.16, 0.85);
-      const iceMultB = lerp(1, multB + 0.16, 0.85);
-      const tShimmer = paused ? 0 : animTimeSec * 2.1;
-      const tSpec = paused ? 0 : animTimeSec * 3.1;
-      const tPierTick = Math.floor(animTimeSec * 5);
-      const tWinWave = animTimeSec * 2.6;
-      const pierGlowRGB = packRGB(255, 198, 92);
-      const winGlowRGB = packRGB(255, 186, 82);
-      const shimmerMix = isNight ? 0.20 : 0.26;
-      const winMinX = world.cabinWinX - 16;
-      const winMaxX = world.cabinWinX + 16;
-
-      for (let y = HORIZON_Y; y < VIRTUAL_H; y++) {
-        const dy = y - HORIZON_Y;
-        const depthT = dy / (VIRTUAL_H - HORIZON_Y);
-        const srcY = clamp(Math.floor(HORIZON_Y - 1 - dy * 0.92), 0, HORIZON_Y - 1);
-        const rippleAmp = 0.75 + depthT * 2.5;
-        const rippleShift = paused
-          ? Math.round(Math.sin(dy * 0.55) * 0.9)
-          : Math.round(
-              Math.sin(dy * 0.44 + animTimeSec * 2.4) * rippleAmp +
-              Math.cos(dy * 0.92 - animTimeSec * 1.6) * 0.75
-            );
-        const rowOff = y * VIRTUAL_W;
-        const srcRowOff = srcY * VIRTUAL_W;
-        const tintMix = 0.28 + depthT * 0.34;
-        const evenY = (y & 1) === 0;
-        const evenDy = (dy & 1) === 0;
-        const shimmerRowPhase = dy * 0.8 + tShimmer;
-        const celRefX = celX + rippleShift * 1.4;
-        const specWidth = 4 + depthT * 14;
-        const specRowPhase = dy * 0.65 - tSpec;
-        const pierRowActive = cabinWinGlow && dy > 18 && dy < 78 && ((dy + tPierTick) % 3 !== 0);
-        const pierRefX = liveLanternX + rippleShift;
-        const pierRowFactor = pierRowActive ? (1 - (dy - 18) / 60) : 0;
-        const winRowActive = cabinWinGlow && evenDy && dy > 32 && dy < 84;
-        const winRowFactor = winRowActive ? (1 - (dy - 32) / 52) * 0.45 : 0;
-        const winRowPhase = dy * 0.6 + tWinWave;
-
-        for (let x = 0; x < VIRTUAL_W; x++) {
-          const i = rowOff + x;
-          if (layers[i] !== L_LAKE) continue;
-
-          const frozen = iceStage > 0 && computeIceFrozen(shoreD[i], wNoise[i], iceStage);
-          if (frozen) {
-            const sd = shoreD[i];
-            const isShoreEdge = sd < 0.08;
-            const isIceRim = (sd + wNoise[i]) > iceStage - 0.055;
-            const diagGlint = (((x + y) % 11) === 0) && (Math.sin(x * 0.045 - y * 0.06) + Math.cos(x * 0.025 + y * 0.04) > 1.45);
-            let iceCol;
-            if (isIceRim || diagGlint) iceCol = ICE_PALETTE[3];
-            else if (isShoreEdge) iceCol = ICE_PALETTE[2];
-            else iceCol = (sd + bayerAt(x, y) * 0.14 < 0.28) ? ICE_PALETTE[2] : ICE_PALETTE[1];
-
-            rgbBuf[i] = packRGB(
-              Math.round(((iceCol >> 16) & 255) * iceMultR),
-              Math.round(((iceCol >> 8) & 255) * iceMultG),
-              Math.round((iceCol & 255) * iceMultB)
-            );
-          } else {
-            const rx = clamp(x + rippleShift, 0, VIRTUAL_W - 1);
-            const reflected = rgbBuf[srcRowOff + rx];
-            let wCol = mixRGB(reflected, waterTint, tintMix);
-
-            if (evenY && Math.sin(x * 0.11 + shimmerRowPhase) > 0.91) {
-              wCol = mixRGB(wCol, celCoreCol, shimmerMix);
-            }
-
-            if (evenDy) {
-              const distCelX = Math.abs(x - celRefX);
-              if (distCelX < specWidth) {
-                const sWave = Math.sin(specRowPhase + x * 0.22);
-                if (sWave > 0.25 + (distCelX / specWidth) * 0.55) {
-                  wCol = mixRGB(wCol, celCoreCol, 0.72 * (1 - distCelX / specWidth));
-                }
-              }
-            }
-
-            if (pierRowActive) {
-              const distPier = Math.abs(x - pierRefX);
-              if (distPier < 3.5) {
-                const lf = pierRowFactor * (1 - distPier / 3.8);
-                wCol = mixRGB(wCol, pierGlowRGB, clamp(lf * 0.85, 0, 0.85));
-              }
-            }
-
-            if (winRowActive && x >= winMinX && x <= winMaxX) {
-              if (Math.sin(x * 0.35 + winRowPhase) > -0.1) {
-                wCol = mixRGB(wCol, winGlowRGB, winRowFactor);
-              }
-            }
-
-            rgbBuf[i] = wCol;
-          }
-        }
-      }
-
-      // ---------- PASS 3B: SHORELINE FOAM, LAKE RIPPLE RINGS & BOBBING MOORED ROWBOAT ----------
-      const foamRGB = isNight ? packRGB(76, 108, 152) : (isDusk ? packRGB(214, 154, 134) : packRGB(216, 240, 248));
-
-      // Gentle shoreline lap foam + pier piling ripples when unfrozen
-      if (winterP < 0.75) {
-        for (let k = 0; k < world.shoreEdgePixels.length; k++) {
-          const se = world.shoreEdgePixels[k];
-          const si = se.y * VIRTUAL_W + se.x;
-          if (layers[si] !== L_LAKE) continue;
-          if (iceStage > 0 && computeIceFrozen(shoreD[si], wNoise[si], iceStage)) continue;
-          const wave = Math.sin((paused ? 0 : animTimeSec * 2.1) + se.x * 0.24);
-          if (wave > 0.35) blendPixelRGB(se.x, se.y, foamRGB, (wave - 0.35) * 0.55);
-        }
-        for (let p = 0; p < world.pilings.length; p++) {
-          const px0 = world.pilings[p];
-          const wy = 194;
-          const lap = Math.round(1.5 + Math.sin((paused ? 0 : animTimeSec * 2.2) + p * 1.4) * 1.2);
-          for (let dx = -lap - 1; dx <= lap + 1; dx++) {
-            const xx = px0 + dx;
-            if (xx >= 0 && xx < VIRTUAL_W && layers[wy * VIRTUAL_W + xx] === L_LAKE) {
-              if (!(iceStage > 0 && computeIceFrozen(shoreD[wy * VIRTUAL_W + xx], wNoise[wy * VIRTUAL_W + xx], iceStage))) {
-                blendPixelRGB(xx, wy, foamRGB, 0.36 * (1 - Math.abs(dx) / (lap + 2)));
-              }
-            }
-          }
-        }
-        // Subtle expanding concentric lake water rings (tranquil fish / breeze dimples)
-        if (!paused) {
-          for (let r = 0; r < 2; r++) {
-            const u = dfCyc(animTimeSec, 4.4 + r * 1.3, r * 0.48);
-            const id = Math.floor(animTimeSec / (4.4 + r * 1.3) + r * 0.48);
-            const rx0 = 152 + hash01(r, id, 701) * 96;
-            const ry0 = 204 + hash01(r, id, 709) * 38;
-            const rad = 2 + u * 9;
-            const alpha = (1 - u) * (isNight ? 0.26 : 0.36);
-            for (let q = 0; q < 24; q++) {
-              const ang = (q / 24) * Math.PI * 2;
-              const rx = Math.round(rx0 + Math.cos(ang) * rad);
-              const ry = Math.round(ry0 + Math.sin(ang) * rad * 0.32);
-              if (rx >= 0 && rx < VIRTUAL_W && ry >= HORIZON_Y && ry < VIRTUAL_H) {
-                const ri = ry * VIRTUAL_W + rx;
-                if (layers[ri] === L_LAKE && !(iceStage > 0 && computeIceFrozen(shoreD[ri], wNoise[ri], iceStage))) {
-                  blendPixelRGB(rx, ry, foamRGB, alpha);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Bobbing Moored Wooden Rowboat beside the Wooden Pier (x: 162..183, y: ~183)
-      const boatX = 162;
-      const boatBob = (paused || winterP > 0.55) ? 0 : Math.round(Math.sin(animTimeSec * 1.55) * 1.0);
-      const boatY = 183 + boatBob;
-      const boatPal = {
-        O: packRGB(Math.round(30 * multR), Math.round(22 * multG), Math.round(24 * multB)),
-        w: winterP > 0.6
-          ? packRGB(Math.round(226 * multR), Math.round(238 * multG), Math.round(252 * multB))
-          : packRGB(Math.round(156 * multR), Math.round(112 * multG), Math.round(76 * multB)),
-        B: packRGB(Math.round(118 * multR), Math.round(80 * multG), Math.round(52 * multB)),
-        d: packRGB(Math.round(92 * multR), Math.round(60 * multG), Math.round(40 * multB)),
-        k: packRGB(Math.round(62 * multR), Math.round(42 * multG), Math.round(30 * multB))
-      };
-
-      // Water reflection of the rowboat (when unfrozen)
-      if (winterP < 0.62) {
-        for (let ry = 0; ry < 5; ry++) {
-          const srcRow = ROWBOAT_ART[ROWBOAT_ART.length - 1 - ry];
-          const wy = boatY + ROWBOAT_ART.length + ry;
-          const rShift = paused ? 0 : Math.round(Math.sin(animTimeSec * 2.4 + ry * 0.9));
-          for (let rx = 0; rx < srcRow.length; rx++) {
-            const ch = srcRow[rx];
-            if (ch === ".") continue;
-            const wx = boatX + rx + rShift;
-            if (wx >= 0 && wx < VIRTUAL_W && wy >= HORIZON_Y && wy < VIRTUAL_H && layers[wy * VIRTUAL_W + wx] === L_LAKE) {
-              blendPixelRGB(wx, wy, boatPal[ch], 0.30 * (1 - ry / 6));
-            }
-          }
-        }
-        // Crisp waterline ripple foam around hull
-        for (let rx = 3; rx <= 18; rx++) {
-          const wave = Math.sin((paused ? 0 : animTimeSec * 2.6) + rx * 0.55);
-          if (wave > 0.1) blendPixelRGB(boatX + rx, boatY + 7, foamRGB, 0.40 * wave);
-        }
-      }
-
-      // Draw rowboat hull
-      for (let ry = 0; ry < ROWBOAT_ART.length; ry++) {
-        const row = ROWBOAT_ART[ry];
-        for (let rx = 0; rx < row.length; rx++) {
-          const ch = row[rx];
-          if (ch === ".") continue;
-          setPixelRGB(boatX + rx, boatY + ry, boatPal[ch]);
-        }
-      }
-
-      // Curving mooring rope tying boat bow (181, boatY+3) to pier piling (193, 180)
-      const ropeCol = packRGB(Math.round(138 * multR), Math.round(112 * multG), Math.round(82 * multB));
-      for (let s = 0; s <= 12; s++) {
-        const u = s / 12;
-        const rx = Math.round(lerp(boatX + 19, 193, u));
-        const sag = Math.sin(u * Math.PI) * (2.5 - boatBob * 0.5);
-        const ry = Math.round(lerp(boatY + 3, 180, u) + sag);
-        blendPixelRGB(rx, ry, ropeCol, 0.85);
-      }
-
-      // ---------- PASS 4: HABIT FLOWERS, LANTERNS, CAMPFIRE, SMOKE & SWAYING FG GRASS ----------
-      const done = state.habitDoneCount;
-      const flowerCount = Math.min(world.flowerSpots.length, done);
-      if (winterP < 0.75 && flowerCount > 0) {
-        const dim = 1 - winterP * 0.6;
-        for (let f = 0; f < flowerCount; f++) {
-          const sp = world.flowerSpots[f];
-          const fc = mixRGB(packRGB(30, 56, 40), sp.color, dim);
-          setPixelRGB(sp.x, sp.y, fc);
-          setPixelRGB(sp.x + 2, sp.y - 1, fc);
-          setPixelRGB(sp.x - 1, sp.y + 1, packRGB(76, 152, 74));
-          setPixelRGB(sp.x + 1, sp.y, packRGB(255, 246, 188));
-        }
-      }
-
-      const litLanterns = Math.min(world.lanterns.length, Math.max(done >= 2 ? 1 : 0, Math.min(3, done)));
-      for (let k = 0; k < world.lanterns.length; k++) {
-        const ln = world.lanterns[k];
-        if (k < litLanterns || (cabinWinGlow && k === 2)) {
-          setPixelRGB(ln.x, ln.y - 6, packRGB(255, 232, 138));
-          addPointLight(world, ln.x, ln.y - 6, 18, packRGB(255, 174, 68), isNight ? 0.55 : 0.32, true);
-        }
-      }
-
-      if (cabinWinGlow) {
-        const lampBoost = isNight ? 1.0 : (isDusk ? 0.78 : 0.45);
-        addPointLight(world, world.cabinWinX, 153, 46, packRGB(255, 176, 72), 0.60 * lampBoost, true);
-        addPointLight(world, world.cabinDoorX, 156, 26, packRGB(255, 172, 68), 0.44 * lampBoost, true);
-        addPointLight(world, liveLanternX, liveLanternY, 34, packRGB(255, 184, 78), 0.70 * lampBoost, true);
-      }
-
-      // Campfire Flames + Flickering Light + Sparks
-      const fireOn = state.focusActive || isNight || isDusk;
-      if (fireOn) {
-        const flicker = paused ? 0 : Math.sin(animTimeSec * 12.5) * 0.12 + Math.cos(animTimeSec * 19.3) * 0.06;
-        const fireScale = state.focusActive ? 1.25 : 0.85;
-        const fCx = world.fireCx;
-        const fCy = world.fireCy;
-        const flameH = Math.round((state.focusActive ? 7 : 5) + (paused ? 0 : Math.sin(animTimeSec * 10) * 1.3));
-
-        for (let dy = 0; dy < flameH; dy++) {
-          const w = Math.max(0, Math.round((1 - dy / flameH) * (state.focusActive ? 3.2 : 2.2)));
-          const sway = paused ? 0 : Math.round(Math.sin(animTimeSec * 9 + dy * 0.8) * 0.8);
-          for (let dx = -w; dx <= w; dx++) {
-            let fCol = packRGB(244, 102, 34);
-            if (dy < 2 && Math.abs(dx) <= 1) fCol = packRGB(255, 246, 178);
-            else if (dy < flameH * 0.55) fCol = packRGB(255, 186, 56);
-            setPixelRGB(fCx + dx + sway, fCy - dy, fCol);
-          }
-        }
-        addPointLight(
-          world,
-          fCx, fCy - 2,
-          Math.round(38 * fireScale),
-          packRGB(255, 134, 46),
-          clamp((0.62 + flicker) * fireScale * (isNight ? 1.0 : 0.72), 0.25, 0.92),
-          true
-        );
-
-        const sparkCount = state.focusActive ? particles.sparks.length : 8;
-        for (let s = 0; s < sparkCount; s++) {
-          const sp = particles.sparks[s];
-          if (!paused) {
-            sp.age += dtSec;
-            if (sp.age >= sp.maxAge) sp.age = 0;
-          }
-          const t = sp.age / sp.maxAge;
-          const sx = fCx + sp.vx * t + Math.sin(animTimeSec * 4 + s) * 2.5;
-          const sy = fCy - 3 + sp.vy * t;
-          if (t < 0.88) {
-            setPixelRGB(sx, sy, t < 0.45 ? packRGB(255, 232, 136) : packRGB(246, 118, 48));
-          }
-        }
-      }
-
-      // Cozy Chimney Smoke Puffs (always gently drifting so cabin always feels inhabited!)
-      const smRich = state.focusActive || targetSeason === "winter" || isNight || isDusk;
-      const smCount = state.focusActive ? particles.smoke.length : (smRich ? 13 : 8);
-      for (let s = 0; s < smCount; s++) {
-        const sm = particles.smoke[s];
-        if (!paused) {
-          sm.age += dtSec;
-          if (sm.age >= sm.maxAge) sm.age = 0;
-        }
-        const t = sm.age / sm.maxAge;
-        const sx = Math.round(world.chimneyX + sm.drift * t + Math.sin(t * 5 + s) * 3.5);
-        const sy = Math.round(world.chimneyY - t * (smRich ? 36 : 26));
-        const r = t < 0.35 ? 1 : (t < 0.75 ? 2 : 3);
-        const alpha = (1 - t) * (isNight ? 0.38 : (smRich ? 0.48 : 0.32));
-        const smCol = isNight ? packRGB(122, 146, 182) : packRGB(232, 238, 246);
-        for (let py = -r; py <= r; py++) {
-          for (let px = -r; px <= r; px++) {
-            if (px * px + py * py <= r * r && (alpha + bayerAt(sx + px, sy + py) * 0.25 > 0.18)) {
-              blendPixelRGB(sx + px, sy + py, smCol, alpha);
-            }
-          }
-        }
-      }
-
-      // Animated Swaying Foreground Grass Blades on bottom mounds
-      const fgBladeCol = targetSeason === "winter"
-        ? packRGB(Math.round(52 * multR), Math.round(72 * multG), Math.round(104 * multB))
-        : packRGB(Math.round(16 * multR), Math.round(28 * multG), Math.round(42 * multB));
-      for (let k = 0; k < world.fgGrassBlades.length; k++) {
-        const bl = world.fgGrassBlades[k];
-        const sway = paused ? 0 : Math.sin(animTimeSec * 1.7 + bl.phase) * 1.4;
-        for (let g = 0; g < bl.h; g++) {
-          const frac = g / bl.h;
-          const gy = bl.baseY - g;
-          const gx = bl.x + Math.round(bl.dir * (g * g) * 0.06 + sway * frac * frac);
-          setPixelRGB(gx, gy, fgBladeCol);
-        }
-      }
-
-      // ---------- PASS 5: SEASONAL WEATHER PARTICLES ----------
-      if (targetSeason === "winter" || (fromSeason === "winter" && seasonProgress < 0.5)) {
-        const flakeCols = [packRGB(184, 206, 236), packRGB(228, 240, 255), packRGB(250, 253, 255)];
-        for (let k = 0; k < particles.snow.length; k++) {
-          const f = particles.snow[k];
-          if (!paused) {
-            f.y += f.speed * dtSec;
-            f.x += (f.drift + Math.sin(animTimeSec * 1.8 + f.sway) * 6.5) * dtSec;
-            if (f.y >= VIRTUAL_H) { f.y -= VIRTUAL_H; f.x = hash01(k, Math.floor(animTimeSec * 10), 811) * VIRTUAL_W; }
-            if (f.x < 0) f.x += VIRTUAL_W;
-            if (f.x >= VIRTUAL_W) f.x -= VIRTUAL_W;
-          }
-          const ix = Math.floor(f.x);
-          const iy = Math.floor(f.y);
-          const fc = flakeCols[f.tier];
-          if (f.tier === 2) {
-            setPixelRGB(ix, iy, fc); setPixelRGB(ix + 1, iy, fc);
-            setPixelRGB(ix, iy + 1, fc); setPixelRGB(ix + 1, iy + 1, fc);
-          } else {
-            setPixelRGB(ix, iy, fc);
-          }
-        }
-      } else if (targetSeason === "spring") {
-        const petalCols = [packRGB(252, 228, 236), packRGB(244, 167, 185), packRGB(227, 123, 153)];
-        for (let k = 0; k < particles.petals.length; k++) {
-          const p = particles.petals[k];
-          if (!paused) {
-            p.x += (p.vx + Math.sin(animTimeSec * 2.1 + p.phase) * 5.5) * dtSec;
-            p.y += (p.vy + Math.cos(animTimeSec * 1.7 + p.phase) * 2.2) * dtSec;
-            if (p.y >= VIRTUAL_H) { p.y = -2; p.x = hash01(k, Math.floor(animTimeSec * 7), 821) * VIRTUAL_W; }
-            if (p.x < 0) p.x += VIRTUAL_W;
-          }
-          const ix = Math.floor(p.x);
-          const iy = Math.floor(p.y);
-          const pc = petalCols[p.colorIdx];
-          setPixelRGB(ix, iy, pc);
-          if (p.size === 2) {
-            setPixelRGB(ix + 1, iy, pc);
-            setPixelRGB(ix, iy + 1, petalCols[(p.colorIdx + 1) % 3]);
-          }
-        }
-      } else if (targetSeason === "autumn") {
-        const leafCols = [packRGB(201, 74, 56), packRGB(224, 144, 60), packRGB(240, 194, 84)];
-        for (let k = 0; k < particles.leaves.length; k++) {
-          const lf = particles.leaves[k];
-          if (!paused) {
-            lf.x += (lf.vx + Math.sin(animTimeSec * 2.3 + lf.phase) * 7.0) * dtSec;
-            lf.y += (lf.vy + Math.sin(animTimeSec * 3.1 + lf.phase) * 2.5) * dtSec;
-            if (lf.y >= VIRTUAL_H) { lf.y = -2; lf.x = hash01(k, Math.floor(animTimeSec * 7), 829) * VIRTUAL_W; }
-            if (lf.x < 0) lf.x += VIRTUAL_W;
-          }
-          const ix = Math.floor(lf.x);
-          const iy = Math.floor(lf.y);
-          const lc = leafCols[lf.colorIdx];
-          setPixelRGB(ix, iy, lc);
-          setPixelRGB(ix + 1, iy + ((k & 1) ? 1 : 0), lc);
-        }
-      } else if (targetSeason === "summer") {
-        for (let k = 0; k < particles.fireflies.length; k++) {
-          const ff = particles.fireflies[k];
-          const ft = paused ? 0 : animTimeSec;
-          const fx = ff.baseX + Math.sin(ft * ff.speed + ff.phase) * ff.rx;
-          const fy = ff.baseY + Math.cos(ft * ff.speed * 0.8 + ff.phase) * ff.ry;
-          const pulse = 0.35 + 0.65 * Math.max(0, Math.sin(ft * 2.6 + ff.phase));
-          if (pulse < 0.42) continue;
-          const ix = Math.floor(fx);
-          const iy = Math.floor(fy);
-          setPixelRGB(ix, iy, packRGB(255, 248, 168));
-          const halo = packRGB(246, 214, 86);
-          const ha = pulse * (isNight ? 0.52 : 0.28);
-          blendPixelRGB(ix - 1, iy, halo, ha);
-          blendPixelRGB(ix + 1, iy, halo, ha);
-          blendPixelRGB(ix, iy - 1, halo, ha);
-          blendPixelRGB(ix, iy + 1, halo, ha);
-        }
-      }
-
-      for (let i = 0; i < PIXEL_COUNT; i++) {
-        const rgb = rgbBuf[i];
-        buf32[i] = (0xFF000000 | ((rgb & 255) << 16) | (rgb & 0x00FF00) | ((rgb >> 16) & 255)) >>> 0;
-      }
-      ctx.putImageData(imgData, 0, 0);
     }
 
     function isPageHidden() {
       return typeof document !== "undefined" && document.hidden === true;
     }
 
-    function renderFrame(nowMs, dtSec) {
+    function renderFrame(nowMs) {
       if (destroyed) return;
-      if (state.scene !== "lakeside" && DF_SCENES[state.scene]) {
-        if (!ctx || !imgData || !buf32) return;
-        const tSec = state.animate ? animTimeSec : 0;
-        renderDeferredInto(state.scene, resolveDeferredDark(), tSec, state.focusActive, buf32);
-        ctx.putImageData(imgData, 0, 0);
-        return;
+      const def = DF_SCENES[state.scene];
+      if (def.seasonal) advanceSeason(nowMs);
+      if (!ctx || !imgData || !buf32) return;
+      const tSec = state.animate ? animTimeSec : 0;
+      const phase = def.phased ? getDayPhase(resolveEffectiveHour()).phase : "";
+      const dark = def.phased ? (phase === "night" || phase === "dusk") : resolveDeferredDark();
+      renderDeferredInto(state.scene, dark, tSec, state.focusActive, buf32, targetSeason, state.habitDoneCount, phase);
+      if (def.seasonal && seasonProgress < 1 && fromSeason !== targetSeason) {
+        // Chuyển mùa: tan dần theo cụm pixel từ mùa cũ sang mùa mới
+        if (!mixBuf32) mixBuf32 = new Uint32Array(PIXEL_COUNT);
+        renderDeferredInto(state.scene, dark, tSec, state.focusActive, mixBuf32, fromSeason, state.habitDoneCount, phase);
+        for (let y = 0, i = 0; y < VIRTUAL_H; y++) {
+          for (let x = 0; x < VIRTUAL_W; x++, i++) {
+            if (!computePixelActive(0.04 + 0.92 * hash01(x >> 1, y >> 1, 733), seasonProgress)) buf32[i] = mixBuf32[i];
+          }
+        }
       }
-      renderLakesideFrame(nowMs, dtSec);
+      ctx.putImageData(imgData, 0, 0);
     }
 
     function loop(nowMs) {
@@ -3436,7 +2647,7 @@
         const dtSec = Math.min(0.1, Math.max(0.016, elapsed / 1000));
         lastFrameMs = nowMs;
         animTimeSec = (animTimeSec + dtSec) % 3600;
-        renderFrame(nowMs, dtSec);
+        renderFrame(nowMs);
       }
       if (typeof requestAnimationFrame === "function") {
         rafId = requestAnimationFrame(loop);
@@ -3463,7 +2674,7 @@
     function startLoop() {
       if (destroyed) return;
       const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
-      renderFrame(now, 0.034);
+      renderFrame(now);
       if (state.animate && !isPageHidden() && typeof requestAnimationFrame === "function") {
         if (rafId !== null && typeof cancelAnimationFrame === "function") {
           cancelAnimationFrame(rafId);
@@ -3536,7 +2747,7 @@
 
       if (visualChanged || isReducedMotion() || rafId === null) {
         const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
-        renderFrame(now, 0.034);
+        renderFrame(now);
       }
     }
 

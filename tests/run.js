@@ -4421,10 +4421,10 @@ test("PixelWorld: seasons, day phases, threshold & ice helpers, multi-instance &
   rmScene.destroy();
 });
 
-test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scenes (light & dark), pixelScene local persistence & cmdk hook", function () {
+test("PixelWorld: 5 scenes registry, real pixel-buffer rendering for all 5 scenes (light & dark), pixelScene local persistence & cmdk hook", function () {
   const { Cal, document } = fresh(EMPTY);
-  assertEqual(Cal.pixelWorld.VALID_SCENES.join(","), "lakeside,lighthouse,rain,island", "4 valid scenes exported");
-  assertEqual(Cal.pixelWorld.SCENES.length, 4, "4 scene metadata entries");
+  assertEqual(Cal.pixelWorld.VALID_SCENES.join(","), "lakeside,lighthouse,rain,island,temple", "5 valid scenes exported");
+  assertEqual(Cal.pixelWorld.SCENES.length, 5, "5 scene metadata entries");
   assertEqual(Cal.pixelWorld.normalizeSceneId("rain"), "rain");
   assertEqual(Cal.pixelWorld.normalizeSceneId("unknown-scene"), "lakeside", "invalid scene normalizes to lakeside");
 
@@ -4440,7 +4440,7 @@ test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scene
   assertEqual(Cal.sync.signature(Cal.store.getSyncPayload()), sigBefore, "pixelScene never changes sync signature");
   assert(!("pixelScene" in Cal.store.getSyncPayload().settings), "pixelScene excluded from sync payload");
 
-  // Full software render test across all 4 scenes in both light & dark modes
+  // Full software render test across all 5 scenes in both light & dark modes
   let putCount = 0;
   let lastImgData = null;
   const mockCanvas = document.createElement("canvas");
@@ -4459,7 +4459,7 @@ test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scene
 
   const ctl = Cal.pixelWorld.mount(mockCanvas, { scene: "lakeside", month: 4, seasonMode: "spring", theme: "dark" });
   assertEqual(ctl.getState().scene, "lakeside", "mounted default scene");
-  ["lakeside", "lighthouse", "rain", "island"].forEach(function (sc) {
+  ["lakeside", "lighthouse", "rain", "island", "temple"].forEach(function (sc) {
     ["light", "dark"].forEach(function (th) {
       const prevPuts = putCount;
       ctl.setState({ scene: sc, theme: th, timeMode: "auto", focusActive: th === "dark" });
@@ -4489,6 +4489,149 @@ test("PixelWorld: 4 scenes registry, real pixel-buffer rendering for all 4 scene
   assert(firstOpt, "lighthouse command matched in cmdk");
   firstOpt.dispatchEvent({ type: "click" });
   assertEqual(pickedScene, "lighthouse", "cmdk invoked onSetScene('lighthouse')");
+});
+
+// Mount một scene với canvas giả, trả về controller + hàm lấy bản sao frame vừa vẽ
+function mountPixelProbe(ctx, opts) {
+  let last = null;
+  let puts = 0;
+  const canvas = ctx.document.createElement("canvas");
+  canvas.getContext = function () {
+    return {
+      imageSmoothingEnabled: true,
+      createImageData: function (w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData: function (img) { last = img; puts++; }
+    };
+  };
+  const ctl = ctx.Cal.pixelWorld.mount(canvas, Object.assign({ scene: "temple", animate: false, seasonMode: "spring", theme: "light" }, opts));
+  return {
+    ctl: ctl,
+    puts: function () { return puts; },
+    frame: function () { return Buffer.from(last.data); }
+  };
+}
+function countPixelDiff(a, b, x0, y0, x1, y1) {
+  let n = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const i = (y * 480 + x) * 4;
+    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++;
+  }
+  return n;
+}
+
+test("PixelWorld: every scene × 4 seasons × light/dark is opaque, distinct & deterministic", function () {
+  const ctx = fresh(EMPTY, { reducedMotion: true });
+  const other = fresh(EMPTY, { reducedMotion: true });
+  ctx.Cal.pixelWorld.SCENES.forEach(function (meta) {
+    assert(meta.supportsSeasons === true, meta.id + " registered with supportsSeasons");
+    const frames = [];
+    ["light", "dark"].forEach(function (th) {
+      ["spring", "summer", "autumn", "winter"].forEach(function (se) {
+        const o = { scene: meta.id, theme: th, seasonMode: se, timeMode: th === "dark" ? "night" : "day" };
+        const a = mountPixelProbe(ctx, o), f = a.frame();
+        for (let i = 3; i < f.length; i += 4) if (f[i] !== 255) throw new Error("transparent pixel at " + ((i - 3) / 4) + " in " + meta.id + "/" + th + "/" + se);
+        a.ctl.destroy();
+        const b = mountPixelProbe(other, o);
+        assert(f.equals(b.frame()), "deterministic across independent bakes: " + meta.id + "/" + th + "/" + se);
+        b.ctl.destroy();
+        frames.push({ k: meta.id + "/" + th + "/" + se, f: f });
+      });
+    });
+    for (let i = 0; i < frames.length; i++) for (let j = i + 1; j < frames.length; j++) {
+      assert(countPixelDiff(frames[i].f, frames[j].f, 0, 0, 479, 269) > 480 * 270 * 0.05, frames[i].k + " differs clearly from " + frames[j].k);
+    }
+  });
+});
+
+test("PixelWorld: every scene reacts to habits and Focus, clamps huge counts", function () {
+  const ctx = fresh(EMPTY, { reducedMotion: true });
+  ctx.Cal.pixelWorld.VALID_SCENES.forEach(function (sc) {
+    ["light", "dark"].forEach(function (th) {
+      const p = mountPixelProbe(ctx, { scene: sc, theme: th, timeMode: th === "dark" ? "night" : "day", habitDoneCount: 0 });
+      const base = p.frame();
+      let prev = base;
+      for (let n = 1; n <= 3; n++) {
+        p.ctl.setState({ habitDoneCount: n });
+        const f = p.frame();
+        assert(countPixelDiff(prev, f, 0, 0, 479, 269) > 8, sc + "/" + th + ": habit " + n + " adds something visible");
+        prev = f;
+      }
+      p.ctl.setState({ habitDoneCount: 9999 });
+      p.ctl.setState({ habitDoneCount: 0, focusActive: true });
+      assert(countPixelDiff(base, p.frame(), 0, 0, 479, 269) > 200, sc + "/" + th + ": focus changes the scene");
+      p.ctl.destroy();
+    });
+  });
+});
+
+test("PixelWorld lakeside: dawn, day, dusk & night are four different pictures", function () {
+  const ctx = fresh(EMPTY, { reducedMotion: true });
+  const p = mountPixelProbe(ctx, { scene: "lakeside", timeMode: "dawn" });
+  const shots = ["dawn", "day", "dusk", "night"].map(function (tm) { p.ctl.setState({ timeMode: tm }); return p.frame(); });
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) assert(countPixelDiff(shots[i], shots[j], 0, 0, 479, 269) > 480 * 270 * 0.5, "phase " + i + " vs " + j);
+  p.ctl.destroy();
+});
+
+test("PixelWorld temple: habits light pagoda storeys & pond, focus lights the room, left/centre stays calm", function () {
+  const ctx = fresh(EMPTY, { reducedMotion: true });
+  ["light", "dark"].forEach(function (th) {
+    const p = mountPixelProbe(ctx, { theme: th, habitDoneCount: 0 });
+    const base = p.frame();
+    p.ctl.setState({ habitDoneCount: 3 });
+    const habit = p.frame();
+    assert(countPixelDiff(base, habit, 362, 60, 406, 192) > 60, "habits light pagoda storeys (" + th + ")");
+    assert(countPixelDiff(base, habit, 140, 198, 300, 223) > 8, "habits add koi / lanterns on the pond (" + th + ")");
+    assertEqual(countPixelDiff(base, habit, 34, 20, 330, 110), 0, "habits never disturb the calm sky (" + th + ")");
+    p.ctl.setState({ habitDoneCount: 0, focusActive: true });
+    assert(countPixelDiff(base, p.frame(), 370, 210, 479, 269) > 200, "focus warms the lamp corner (" + th + ")");
+    p.ctl.setState({ habitDoneCount: 9999, focusActive: false });
+    assert(p.frame().length === 480 * 270 * 4, "huge habit count is clamped safely (" + th + ")");
+    p.ctl.destroy();
+  });
+});
+
+test("PixelWorld temple: season change dissolves then settles; reduced motion snaps", function () {
+  const rm = fresh(EMPTY, { reducedMotion: true });
+  const snap = mountPixelProbe(rm, { seasonMode: "spring" });
+  snap.ctl.setState({ seasonMode: "winter" });
+  assertEqual(snap.ctl.getState().seasonProgress, 1, "reduced motion snaps");
+  const winter = snap.frame();
+  snap.ctl.destroy();
+
+  const live = fresh(EMPTY);
+  const p = mountPixelProbe(live, { seasonMode: "spring" });
+  const spring = p.frame();
+  p.ctl.setState({ seasonMode: "winter" });
+  assert(p.ctl.getState().seasonProgress < 1, "transition starts below 1");
+  const mid = p.frame();
+  assert(countPixelDiff(mid, winter, 0, 0, 479, 269) > countPixelDiff(mid, spring, 0, 0, 479, 269), "first dissolve frame is still mostly the old season");
+  p.ctl.destroy();
+});
+
+test("PixelWorld temple: wired into store, Peek bar, app labels & cmdk; engine stays free of Math.random and WebGL", function () {
+  const { Cal, document } = fresh(EMPTY);
+  Cal.store.setSettings({ pixelScene: "temple" });
+  Cal.store.reload();
+  assertEqual(Cal.store.getSettings().pixelScene, "temple", "temple persists across reload");
+  let picked = null;
+  Cal.cmdk.init({ onSetScene: function (id) { picked = id; } });
+  Cal.cmdk.open();
+  const input = document.getElementById("cmdk-input");
+  input.value = "chua nhat";
+  input.dispatchEvent({ type: "input" });
+  const opt = document.getElementById("cmdk-list").querySelector(".cmdk-item");
+  assert(opt, "temple command matched in cmdk");
+  opt.dispatchEvent({ type: "click" });
+  assertEqual(picked, "temple", "cmdk invoked onSetScene('temple')");
+
+  const root = nodePath.join(__dirname, "..");
+  const html = fs.readFileSync(nodePath.join(root, "index.html"), "utf8");
+  Cal.pixelWorld.VALID_SCENES.forEach(function (id) {
+    assert(html.indexOf('data-scene-btn="' + id + '"') !== -1, "Peek button exists for " + id);
+  });
+  const engine = fs.readFileSync(nodePath.join(root, "js", "pixel-world.js"), "utf8");
+  assert(!/Math\.random\s*\(/.test(engine), "engine is deterministic (no Math.random)");
+  assert(!/getContext\(\s*["']webgl/.test(engine), "engine stays Canvas 2D");
 });
 
 test("Audio Music: CC0 presets, parseYouTubeId, YouTube/local file/volume controls & bundled audio files exist", function () {

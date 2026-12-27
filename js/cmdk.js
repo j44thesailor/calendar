@@ -488,6 +488,16 @@
         keepFocusOpen: true,
         action: function () { setScene("island"); }
       },
+      {
+        id: "scene-temple",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "flower",
+        label: "Nền: Chùa Nhật 4 mùa",
+        hint: "",
+        keywords: "nen canh chua nhat ban thap ngu trong anh dao temple pagoda japan sakura scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("temple"); }
+      },
 
       // Seasons
       {

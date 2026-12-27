@@ -5,7 +5,7 @@
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
   const VALID_TIMES = ["auto", "dawn", "day", "dusk", "night"];
-  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "custom"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "custom"];
   const SEASON_LABELS = {
     spring: "Xuân",
     summer: "Hạ",
@@ -17,6 +17,7 @@
     lighthouse: "Hải đăng",
     rain: "Trạm mưa",
     island: "Đảo nổi",
+    temple: "Chùa Nhật",
     custom: "Nền riêng"
   };
   const SCENE_FULL_LABELS = {
@@ -24,6 +25,7 @@
     lighthouse: "Hải đăng gió biển",
     rain: "Trạm chờ mưa",
     island: "Đảo nổi thiên văn",
+    temple: "Chùa Nhật 4 mùa",
     custom: "Nền tùy chỉnh"
   };
 
@@ -332,14 +334,10 @@
     const labelEl = document.getElementById("sanctuary-season-label");
     const seasonName = SEASON_LABELS[effective] || effective;
     if (labelEl) {
-      if (sceneId === "lakeside") {
-        labelEl.textContent = state.seasonMode === "auto"
-          ? (sceneShort + " · " + seasonName)
-          : (sceneShort + " · Mùa " + seasonName);
-      } else if (sceneId === "custom") {
+      if (sceneId === "custom") {
         labelEl.textContent = "Nền riêng";
       } else {
-        labelEl.textContent = sceneShort + " · " + (isDarkVariant ? "Đêm" : "Ngày");
+        labelEl.textContent = sceneShort + " · " + seasonName;
       }
     }
     const peekLabel = document.getElementById("peek-scene-label");
@@ -349,7 +347,7 @@
       } else if (sceneId === "custom") {
         peekLabel.textContent = "Nền riêng · " + sceneFull;
       } else {
-        peekLabel.textContent = sceneFull + " · " + (isDarkVariant ? "Đêm" : "Ngày");
+        peekLabel.textContent = sceneShort + " · " + seasonName + " · " + (isDarkVariant ? "Đêm" : "Ngày");
       }
     }
     const peekBar = document.getElementById("peek-scene-bar");
