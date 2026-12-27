@@ -4,16 +4,70 @@
 
   let hourHeight = 48;
   let aiPreview = null;
+  let viewHooks = {};
+
+  function hasClass(el, cls) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === "function" && el.classList.contains(cls)) return true;
+    return typeof el.className === "string" && (" " + el.className + " ").indexOf(" " + cls + " ") !== -1;
+  }
+
+  function setCssVar(el, name, value) {
+    if (!el || !el.style) return;
+    if (typeof el.style.setProperty === "function") {
+      el.style.setProperty(name, value);
+    } else {
+      el.style[name] = value;
+    }
+  }
+
+  function hhCalc(hours) {
+    const h = Math.round(hours * 1000000) / 1000000;
+    return "calc(var(--hh, 48px) * " + h + ")";
+  }
 
   function getHourHeight() {
     return hourHeight;
+  }
+
+  function applyHourHeight(px, root) {
+    const n = Number(px);
+    const h = Number.isFinite(n) ? Math.max(36, Math.min(84, Math.round(n))) : hourHeight;
+    const val = h + "px";
+    const scope = root || (typeof document !== "undefined" ? document : null);
+    if (!scope) return;
+    if (hasClass(scope, "timegrid") || hasClass(scope, "tg-body")) {
+      setCssVar(scope, "--hh", val);
+    }
+    if (typeof scope.querySelectorAll === "function") {
+      const targets = scope.querySelectorAll(".timegrid, .tg-body");
+      for (let i = 0; i < targets.length; i++) {
+        setCssVar(targets[i], "--hh", val);
+      }
+      const labels = scope.querySelectorAll(".tg-zoom-label");
+      for (let i = 0; i < labels.length; i++) {
+        labels[i].textContent = val;
+      }
+    }
   }
 
   function setHourHeight(px) {
     const n = Number(px);
     if (!Number.isFinite(n)) return hourHeight;
     hourHeight = Math.max(36, Math.min(84, Math.round(n)));
+    applyHourHeight(hourHeight);
     return hourHeight;
+  }
+
+  function setHooks(hooks) {
+    viewHooks = hooks && typeof hooks === "object" ? Object.assign({}, hooks) : {};
+  }
+
+  function triggerSfx(name, state) {
+    const fn = (state && typeof state.onSfx === "function")
+      ? state.onSfx
+      : (viewHooks && typeof viewHooks.onSfx === "function" ? viewHooks.onSfx : null);
+    if (fn) fn(name);
   }
 
   function setAiPreview(previewResult) {
@@ -33,7 +87,7 @@
     return true;
   }
 
-  function createEventCheckBtn(evObj) {
+  function createEventCheckBtn(evObj, state) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ev-check-btn";
@@ -55,11 +109,14 @@
       e.preventDefault();
       if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) return;
       if (Cal.store && typeof Cal.store.toggleEventCompleted === "function") {
-        Cal.store.toggleEventCompleted(evObj.masterId || evObj.id);
+        const masterId = evObj.masterId || evObj.id;
+        if (evObj.recurrence || evObj.recurring || evObj.isOccurrence === true || evObj.occDate) {
+          Cal.store.toggleEventCompleted(masterId, evObj.occDate || evObj.date);
+        } else {
+          Cal.store.toggleEventCompleted(masterId);
+        }
       }
-      if (Cal.audio && typeof Cal.audio.playSfx === "function") {
-        Cal.audio.playSfx("check");
-      }
+      triggerSfx("check", state);
     });
     return btn;
   }
@@ -188,10 +245,14 @@
   }
 
   function isMultiDayEvent(e) {
-    return !!(e && (e.isMultiDaySegment === true || (e.endDate && e.endDate > e.date)));
+    if (!e) return false;
+    if (e.isMultiDaySegment === true) return true;
+    const spanStart = e.occDate || e.origDate || e.date;
+    const spanEnd = e.origEndDate || e.endDate;
+    return !!(spanEnd && spanStart && spanEnd > spanStart);
   }
 
-  function renderMonthEventNode(e, spanCount) {
+  function renderMonthEventNode(e, spanCount, state) {
     const ev = document.createElement("div");
     let cls = "month-event" + (e.allDay ? " month-event-allday" : "");
     if (spanCount) cls += " month-event-span";
@@ -201,17 +262,13 @@
     ev.style.background = (e.allDay || spanCount) ? (col + "40") : (col + "24");
     ev.style.borderLeftColor = col;
     if (spanCount) {
-      if (typeof ev.style.setProperty === "function") {
-        ev.style.setProperty("--span-days", String(spanCount));
-      } else {
-        ev.style["--span-days"] = String(spanCount);
-      }
+      setCssVar(ev, "--span-days", String(spanCount));
       ev.style.width = "calc(" + spanCount + " * 100% + " + (spanCount - 1) + " * (2 * var(--month-cell-pad, 6px) + 1px))";
       ev.style.position = "relative";
       ev.style.zIndex = "3";
     }
     if (e.taskId) {
-      ev.appendChild(createEventCheckBtn(e));
+      ev.appendChild(createEventCheckBtn(e, state));
     }
     if (!e.allDay) {
       const timeSpan = document.createElement("span");
@@ -223,12 +280,13 @@
     titleSpan.className = "month-event-title";
     titleSpan.textContent = (e.recurrence ? "↻ " : "") + e.title;
     ev.appendChild(titleSpan);
+    const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
     ev.setAttribute("role", "button");
     ev.setAttribute("tabindex", "0");
-    ev.setAttribute("aria-label", eventAriaLabel(e, e.isOccurrence === true ? e.date : null));
+    ev.setAttribute("aria-label", eventAriaLabel(e, occDate));
     ev.dataset.eventId = e.masterId || e.id;
-    ev.dataset.date = e.origDate || e.date;
-    if (e.isOccurrence === true) ev.dataset.occDate = e.date;
+    ev.dataset.date = e.occDate || e.origDate || e.date;
+    if (occDate) ev.dataset.occDate = occDate;
     if (!(Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly())) {
       ev.setAttribute("draggable", "true");
     }
@@ -249,12 +307,18 @@
 
     visibleEvents.forEach(function (e) {
       if (isMultiDayEvent(e)) {
-        const spanStart = e.origDate || e.date;
-        const spanEnd = e.origEndDate || e.endDate || e.date;
+        const spanStart = e.occDate || e.origDate || e.date;
+        const spanEnd = (e.origEndDate && e.origEndDate >= spanStart)
+          ? e.origEndDate
+          : ((e.endDate && e.endDate >= spanStart) ? e.endDate : spanStart);
         const key = (e.masterId || e.id) + "|" + spanStart;
         if (!multiDayMasters[key]) {
+          const masterCopy = Object.assign({}, e, { date: spanStart, endDate: spanEnd });
+          if (e.isOccurrence === true || e.occDate) {
+            masterCopy.occDate = e.occDate || spanStart;
+          }
           multiDayMasters[key] = {
-            event: Object.assign({}, e, { date: spanStart, endDate: spanEnd }),
+            event: masterCopy,
             spanStart: spanStart,
             spanEnd: spanEnd
           };
@@ -419,9 +483,9 @@
           spacer.setAttribute("aria-hidden", "true");
           list.appendChild(spacer);
         } else if (slot.type === "span") {
-          list.appendChild(renderMonthEventNode(slot.slice.event, slot.slice.spanCount));
+          list.appendChild(renderMonthEventNode(slot.slice.event, slot.slice.spanCount, state));
         } else if (slot.type === "single") {
-          list.appendChild(renderMonthEventNode(slot.event, 0));
+          list.appendChild(renderMonthEventNode(slot.event, 0, state));
         }
       }
 
@@ -527,14 +591,14 @@
     return { itemCol: itemCol, itemTotalCols: itemTotalCols };
   }
 
-  function renderAiGhostsForDay(col, iso, hh) {
+  function renderAiGhostsForDay(col, iso) {
     if (!aiPreview) return;
 
     function createGhostBlock(cls, startMin, endMin, titleText, timeText, badgeText) {
       const g = document.createElement("div");
       g.className = "tg-ghost-ai " + cls;
-      g.style.top = (startMin / 60 * hh) + "px";
-      g.style.height = Math.max(20, (endMin - startMin) / 60 * hh) + "px";
+      g.style.top = hhCalc(startMin / 60);
+      g.style.height = "max(20px, " + hhCalc((endMin - startMin) / 60) + ")";
       const t = document.createElement("div");
       t.className = "tg-ghost-ai-title";
       t.textContent = titleText;
@@ -636,6 +700,7 @@
 
     const wrap = document.createElement("div");
     wrap.className = "timegrid timegrid-" + mode;
+    setCssVar(wrap, "--hh", hh + "px");
     renderEmptyHint(wrap, state, visibleEvents);
 
     // Zoom toolbar
@@ -671,21 +736,18 @@
     // scrollable body
     const body = document.createElement("div");
     body.className = "tg-body";
+    setCssVar(body, "--hh", hh + "px");
 
     function applyZoom(delta) {
       const oldHH = getHourHeight();
       const nextHH = setHourHeight(oldHH + delta);
       if (nextHH === oldHH) return;
-      zoomLabel.textContent = nextHH + "px";
-      const anchorHour = body.scrollTop / oldHH;
+      const anchorHour = (Number(body.scrollTop) || 0) / oldHH;
+      applyHourHeight(nextHH, wrap);
+      body.scrollTop = Math.max(0, Math.round(anchorHour * nextHH));
       if (Cal.store && typeof Cal.store.setSettings === "function" && !(Cal.store.isReadOnly && Cal.store.isReadOnly())) {
         Cal.store.setSettings({ hourHeight: nextHH });
       }
-      if (wrap.parentNode === container) {
-        renderTimeGrid(container, state, events, mode);
-      }
-      const newBody = container.querySelector(".tg-body");
-      if (newBody) newBody.scrollTop = Math.max(0, Math.round(anchorHour * nextHH));
     }
     zoomOutBtn.addEventListener("click", function () { applyZoom(-6); });
     zoomInBtn.addEventListener("click", function () { applyZoom(6); });
@@ -738,15 +800,16 @@
           const col = catColor(e.categoryId);
           pill.style.background = col + "38";
           pill.style.borderLeftColor = col;
-          if (e.taskId) pill.appendChild(createEventCheckBtn(e));
+          if (e.taskId) pill.appendChild(createEventCheckBtn(e, state));
           const pillText = document.createElement("span");
           pillText.textContent = (e.recurrence ? "↻ " : "") + e.title;
           pill.appendChild(pillText);
+          const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
           pill.setAttribute("role", "button");
           pill.setAttribute("tabindex", "0");
-          pill.setAttribute("aria-label", eventAriaLabel(e, e.isOccurrence === true ? e.date : null));
+          pill.setAttribute("aria-label", eventAriaLabel(e, occDate));
           pill.dataset.eventId = e.masterId || e.id;
-          if (e.isOccurrence === true) pill.dataset.occDate = e.date;
+          if (occDate) pill.dataset.occDate = occDate;
           cell.appendChild(pill);
         });
         adRow.appendChild(cell);
@@ -757,17 +820,17 @@
     // hàng lưới: cột giờ + các cột ngày
     const grid = document.createElement("div");
     grid.className = "tg-grid";
-    const gridHeight = 24 * hh;
+    const gridHeightCss = hhCalc(24);
 
     // cột giờ
     const timeCol = document.createElement("div");
     timeCol.className = "tg-timecol";
-    timeCol.style.height = gridHeight + "px";
+    timeCol.style.height = gridHeightCss;
     for (let h = 0; h <= 24; h++) {
       const t = document.createElement("div");
       t.className = "tg-tick" + (h === 24 ? " tg-tick-end" : "");
       // nhãn 00:00 bắt đầu bên trong khung nhìn, 24:00 nằm gọn phía trên đáy
-      t.style.top = (h === 0 ? 8 : h * hh) + "px";
+      t.style.top = h === 0 ? "8px" : hhCalc(h);
       t.textContent = String(h).padStart(2, "0") + ":00";
       timeCol.appendChild(t);
     }
@@ -780,12 +843,12 @@
       if (d.getDay() === 0 || d.getDay() === 6) col.classList.add("weekend");
       const iso = Cal.date.toISODate(d);
       col.dataset.iso = iso;
-      col.style.height = gridHeight + "px";
+      col.style.height = gridHeightCss;
       // hour lines
       for (let h = 0; h <= 24; h++) {
         const line = document.createElement("div");
         line.className = "tg-hourline";
-        line.style.top = (h * hh) + "px";
+        line.style.top = hhCalc(h);
         col.appendChild(line);
       }
       // events
@@ -803,15 +866,17 @@
         ev.className = "tg-event" + (it.ev.completed === true ? " ev-completed" : "");
         ev.style.background = catColor(it.ev.categoryId) + "24";
         ev.style.borderLeftColor = catColor(it.ev.categoryId);
-        ev.style.top = (it.startMin / 60 * hh) + "px";
-        const hPx = (it.endMin - it.startMin) / 60 * hh;
-        ev.style.height = Math.max(20, hPx) + "px";
+        ev.style.top = hhCalc(it.startMin / 60);
+        const durMin = it.endMin - it.startMin;
+        const durHours = durMin / 60;
+        const hPx = durHours * hh;
+        ev.style.height = (durMin <= 15 && hPx < 20) ? "20px" : ("max(20px, " + hhCalc(durHours) + ")");
         ev.style.left = "calc(" + (colIdx / total * 100) + "% + 1px)";
         ev.style.width = "calc(" + (100 / total) + "% - 3px)";
         const titleRow = document.createElement("div");
         titleRow.className = "tg-event-title";
         if (it.ev.taskId) {
-          titleRow.appendChild(createEventCheckBtn(it.ev));
+          titleRow.appendChild(createEventCheckBtn(it.ev, state));
         }
         titleRow.appendChild(document.createTextNode((it.ev.recurrence ? "↻ " : "") + it.ev.title));
         ev.appendChild(titleRow);
@@ -825,16 +890,17 @@
         const resizeHandle = document.createElement("div");
         resizeHandle.className = "tg-resize-handle";
         ev.appendChild(resizeHandle);
+        const occDate = (it.ev.isOccurrence === true || it.ev.occDate) ? (it.ev.occDate || it.ev.date) : null;
         ev.setAttribute("role", "button");
         ev.setAttribute("tabindex", "0");
-        ev.setAttribute("aria-label", eventAriaLabel(it.ev, it.ev.isOccurrence === true ? it.ev.date : null));
+        ev.setAttribute("aria-label", eventAriaLabel(it.ev, occDate));
         ev.dataset.eventId = it.ev.masterId || it.ev.id;
         ev.dataset.start = it.ev.start;
         ev.dataset.end = it.ev.end;
-        if (it.ev.isOccurrence === true) ev.dataset.occDate = it.ev.date;
+        if (occDate) ev.dataset.occDate = occDate;
         col.appendChild(ev);
       });
-      renderAiGhostsForDay(col, iso, hh);
+      renderAiGhostsForDay(col, iso);
       grid.appendChild(col);
     });
 
@@ -851,7 +917,7 @@
         const line = document.createElement("div");
         line.className = "tg-nowline";
         const mins = now.getHours() * 60 + now.getMinutes();
-        line.style.top = (mins / 60 * hh) + "px";
+        line.style.top = hhCalc(mins / 60);
         line.style.left = "0";
         line.style.right = "0";
         const badge = document.createElement("span");
@@ -901,9 +967,10 @@
         item.className = "agenda-item" + (e.completed === true ? " ev-completed" : "");
         item.setAttribute("role", "button");
         item.setAttribute("tabindex", "0");
+        const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
         item.dataset.eventId = e.masterId || e.id;
-        if (e.isOccurrence === true) item.dataset.occDate = e.date;
-        item.setAttribute("aria-label", eventAriaLabel(e, e.isOccurrence === true ? e.date : null));
+        if (occDate) item.dataset.occDate = occDate;
+        item.setAttribute("aria-label", eventAriaLabel(e, occDate));
 
         const dot = document.createElement("span");
         dot.className = "agenda-dot";
@@ -931,7 +998,7 @@
         badge.textContent = catName(e.categoryId);
         badge.style.color = catColor(e.categoryId);
 
-        if (e.taskId) item.appendChild(createEventCheckBtn(e));
+        if (e.taskId) item.appendChild(createEventCheckBtn(e, state));
         item.appendChild(dot);
         item.appendChild(time);
         item.appendChild(main);
@@ -970,8 +1037,9 @@
       item.className = "agenda-item" + (e.completed === true ? " ev-completed" : "");
       item.setAttribute("role", "button");
       item.setAttribute("tabindex", "0");
+      const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
       item.dataset.eventId = e.masterId || e.id;
-      if (e.isOccurrence === true) item.dataset.occDate = e.date;
+      if (occDate) item.dataset.occDate = occDate;
       const dot = document.createElement("span");
       dot.className = "agenda-dot";
       dot.style.background = catColor(e.categoryId);
@@ -1021,6 +1089,8 @@
     layoutOverlaps: layoutOverlaps,
     getHourHeight: getHourHeight,
     setHourHeight: setHourHeight,
+    applyHourHeight: applyHourHeight,
+    setHooks: setHooks,
     setAiPreview: setAiPreview,
     getAiPreview: getAiPreview
   };
