@@ -32,7 +32,8 @@
     for (let i = 0; i < count; i++) {
       const series = !o.agenda && i % 25 === 0; // 4% là chuỗi lặp: 3.000 sự kiện có 120 chuỗi
       const h = 6 + Math.floor(rand() * 15);
-      const off = o.agenda ? Math.floor(rand() * 14) : Math.floor(rand() * 360) - 180;
+      const off = o.agenda ? (new Date().getDay() + 6) % 7 + Math.floor(rand() * 14) : // tính từ hôm nay: view này chỉ hiện từ hôm nay trở đi
+        Math.floor(rand() * 360) - 180;
       const freq = ["daily", "weekly", "monthly"][Math.floor(rand() * 3)];
       events.push({
         id: "bench-" + i, title: "Sự kiện mẫu số " + i, date: iso(off), start: pad(h) + ":00", end: pad(h + 1) + ":30",
