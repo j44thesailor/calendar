@@ -9,8 +9,191 @@
   let draft = null;
   let releaseTrap = null; // nhả bẫy focus của phiên hộp thoại đang mở
 
+  const hooks = { onSfx: null, onCancelGhost: null };
+
   const MAX_TITLE_LENGTH = 120;
   const MAX_DESC_LENGTH = 2000;
+  const WEEKDAY_NAMES = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+  const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+  const FMT_MODAL_DATE_VN = new Intl.DateTimeFormat("vi-VN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric"
+  });
+
+  function setHooks(nextHooks) {
+    if (!nextHooks || typeof nextHooks !== "object") return;
+    if ("onSfx" in nextHooks) hooks.onSfx = typeof nextHooks.onSfx === "function" ? nextHooks.onSfx : null;
+    if ("onCancelGhost" in nextHooks) hooks.onCancelGhost = typeof nextHooks.onCancelGhost === "function" ? nextHooks.onCancelGhost : null;
+  }
+
+  function playSfx(name) {
+    if (typeof hooks.onSfx === "function") hooks.onSfx(name);
+  }
+
+  function cancelGhost() {
+    if (typeof hooks.onCancelGhost === "function") hooks.onCancelGhost();
+  }
+
+  // Fallback phòng vệ khi modal.js chạy cô lập trong test chưa nạp js/event-form.js.
+  function fallbackDaysBetween(a, b) {
+    const da = Cal.date.parseISODate(a), db = Cal.date.parseISODate(b);
+    return da && db ? Cal.date.daysBetween(da, db) : 0;
+  }
+
+  function fallbackShiftISO(iso, days) {
+    const d = Cal.date.parseISODate(iso);
+    return d ? Cal.date.toISODate(Cal.date.addDays(d, days)) : iso;
+  }
+
+  function fallbackFormatDateShort(isoDate) {
+    const d = Cal.date.parseISODate(isoDate);
+    if (!d) return isoDate;
+    return Cal.date.pad(d.getDate()) + "/" + Cal.date.pad(d.getMonth() + 1) + "/" + d.getFullYear();
+  }
+
+  function fallbackShiftEnd(start, oldStart, oldEnd, date, endDate, opts) {
+    const o = opts || {};
+    if (o.userEditedEnd || o.allDay) return null;
+    const sMin = Cal.date.parseTime(start);
+    const base = o.base;
+    if (sMin === null || !base || base.minutes <= 0) return null;
+    let curSpan = typeof o.spanDays === "number" ? o.spanDays : base.spanDays;
+    let endMin = sMin + base.minutes;
+    let endDateChanged = false;
+    if (base.spanDays === 0) {
+      endMin = Math.min(endMin, 23 * 60 + 59);
+    } else {
+      const days = Math.floor(endMin / 1440);
+      if (days !== curSpan) {
+        if (o.userEditedEndDate) return null;
+        curSpan = days;
+        endDateChanged = true;
+      }
+      endMin = ((endMin % 1440) + 1440) % 1440;
+    }
+    return { end: Cal.date.toTime(endMin), endDate: fallbackShiftISO(date, curSpan), spanDays: curSpan, endDateChanged: endDateChanged };
+  }
+
+  function fallbackBuildRecurrence(recIn, master, effScope, baseDateObj, errors) {
+    if (effScope === "single" || !recIn || !recIn.freq || recIn.freq === "none") return null;
+    const interval = parseInt(recIn.interval, 10);
+    const intervalValid = Number.isInteger(interval) && interval >= 1 && interval <= 365;
+    if (!intervalValid) errors.push({ field: "recurrenceInterval", message: "Lặp mỗi phải là số nguyên từ 1 đến 365" });
+    const rec = { freq: recIn.freq, interval: intervalValid ? interval : 1 };
+    if (recIn.freq === "weekly") rec.byWeekdays = Array.isArray(recIn.byWeekdays) ? recIn.byWeekdays.slice() : [];
+    const endMode = recIn.endMode || (recIn.until ? "until" : (recIn.count ? "count" : "never"));
+    if (endMode === "until") {
+      const udDate = Cal.date.parseISODate(recIn.until);
+      if (!udDate) errors.push({ field: "recurrenceUntil", message: "Ngày kết thúc không hợp lệ" });
+      else if (baseDateObj && udDate.getTime() < baseDateObj.getTime()) errors.push({ field: "recurrenceUntil", message: "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu" });
+      else rec.until = recIn.until;
+    } else if (endMode === "count") {
+      const cnt = parseInt(recIn.count, 10);
+      if (!Number.isInteger(cnt) || cnt < 1 || cnt > 999) errors.push({ field: "recurrenceCount", message: "Số lần lặp phải từ 1 đến 999" });
+      else { rec.count = cnt; rec.until = null; }
+    } else {
+      rec.until = null;
+    }
+    if (master && master.recurrence && Array.isArray(master.recurrence.exdates) && master.recurrence.exdates.length > 0) {
+      rec.exdates = master.recurrence.exdates.slice();
+    }
+    return rec;
+  }
+
+  function fallbackBuildPatch(state) {
+    const isEdit = state.mode === "edit";
+    const master = state.masterEvent || null;
+    const norm = state.scope === "occurrence" || state.scope === "single" ? "single"
+      : (state.scope === "following" || state.scope === "future" ? "future" : (state.scope === "series" ? "series" : null));
+    const effScope = (isEdit && master && master.recurrence && state.occDate) ? (norm || "series") : null;
+    const errors = [];
+    const title = typeof state.title === "string" ? state.title.trim() : "";
+    if (!title) errors.push({ field: "title", message: "Tiêu đề không được để trống" });
+    else if (title.length > MAX_TITLE_LENGTH) errors.push({ field: "title", message: "Tiêu đề tối đa " + MAX_TITLE_LENGTH + " ký tự" });
+
+    const date = state.date;
+    const baseDateObj = Cal.date.parseISODate(date);
+    if (!baseDateObj) errors.push({ field: "date", message: "Ngày không hợp lệ" });
+    const endDate = (state.endDate && state.endDate !== date) ? state.endDate : null;
+    let isMultiDay = false;
+    if (endDate) {
+      const endDateObj = Cal.date.parseISODate(endDate);
+      if (!endDateObj || (baseDateObj && endDateObj.getTime() < baseDateObj.getTime())) {
+        errors.push({ field: "endDate", message: "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu" });
+      } else isMultiDay = true;
+    }
+    const isAllDay = state.allDay === true;
+    const start = isAllDay ? "00:00" : state.start;
+    const end = isAllDay ? "23:59" : state.end;
+    if (!isAllDay) {
+      const sMin = Cal.date.parseTime(start), eMin = Cal.date.parseTime(end);
+      if (sMin === null) errors.push({ field: "start", message: "Giờ bắt đầu không hợp lệ" });
+      if (eMin === null) errors.push({ field: "end", message: "Giờ kết thúc không hợp lệ" });
+      if (sMin !== null && eMin !== null && !isMultiDay && eMin <= sMin) {
+        errors.push({ field: "end", message: "Giờ kết thúc phải sau giờ bắt đầu" });
+      }
+    }
+    const description = typeof state.description === "string" ? state.description : "";
+    if (description.length > MAX_DESC_LENGTH) errors.push({ field: "description", message: "Mô tả tối đa " + MAX_DESC_LENGTH + " ký tự" });
+    const recurrence = fallbackBuildRecurrence(state.recurrence, master, effScope, baseDateObj, errors);
+    if (errors.length > 0) return { ok: false, error: errors[0].message, field: errors[0].field, errors: errors };
+    const action = !isEdit ? (state.taskId ? "scheduleTask" : "create")
+      : (effScope === "single" ? "detachOccurrence" : (effScope === "future" ? "splitSeries" : "update"));
+    return {
+      ok: true, action: action, scope: effScope, occDate: state.occDate || null,
+      patch: { title: title, date: date, endDate: endDate, allDay: isAllDay, start: start, end: end, categoryId: state.categoryId, description: description, recurrence: recurrence }
+    };
+  }
+
+  function getEventForm() {
+    if (Cal.eventForm) return Cal.eventForm;
+    return {
+      MAX_TITLE_LENGTH: MAX_TITLE_LENGTH,
+      MAX_DESC_LENGTH: MAX_DESC_LENGTH,
+      WEEKDAY_NAMES: WEEKDAY_NAMES,
+      WEEKDAY_ORDER: WEEKDAY_ORDER,
+      daysBetweenISO: fallbackDaysBetween,
+      shiftISO: fallbackShiftISO,
+      formatDateShort: fallbackFormatDateShort,
+      formatDuration: function (s, e) {
+        const sm = Cal.date.parseTime(s), em = Cal.date.parseTime(e);
+        if (sm === null || em === null || em <= sm) return "";
+        const h = Math.floor((em - sm) / 60), m = (em - sm) % 60;
+        if (h > 0 && m > 0) return h + " giờ " + m + " phút";
+        return h > 0 ? h + " giờ" : m + " phút";
+      },
+      describeRecurrence: function (r) {
+        if (!r) return "";
+        const unit = r.freq === "daily" ? "ngày" : r.freq === "weekly" ? "tuần" : r.freq === "yearly" ? "năm" : "tháng";
+        let text = (r.freq === "weekly" && Array.isArray(r.byWeekdays) && r.byWeekdays.length > 0)
+          ? ("↻ Lặp " + (r.interval === 1 ? "hàng tuần" : "mỗi " + r.interval + " tuần") + " (" + WEEKDAY_ORDER.filter(function (d) { return r.byWeekdays.indexOf(d) !== -1; }).map(function (d) { return WEEKDAY_NAMES[d]; }).join(", ") + ")")
+          : ((r.interval === 1 && r.freq === "yearly") ? "↻ Lặp hàng năm" : "↻ Lặp mỗi " + r.interval + " " + unit);
+        if (r.until) text += ", đến " + fallbackFormatDateShort(r.until);
+        else if (r.count) text += ", " + r.count + " lần";
+        return text;
+      },
+      defaultUntilDate: function (baseISO) {
+        const d = Cal.date.parseISODate(baseISO);
+        return d ? Cal.date.toISODate(Cal.date.addMonths(d, 1)) : "";
+      },
+      computeSpanDays: function (a, b) { return b ? Math.max(0, fallbackDaysBetween(a, b)) : 0; },
+      computeDurationBase: function (s, e, span) {
+        const sm = Cal.date.parseTime(s), em = Cal.date.parseTime(e);
+        return (sm === null || em === null) ? null : { spanDays: span, minutes: span * 1440 + em - sm };
+      },
+      scopeDateDefaults: function (scope, masterDate, occDate, span) {
+        const isSingle = scope === "occurrence" || scope === "single";
+        const isFuture = scope === "following" || scope === "future";
+        const date = (isSingle || isFuture) ? (occDate || masterDate) : masterDate;
+        return { date: date, endDate: fallbackShiftISO(date, span), showRecurrence: !isSingle };
+      },
+      shiftEndTimeOnStartChange: fallbackShiftEnd,
+      buildEventPatch: fallbackBuildPatch
+    };
+  }
 
   function ensureRoot() {
     if (root) return root;
@@ -57,14 +240,17 @@
     Cal.toast.show(message || "Sự kiện này đã bị xóa ở nơi khác.", { type: "error" });
   }
 
-  function daysBetweenISO(a, b) {
-    const da = Cal.date.parseISODate(a), db = Cal.date.parseISODate(b);
-    return da && db ? Cal.date.daysBetween(da, db) : 0;
-  }
-
-  function shiftISO(iso, days) {
-    const d = Cal.date.parseISODate(iso);
-    return d ? Cal.date.toISODate(Cal.date.addDays(d, days)) : iso;
+  function createModalShell(labelledBy, extraBoxClass, onBackdrop) {
+    beginBox();
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    backdrop.addEventListener("click", onBackdrop || close);
+    const box = document.createElement("div");
+    box.className = extraBoxClass ? ("modal-box " + extraBoxClass) : "modal-box";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", labelledBy);
+    return { backdrop: backdrop, box: box };
   }
 
   function openNew(prefill) {
@@ -94,151 +280,45 @@
     renderView(ev);
   }
 
-  function formatDuration(start, end) {
-    const s = Cal.date.parseTime(start);
-    const e = Cal.date.parseTime(end);
-    if (s === null || e === null) return "";
-    const diff = e - s;
-    const hours = Math.floor(diff / 60);
-    const mins = diff % 60;
-    if (hours > 0 && mins > 0) return hours + " giờ " + mins + " phút";
-    if (hours > 0) return hours + " giờ";
-    return mins + " phút";
-  }
-
-  const FMT_MODAL_DATE_VN = new Intl.DateTimeFormat("vi-VN", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric"
-  });
-
   function formatDateVN(isoDate) {
     const d = Cal.date.parseISODate(isoDate);
     if (!d) return isoDate;
     return FMT_MODAL_DATE_VN.format(d);
   }
 
-  var WEEKDAY_NAMES = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-  var WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
   function showSaveFailure() {
     const reason = typeof Cal.store.lastSaveReason === "function" ? Cal.store.lastSaveReason() : null;
+    if (typeof Cal.toast === "undefined") return;
     if (reason === "quota") {
-      if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu được: bộ nhớ trình duyệt đã đầy.", { type: "error" });
+      Cal.toast.show("Không lưu được: bộ nhớ trình duyệt đã đầy.", { type: "error" });
     } else if (reason === "readonly") {
-      if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu: chế độ chỉ đọc.", { type: "error" });
+      Cal.toast.show("Không lưu: chế độ chỉ đọc.", { type: "error" });
     } else if (reason === "backup") {
-      if (typeof Cal.toast !== "undefined") Cal.toast.show("Không tạo được bản sao lưu nên chưa xóa gì. Hãy xuất JSON hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.", { type: "error" });
+      Cal.toast.show("Không tạo được bản sao lưu nên chưa xóa gì. Hãy xuất JSON hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.", { type: "error" });
     } else {
-      if (typeof Cal.toast !== "undefined") Cal.toast.show("Không lưu được sự kiện (dữ liệu lỗi).", { type: "error" });
+      Cal.toast.show("Không lưu được sự kiện (dữ liệu lỗi).", { type: "error" });
     }
-  }
-
-  function formatDateShort(isoDate) {
-    const d = Cal.date.parseISODate(isoDate);
-    if (!d) return isoDate;
-    return Cal.date.pad(d.getDate()) + "/" + Cal.date.pad(d.getMonth() + 1) + "/" + d.getFullYear();
   }
 
   function getCats() {
     return (Cal.store && typeof Cal.store.getCategories === "function") ? Cal.store.getCategories() : Cal.store.CATEGORIES;
   }
 
-  function describeRecurrence(r) {
-    if (!r) return "";
-    var unit = r.freq === "daily" ? "ngày" : r.freq === "weekly" ? "tuần" : r.freq === "yearly" ? "năm" : "tháng";
-    var text;
-    if (r.freq === "weekly" && Array.isArray(r.byWeekdays) && r.byWeekdays.length > 0) {
-      var days = WEEKDAY_ORDER.filter(function (d) { return r.byWeekdays.indexOf(d) !== -1; })
-        .map(function (d) { return WEEKDAY_NAMES[d]; });
-      var head = r.interval === 1 ? "hàng tuần" : "mỗi " + r.interval + " tuần";
-      text = "↻ Lặp " + head + " (" + days.join(", ") + ")";
-    } else if (r.interval === 1 && r.freq === "yearly") {
-      text = "↻ Lặp hàng năm";
-    } else {
-      text = "↻ Lặp mỗi " + r.interval + " " + unit;
-    }
-    if (r.until) text += ", đến " + formatDateShort(r.until);
-    else if (r.count) text += ", " + r.count + " lần";
-    return text;
-  }
-
-  function renderView(ev) {
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", close);
-    const box = document.createElement("div");
-    box.className = "modal-box";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-view-title");
-
-    const title = document.createElement("h3");
-    title.id = "modal-view-title";
-    title.textContent = ev.title;
-    box.appendChild(title);
-
-    const shownDate = currentOccDate || ev.date;
-    const meta = document.createElement("div");
-    meta.className = "modal-meta";
+  function formatEventMeta(ev, shownDate, ef) {
     const hasEndDate = ev.endDate && ev.endDate > ev.date;
-    const shownEndDate = hasEndDate ? shiftISO(shownDate, daysBetweenISO(ev.date, ev.endDate)) : null;
+    const shownEndDate = hasEndDate ? ef.shiftISO(shownDate, ef.daysBetweenISO(ev.date, ev.endDate)) : null;
     if (ev.allDay) {
-      meta.textContent = hasEndDate
+      return hasEndDate
         ? (formatDateVN(shownDate) + " → " + formatDateVN(shownEndDate) + " · Cả ngày")
         : (formatDateVN(shownDate) + " · Cả ngày");
-    } else if (hasEndDate) {
-      meta.textContent = formatDateVN(shownDate) + " " + ev.start + " → " + formatDateVN(shownEndDate) + " " + ev.end;
-    } else {
-      meta.textContent = formatDateVN(shownDate) + "  " + ev.start + " – " + ev.end + " (" + formatDuration(ev.start, ev.end) + ")";
     }
-    box.appendChild(meta);
-
-    const showLunar = Cal.lunar && (!(Cal.store && typeof Cal.store.getSettings === "function") || Cal.store.getSettings().showLunar !== false);
-    if (showLunar) {
-      const lunar = Cal.lunar.fromISODate(shownDate);
-      if (lunar) {
-        const lunarEl = document.createElement("div");
-        lunarEl.className = "modal-lunar";
-        lunarEl.textContent = "Âm lịch: " + Cal.lunar.formatFull(lunar);
-        box.appendChild(lunarEl);
-      }
+    if (hasEndDate) {
+      return formatDateVN(shownDate) + " " + ev.start + " → " + formatDateVN(shownEndDate) + " " + ev.end;
     }
+    return formatDateVN(shownDate) + "  " + ev.start + " – " + ev.end + " (" + ef.formatDuration(ev.start, ev.end) + ")";
+  }
 
-    if (ev.recurrence) {
-      const rec = document.createElement("div");
-      rec.className = "modal-recurrence";
-      rec.textContent = describeRecurrence(ev.recurrence);
-      box.appendChild(rec);
-    }
-
-    const cat = document.createElement("div");
-    cat.className = "modal-cat";
-    const c = getCats().find(function (x) { return x.id === ev.categoryId; });
-    const dot = document.createElement("span");
-    dot.className = "cat-dot";
-    if (c) {
-      dot.style.background = c.color;
-      dot.style.borderColor = c.color;
-      cat.appendChild(dot);
-      cat.appendChild(document.createTextNode(" " + c.name));
-    } else {
-      cat.textContent = ev.categoryId;
-    }
-    box.appendChild(cat);
-
-    if (ev.description) {
-      const desc = document.createElement("div");
-      desc.className = "modal-desc";
-      desc.textContent = ev.description;
-      box.appendChild(desc);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "modal-actions";
-
+  function buildViewActions(ev, actions, ef) {
     function deleteWhole() {
       const snapEv = Object.assign({}, ev);
       const id = currentEventId;
@@ -269,7 +349,7 @@
             if (!findEvent(ev.id)) { closeGone(); return; }
             const updated = Cal.store.toggleEventCompleted(ev.id);
             if (!updated) { showSaveFailure(); return; }
-            if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("check");
+            playSfx("check");
             ev = updated;
             draft = Object.assign({}, updated);
             renderView(updated);
@@ -277,7 +357,7 @@
           actions.appendChild(toggleBtn);
         }
         const editBtn = document.createElement("button");
-        editBtn.textContent = "S\u1eeda";
+        editBtn.textContent = "Sửa";
         editBtn.className = "btn";
         editBtn.addEventListener("click", function () {
           const live = findEvent(currentEventId);
@@ -287,7 +367,7 @@
           renderForm();
         });
         const delBtn = document.createElement("button");
-        delBtn.textContent = "X\u00f3a";
+        delBtn.textContent = "Xóa";
         delBtn.className = "btn btn-danger";
         delBtn.addEventListener("click", function () {
           if (ev.recurrence) buildDeleteOptions();
@@ -297,7 +377,7 @@
         actions.appendChild(delBtn);
       }
       const closeBtn = document.createElement("button");
-      closeBtn.textContent = "\u0110\u00f3ng";
+      closeBtn.textContent = "Đóng";
       closeBtn.className = "btn";
       closeBtn.addEventListener("click", close);
       actions.appendChild(closeBtn);
@@ -311,14 +391,14 @@
       const id = currentEventId;
 
       const onlyBtn = document.createElement("button");
-      onlyBtn.textContent = "X\u00f3a ch\u1ec9 ng\u00e0y n\u00e0y";
+      onlyBtn.textContent = "Xóa chỉ ngày này";
       onlyBtn.className = "btn btn-danger";
       onlyBtn.addEventListener("click", function () {
         if (!findEvent(id)) { closeGone(); return; }
         const ok = Cal.store.excludeOccurrence(id, iso);
         close();
         if (ok) {
-          Cal.toast.show("Đã xóa sự kiện ngày " + formatDateShort(iso), {
+          Cal.toast.show("Đã xóa sự kiện ngày " + ef.formatDateShort(iso), {
             type: "info",
             timeout: 8000,
             actionLabel: "Hoàn tác",
@@ -333,7 +413,7 @@
       const cancelBtn = document.createElement("button");
       cancelBtn.textContent = "Hủy";
       cancelBtn.className = "btn";
-      cancelBtn.addEventListener("click", function () { buildDefaultActions(); });
+      cancelBtn.addEventListener("click", buildDefaultActions);
       actions.appendChild(onlyBtn);
       actions.appendChild(allBtn);
       actions.appendChild(cancelBtn);
@@ -341,15 +421,72 @@
     }
 
     buildDefaultActions();
+  }
+
+  function renderView(ev) {
+    const ef = getEventForm();
+    const shell = createModalShell("modal-view-title", "", close);
+    const box = shell.box;
+
+    const title = document.createElement("h3");
+    title.id = "modal-view-title";
+    title.textContent = ev.title;
+    box.appendChild(title);
+
+    const shownDate = currentOccDate || ev.date;
+    const meta = document.createElement("div");
+    meta.className = "modal-meta";
+    meta.textContent = formatEventMeta(ev, shownDate, ef);
+    box.appendChild(meta);
+
+    const showLunar = Cal.lunar && (!(Cal.store && typeof Cal.store.getSettings === "function") || Cal.store.getSettings().showLunar !== false);
+    if (showLunar) {
+      const lunar = Cal.lunar.fromISODate(shownDate);
+      if (lunar) {
+        const lunarEl = document.createElement("div");
+        lunarEl.className = "modal-lunar";
+        lunarEl.textContent = "Âm lịch: " + Cal.lunar.formatFull(lunar);
+        box.appendChild(lunarEl);
+      }
+    }
+
+    if (ev.recurrence) {
+      const rec = document.createElement("div");
+      rec.className = "modal-recurrence";
+      rec.textContent = ef.describeRecurrence(ev.recurrence);
+      box.appendChild(rec);
+    }
+
+    const cat = document.createElement("div");
+    cat.className = "modal-cat";
+    const c = getCats().find(function (x) { return x.id === ev.categoryId; });
+    const dot = document.createElement("span");
+    dot.className = "cat-dot";
+    if (c) {
+      dot.style.background = c.color;
+      dot.style.borderColor = c.color;
+      cat.appendChild(dot);
+      cat.appendChild(document.createTextNode(" " + c.name));
+    } else {
+      cat.textContent = ev.categoryId;
+    }
+    box.appendChild(cat);
+
+    if (ev.description) {
+      const desc = document.createElement("div");
+      desc.className = "modal-desc";
+      desc.textContent = ev.description;
+      box.appendChild(desc);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "modal-actions";
+    buildViewActions(ev, actions, ef);
     box.appendChild(actions);
 
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
-
-
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") close();
-    };
+    root.onkeydown = function (e) { if (e.key === "Escape") close(); };
   }
 
   function createField(labelText, input, errorId) {
@@ -386,6 +523,16 @@
     return wrap;
   }
 
+  function createCharCounter(id) {
+    const counter = document.createElement("div");
+    counter.id = id;
+    counter.className = "char-counter";
+    counter.style.display = "none";
+    counter.style.fontSize = "11px";
+    counter.style.marginTop = "2px";
+    return counter;
+  }
+
   function updateCharCounter(input, counterId, maxLength) {
     const counter = document.getElementById(counterId);
     if (!counter) return;
@@ -395,56 +542,13 @@
     counter.style.color = remaining < 0 ? "#ff6b6b" : "var(--muted)";
   }
 
-  function renderForm() {
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", close);
-    const box = document.createElement("div");
-    box.className = "modal-box";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-form-title");
-
-    const h = document.createElement("h3");
-    h.id = "modal-form-title";
-    h.textContent = mode === "new" ? "Sự kiện mới" : "Sửa sự kiện";
-    box.appendChild(h);
-
-    const form = document.createElement("form");
-    form.className = "modal-form";
-    form.noValidate = true;
-
-    const titleId = "modal-title-input";
-    const titleErrId = "modal-title-error";
-    const titleInput = document.createElement("input");
-    titleInput.type = "text";
-    titleInput.id = titleId;
-    titleInput.name = "title";
-    titleInput.value = draft.title || "";
-    titleInput.placeholder = "Thêm tiêu đề sự kiện...";
-    titleInput.maxLength = MAX_TITLE_LENGTH;
-    titleInput.setAttribute("aria-describedby", titleErrId + " modal-title-counter");
-    titleInput.setAttribute("aria-required", "true");
-    form.appendChild(createField("Ti\u00eau \u0111\u1ec1", titleInput, titleErrId));
-    const titleCounter = document.createElement("div");
-    titleCounter.id = "modal-title-counter";
-    titleCounter.className = "char-counter";
-    titleCounter.style.display = "none";
-    titleCounter.style.fontSize = "11px";
-    titleCounter.style.marginTop = "2px";
-    form.querySelector(".form-field:last-child").appendChild(titleCounter);
-    titleInput.addEventListener("input", function () {
-      updateCharCounter(titleInput, "modal-title-counter", MAX_TITLE_LENGTH);
-    });
-
-    // Tùy chọn Cả ngày & Ngày kết thúc (hỗ trợ sự kiện cả ngày, vắt qua nửa đêm, nhiều ngày)
+  function buildFormDateTimeSection(form, formDraft, ef) {
     const allDayRow = document.createElement("label");
     allDayRow.className = "allday-toggle";
     const allDayCb = document.createElement("input");
     allDayCb.type = "checkbox";
     allDayCb.id = "modal-allday-input";
-    allDayCb.checked = draft.allDay === true;
+    allDayCb.checked = formDraft.allDay === true;
     const allDayTxt = document.createElement("span");
     allDayTxt.textContent = "Sự kiện cả ngày";
     allDayRow.appendChild(allDayCb);
@@ -455,69 +559,51 @@
     dateTimeRow.className = "form-row-datetime";
 
     const datePicker = Cal.pickers.createDatePicker({
-      id: "modal-date-input",
-      name: "date",
-      value: draft.date,
-      ariaDescribedBy: "modal-date-error",
-      ariaRequired: true
+      id: "modal-date-input", name: "date", value: formDraft.date,
+      ariaDescribedBy: "modal-date-error", ariaRequired: true
     });
     const dateRow = createPickerField("Ngày", datePicker, "modal-date-error");
     dateRow.classList.add("form-row-datetime-item");
     dateTimeRow.appendChild(dateRow);
 
     const startPicker = Cal.pickers.createTimePicker({
-      id: "modal-start-input",
-      name: "start",
-      value: draft.start || "09:00",
-      ariaDescribedBy: "modal-start-error",
-      ariaRequired: true
+      id: "modal-start-input", name: "start", value: formDraft.start || "09:00",
+      ariaDescribedBy: "modal-start-error", ariaRequired: true
     });
     const startRow = createPickerField("Bắt đầu", startPicker, "modal-start-error");
     startRow.classList.add("form-row-datetime-item");
     dateTimeRow.appendChild(startRow);
 
     const endPicker = Cal.pickers.createTimePicker({
-      id: "modal-end-input",
-      name: "end",
-      value: draft.end || "10:00",
-      ariaDescribedBy: "modal-end-error",
-      ariaRequired: true
+      id: "modal-end-input", name: "end", value: formDraft.end || "10:00",
+      ariaDescribedBy: "modal-end-error", ariaRequired: true
     });
     const endRow = createPickerField("Kết thúc", endPicker, "modal-end-error");
     endRow.classList.add("form-row-datetime-item");
     dateTimeRow.appendChild(endRow);
-
     form.appendChild(dateTimeRow);
 
     const endDatePicker = Cal.pickers.createDatePicker({
-      id: "modal-enddate-input",
-      name: "endDate",
-      value: draft.endDate || draft.date,
-      ariaDescribedBy: "modal-enddate-error",
-      ariaRequired: false
+      id: "modal-enddate-input", name: "endDate", value: formDraft.endDate || formDraft.date,
+      ariaDescribedBy: "modal-enddate-error", ariaRequired: false
     });
-    const endDateRow = createPickerField("Ngày kết thúc (nếu nhiều ngày / qua đêm)", endDatePicker, "modal-enddate-error");
-    form.appendChild(endDateRow);
+    form.appendChild(createPickerField("Ngày kết thúc (nếu nhiều ngày / qua đêm)", endDatePicker, "modal-enddate-error"));
 
     // Ngày kết thúc luôn cách Ngày bắt đầu spanDays ngày, trừ khi người dùng tự chọn ngày khác.
-    // Gán .value bằng code không phát change, còn popover có thể phát change dù giá trị không đổi:
-    // mọi listener bên dưới vì vậy phải chạy lại nhiều lần vẫn ra cùng kết quả.
-    let spanDays = draft.endDate ? Math.max(0, daysBetweenISO(draft.date, draft.endDate)) : 0;
+    let spanDays = ef.computeSpanDays(formDraft.date, formDraft.endDate);
     let userEditedEndDate = false;
     let userEditedEnd = false;
     let knownEndDate = endDatePicker.value;
     let knownEnd = endPicker.value;
-    let base = null; // mốc để giữ thời lượng khi đổi giờ bắt đầu
+    let base = null;
 
     function rebaseDuration() {
-      const s = Cal.date.parseTime(startPicker.value), e = Cal.date.parseTime(endPicker.value);
-      base = (s === null || e === null) ? null : { spanDays: spanDays, minutes: spanDays * 1440 + e - s };
+      base = ef.computeDurationBase(startPicker.value, endPicker.value, spanDays);
     }
     function placeEndDate() {
-      knownEndDate = shiftISO(datePicker.value, spanDays);
+      knownEndDate = ef.shiftISO(datePicker.value, spanDays);
       endDatePicker.value = knownEndDate;
     }
-    // Đổi phạm vi áp dụng: dời cả hai ngày, giữ số ngày của sự kiện (hoặc số ngày người dùng vừa chọn).
     function moveToDate(iso) {
       datePicker.value = iso;
       placeEndDate();
@@ -526,15 +612,17 @@
 
     datePicker.addEventListener("change", function () {
       if (userEditedEndDate && endDatePicker.value >= datePicker.value) {
-        spanDays = daysBetweenISO(datePicker.value, endDatePicker.value);
+        spanDays = ef.daysBetweenISO(datePicker.value, endDatePicker.value);
         rebaseDuration();
-      } else placeEndDate();
+      } else {
+        placeEndDate();
+      }
     });
     endDatePicker.addEventListener("change", function () {
       if (endDatePicker.value === knownEndDate) return;
       knownEndDate = endDatePicker.value;
       userEditedEndDate = knownEndDate !== datePicker.value;
-      spanDays = Math.max(0, daysBetweenISO(datePicker.value, knownEndDate));
+      spanDays = ef.computeSpanDays(datePicker.value, knownEndDate);
       rebaseDuration();
     });
 
@@ -547,21 +635,19 @@
     syncAllDayUI();
 
     startPicker.addEventListener("change", function () {
-      const sMin = Cal.date.parseTime(startPicker.value);
-      if (userEditedEnd || draft.allDay === true || !base || base.minutes <= 0 || sMin === null) return;
-      let endMin = sMin + base.minutes;
-      if (base.spanDays === 0) {
-        endMin = Math.min(endMin, 23 * 60 + 59); // sự kiện trong ngày không tự biến thành qua đêm
-      } else {
-        const days = Math.floor(endMin / 1440);
-        if (days !== spanDays) {
-          if (userEditedEndDate) return; // người dùng đã chốt ngày kết thúc
-          spanDays = days;
-          placeEndDate();
-        }
-        endMin = endMin % 1440;
+      const shifted = ef.shiftEndTimeOnStartChange(startPicker.value, null, null, datePicker.value, endDatePicker.value, {
+        base: base,
+        spanDays: spanDays,
+        userEditedEnd: userEditedEnd,
+        userEditedEndDate: userEditedEndDate,
+        allDay: allDayCb.checked
+      });
+      if (!shifted) return;
+      if (shifted.endDateChanged) {
+        spanDays = shifted.spanDays;
+        placeEndDate();
       }
-      knownEnd = Cal.date.toTime(endMin);
+      knownEnd = shifted.end;
       endPicker.value = knownEnd;
     });
 
@@ -569,66 +655,118 @@
     endPicker.addEventListener("input", noteEndEdited);
     endPicker.addEventListener("change", noteEndEdited);
 
-    const catPicker = Cal.pickers.createSelect({
-      id: "modal-category-input",
-      name: "categoryId",
-      options: getCats().map(function (c) { return { value: c.id, label: c.name, color: c.color }; }),
-      value: draft.categoryId,
-      ariaDescribedBy: "modal-category-error",
-      ariaRequired: true
-    });
-    form.appendChild(createPickerField("Danh m\u1ee5c", catPicker, "modal-category-error"));
+    return {
+      allDayCb: allDayCb,
+      datePicker: datePicker,
+      startPicker: startPicker,
+      endPicker: endPicker,
+      endDatePicker: endDatePicker,
+      moveToDate: moveToDate,
+      getSpanDays: function () { return spanDays; }
+    };
+  }
 
-    const existingRec = draft.recurrence || null;
-    let editScope = "series";
-    const showEditScope = mode === "edit" && !!existingRec && !!currentOccDate;
-    if (showEditScope) {
-      const scopeWrap = document.createElement("div");
-      scopeWrap.className = "form-field edit-scope-box";
-      const scopeLab = document.createElement("label");
-      scopeLab.textContent = "Phạm vi áp dụng";
-      scopeWrap.appendChild(scopeLab);
-      const pills = document.createElement("div");
-      pills.className = "edit-scope-pills";
-      const scopeOptions = [
-        { value: "occurrence", label: "Chỉ buổi " + formatDateShort(currentOccDate) },
-        { value: "following", label: "Từ buổi này trở đi" },
-        { value: "series", label: "Toàn bộ chuỗi" }
-      ];
-      scopeOptions.forEach(function (opt) {
-        const pill = document.createElement("label");
-        pill.className = "weekday-pill";
-        const radio = document.createElement("input");
-        radio.type = "radio";
-        radio.name = "editScope";
-        radio.value = opt.value;
-        if (opt.value === editScope) radio.checked = true;
-        radio.addEventListener("change", function () {
-          if (!radio.checked) return;
-          editScope = opt.value;
-          if (editScope === "occurrence") {
-            moveToDate(currentOccDate);
-            recField.style.display = "none";
-            recBox.style.display = "none";
-          } else {
-            moveToDate(editScope === "following" ? currentOccDate : draft.date);
-            recField.style.display = "";
-            updateRecurrenceUI();
-          }
-        });
-        const sp = document.createElement("span");
-        sp.textContent = opt.label;
-        pill.appendChild(radio);
-        pill.appendChild(sp);
-        pills.appendChild(pill);
+  function buildFormScopeSection(form, occDate, initialScope, ef, onScopeChange) {
+    const scopeWrap = document.createElement("div");
+    scopeWrap.className = "form-field edit-scope-box";
+    const scopeLab = document.createElement("label");
+    scopeLab.textContent = "Phạm vi áp dụng";
+    scopeWrap.appendChild(scopeLab);
+    const pills = document.createElement("div");
+    pills.className = "edit-scope-pills";
+    const scopeOptions = [
+      { value: "occurrence", label: "Chỉ buổi " + ef.formatDateShort(occDate) },
+      { value: "following", label: "Từ buổi này trở đi" },
+      { value: "series", label: "Toàn bộ chuỗi" }
+    ];
+    scopeOptions.forEach(function (opt) {
+      const pill = document.createElement("label");
+      pill.className = "weekday-pill";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "editScope";
+      radio.value = opt.value;
+      if (opt.value === initialScope) radio.checked = true;
+      radio.addEventListener("change", function () {
+        if (radio.checked) onScopeChange(opt.value);
       });
-      scopeWrap.appendChild(pills);
-      form.appendChild(scopeWrap);
-    }
+      const sp = document.createElement("span");
+      sp.textContent = opt.label;
+      pill.appendChild(radio);
+      pill.appendChild(sp);
+      pills.appendChild(pill);
+    });
+    scopeWrap.appendChild(pills);
+    form.appendChild(scopeWrap);
+  }
 
+  function buildRecurrenceEndControls(recBox, existingRec, draftDate, ef) {
+    const untilPicker = Cal.pickers.createSelect({
+      id: "modal-recurrence-until", name: "recurrenceUntil",
+      options: [
+        { value: "never", label: "Không bao giờ" },
+        { value: "until", label: "Vào ngày" },
+        { value: "count", label: "Sau số lần" }
+      ],
+      value: (existingRec && existingRec.until) ? "until" : ((existingRec && existingRec.count) ? "count" : "never"),
+      ariaDescribedBy: "", ariaRequired: false
+    });
+    const untilRow = document.createElement("div");
+    untilRow.className = "recurrence-row";
+    const untilLabel = document.createElement("label");
+    untilLabel.textContent = "Kết thúc";
+    untilLabel.setAttribute("for", untilPicker.id);
+    untilRow.appendChild(untilLabel);
+    untilRow.appendChild(untilPicker.element);
+    recBox.appendChild(untilRow);
+
+    const untilDatePicker = Cal.pickers.createDatePicker({
+      id: "modal-recurrence-until-date", name: "recurrenceUntilDate",
+      value: (existingRec && existingRec.until) ? existingRec.until : ef.defaultUntilDate(draftDate),
+      ariaDescribedBy: "modal-recurrence-until-error", ariaRequired: false
+    });
+    const untilDateRow = document.createElement("div");
+    untilDateRow.className = "recurrence-row";
+    untilDateRow.appendChild(untilDatePicker.element);
+    recBox.appendChild(untilDateRow);
+
+    const countRow = document.createElement("div");
+    countRow.className = "recurrence-row";
+    const countInput = document.createElement("input");
+    countInput.type = "number";
+    countInput.id = "modal-recurrence-count";
+    countInput.name = "recurrenceCount";
+    countInput.min = "1";
+    countInput.max = "999";
+    countInput.value = String((existingRec && existingRec.count) || 10);
+    countInput.className = "recurrence-interval";
+    const countUnit = document.createElement("span");
+    countUnit.className = "recurrence-unit";
+    countUnit.textContent = "lần";
+    countRow.appendChild(countInput);
+    countRow.appendChild(countUnit);
+    recBox.appendChild(countRow);
+
+    const untilErr = document.createElement("div");
+    untilErr.className = "form-error";
+    untilErr.id = "modal-recurrence-until-error";
+    untilErr.setAttribute("aria-live", "polite");
+    recBox.appendChild(untilErr);
+
+    return {
+      untilPicker: untilPicker,
+      untilDatePicker: untilDatePicker,
+      untilDateRow: untilDateRow,
+      countInput: countInput,
+      countRow: countRow,
+      untilErr: untilErr
+    };
+  }
+
+  function buildFormRecurrenceSection(form, formDraft, ef, isSingleScope) {
+    const existingRec = formDraft.recurrence || null;
     const recPicker = Cal.pickers.createSelect({
-      id: "modal-recurrence-input",
-      name: "recurrence",
+      id: "modal-recurrence-input", name: "recurrence",
       options: [
         { value: "none", label: "Không lặp" },
         { value: "daily", label: "Hàng ngày" },
@@ -637,8 +775,7 @@
         { value: "yearly", label: "Hàng năm" }
       ],
       value: existingRec ? existingRec.freq : "none",
-      ariaDescribedBy: "",
-      ariaRequired: false
+      ariaDescribedBy: "", ariaRequired: false
     });
     const recField = document.createElement("div");
     recField.className = "form-field";
@@ -672,6 +809,7 @@
     recRow.appendChild(intervalInput);
     recRow.appendChild(unitLabel);
     recBox.appendChild(recRow);
+
     const intervalErr = document.createElement("div");
     intervalErr.className = "form-error";
     intervalErr.id = "modal-recurrence-interval-error";
@@ -680,9 +818,10 @@
 
     const weekdayWrap = document.createElement("div");
     weekdayWrap.className = "weekday-pills";
-    const startDow = (function () { const d = Cal.date.parseISODate(draft.date); return d ? d.getDay() : 1; })();
+    const baseD = Cal.date.parseISODate(formDraft.date);
+    const startDow = baseD ? baseD.getDay() : 1;
     const selectedDays = (existingRec && Array.isArray(existingRec.byWeekdays)) ? existingRec.byWeekdays.slice() : [startDow];
-    WEEKDAY_ORDER.forEach(function (wd) {
+    ef.WEEKDAY_ORDER.forEach(function (wd) {
       const lab = document.createElement("label");
       lab.className = "weekday-pill";
       const cb = document.createElement("input");
@@ -691,114 +830,171 @@
       cb.id = "modal-recurrence-wd-" + wd;
       if (selectedDays.indexOf(wd) !== -1) cb.checked = true;
       const span = document.createElement("span");
-      span.textContent = WEEKDAY_NAMES[wd];
+      span.textContent = ef.WEEKDAY_NAMES[wd];
       lab.appendChild(cb);
       lab.appendChild(span);
       weekdayWrap.appendChild(lab);
     });
     recBox.appendChild(weekdayWrap);
 
-    const untilPicker = Cal.pickers.createSelect({
-      id: "modal-recurrence-until",
-      name: "recurrenceUntil",
-      options: [
-        { value: "never", label: "Không bao giờ" },
-        { value: "until", label: "Vào ngày" },
-        { value: "count", label: "Sau số lần" }
-      ],
-      value: (existingRec && existingRec.until) ? "until" : ((existingRec && existingRec.count) ? "count" : "never"),
-      ariaDescribedBy: "",
-      ariaRequired: false
-    });
-    const untilRow = document.createElement("div");
-    untilRow.className = "recurrence-row";
-    const untilLabel = document.createElement("label");
-    untilLabel.textContent = "Kết thúc";
-    untilLabel.setAttribute("for", untilPicker.id);
-    untilRow.appendChild(untilLabel);
-    untilRow.appendChild(untilPicker.element);
-    recBox.appendChild(untilRow);
-
-    const untilDatePicker = Cal.pickers.createDatePicker({
-      id: "modal-recurrence-until-date",
-      name: "recurrenceUntilDate",
-      value: (existingRec && existingRec.until) ? existingRec.until : (function () {
-        const d = Cal.date.parseISODate(draft.date);
-        return d ? Cal.date.toISODate(Cal.date.addMonths(d, 1)) : "";
-      })(),
-      ariaDescribedBy: "modal-recurrence-until-error",
-      ariaRequired: false
-    });
-    const untilDateRow = document.createElement("div");
-    untilDateRow.className = "recurrence-row";
-    untilDateRow.appendChild(untilDatePicker.element);
-    recBox.appendChild(untilDateRow);
-
-    const countRow = document.createElement("div");
-    countRow.className = "recurrence-row";
-    const countInput = document.createElement("input");
-    countInput.type = "number";
-    countInput.id = "modal-recurrence-count";
-    countInput.name = "recurrenceCount";
-    countInput.min = "1";
-    countInput.max = "999";
-    countInput.value = String((existingRec && existingRec.count) || 10);
-    countInput.className = "recurrence-interval";
-    const countUnit = document.createElement("span");
-    countUnit.className = "recurrence-unit";
-    countUnit.textContent = "lần";
-    countRow.appendChild(countInput);
-    countRow.appendChild(countUnit);
-    recBox.appendChild(countRow);
-
-    const untilErr = document.createElement("div");
-    untilErr.className = "form-error";
-    untilErr.id = "modal-recurrence-until-error";
-    untilErr.setAttribute("aria-live", "polite");
-    recBox.appendChild(untilErr);
-
+    const endCtl = buildRecurrenceEndControls(recBox, existingRec, formDraft.date, ef);
     form.appendChild(recBox);
 
     function updateRecurrenceUI() {
       const freq = recPicker.value;
-      if (freq === "none" || (showEditScope && editScope === "occurrence")) {
+      if (freq === "none" || isSingleScope()) {
         recBox.style.display = "none";
         return;
       }
       recBox.style.display = "block";
       unitLabel.textContent = freq === "daily" ? "ngày" : freq === "weekly" ? "tuần" : freq === "yearly" ? "năm" : "tháng";
       weekdayWrap.style.display = freq === "weekly" ? "flex" : "none";
-      const showUntilDate = untilPicker.value === "until";
-      const showCount = untilPicker.value === "count";
-      untilDateRow.style.display = showUntilDate ? "flex" : "none";
-      countRow.style.display = showCount ? "flex" : "none";
-      if (!showUntilDate && !showCount) untilErr.textContent = "";
+      const showUntilDate = endCtl.untilPicker.value === "until";
+      const showCount = endCtl.untilPicker.value === "count";
+      endCtl.untilDateRow.style.display = showUntilDate ? "flex" : "none";
+      endCtl.countRow.style.display = showCount ? "flex" : "none";
+      if (!showUntilDate && !showCount) endCtl.untilErr.textContent = "";
     }
     recPicker.addEventListener("change", updateRecurrenceUI);
-    untilPicker.addEventListener("change", updateRecurrenceUI);
+    endCtl.untilPicker.addEventListener("change", updateRecurrenceUI);
     updateRecurrenceUI();
 
-    const descId = "modal-desc-input";
-    const descErrId = "modal-desc-error";
+    function readRecurrence() {
+      const days = [];
+      weekdayWrap.querySelectorAll("input[type=checkbox]").forEach(function (cb) {
+        if (cb.checked) days.push(parseInt(cb.value, 10));
+      });
+      return {
+        freq: recPicker.value,
+        interval: intervalInput.value,
+        byWeekdays: days,
+        endMode: endCtl.untilPicker.value,
+        until: endCtl.untilDatePicker.value,
+        count: endCtl.countInput.value
+      };
+    }
+
+    return {
+      recField: recField, recBox: recBox, intervalInput: intervalInput,
+      intervalErr: intervalErr, untilDatePicker: endCtl.untilDatePicker,
+      countInput: endCtl.countInput, untilErr: endCtl.untilErr,
+      updateRecurrenceUI: updateRecurrenceUI, readRecurrence: readRecurrence
+    };
+  }
+
+  function applyFormErrors(fieldMap, errors) {
+    let firstTarget = null;
+    (errors || []).forEach(function (err) {
+      const entry = fieldMap[err.field];
+      if (!entry) return;
+      const errEl = entry.errEl || (entry.errId ? document.getElementById(entry.errId) : null);
+      if (errEl) errEl.textContent = err.message;
+      if (entry.target) {
+        entry.target.setAttribute("aria-invalid", "true");
+        if (entry.describedBy) entry.target.setAttribute("aria-describedby", entry.describedBy);
+        if (!firstTarget) firstTarget = entry.target;
+      }
+    });
+    if (firstTarget) firstTarget.focus();
+  }
+
+  function commitFormPatch(result, taskId) {
+    const data = result.patch;
+    if (result.action === "scheduleTask" && taskId && typeof Cal.store.scheduleTask === "function") {
+      const scheduled = Cal.store.scheduleTask(taskId, Object.assign({}, data));
+      if (!scheduled) { showSaveFailure(); return false; }
+      playSfx("drop");
+      return true;
+    }
+    if (result.action === "create") {
+      const created = Cal.store.createEvent(data);
+      if (!created) { showSaveFailure(); return false; }
+      return true;
+    }
+    if (result.action === "detachOccurrence" || result.action === "splitSeries") {
+      const saved = result.action === "detachOccurrence"
+        ? Cal.store.detachOccurrence(currentEventId, currentOccDate, data)
+        : Cal.store.splitSeries(currentEventId, currentOccDate, data);
+      if (!saved) {
+        const stillThere = Cal.store.eventsForDate(currentOccDate).some(function (e) { return (e.masterId || e.id) === currentEventId; });
+        if (stillThere) showSaveFailure();
+        else closeGone("Buổi này không còn trong chuỗi (đã bị xóa hoặc dời ở nơi khác).");
+        return false;
+      }
+      return true;
+    }
+    const res = Cal.store.updateEvent(currentEventId, data);
+    if (res === null) { showSaveFailure(); return false; }
+    return true;
+  }
+
+  function renderForm() {
+    const ef = getEventForm();
+    const shell = createModalShell("modal-form-title", "", close);
+    const box = shell.box;
+
+    const h = document.createElement("h3");
+    h.id = "modal-form-title";
+    h.textContent = mode === "new" ? "Sự kiện mới" : "Sửa sự kiện";
+    box.appendChild(h);
+
+    const form = document.createElement("form");
+    form.className = "modal-form";
+    form.noValidate = true;
+
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.id = "modal-title-input";
+    titleInput.name = "title";
+    titleInput.value = draft.title || "";
+    titleInput.placeholder = "Thêm tiêu đề sự kiện...";
+    titleInput.maxLength = ef.MAX_TITLE_LENGTH;
+    titleInput.setAttribute("aria-describedby", "modal-title-error modal-title-counter");
+    titleInput.setAttribute("aria-required", "true");
+    form.appendChild(createField("Tiêu đề", titleInput, "modal-title-error"));
+    form.querySelector(".form-field:last-child").appendChild(createCharCounter("modal-title-counter"));
+    titleInput.addEventListener("input", function () { updateCharCounter(titleInput, "modal-title-counter", ef.MAX_TITLE_LENGTH); });
+
+    const dt = buildFormDateTimeSection(form, draft, ef);
+
+    const catPicker = Cal.pickers.createSelect({
+      id: "modal-category-input", name: "categoryId",
+      options: getCats().map(function (c) { return { value: c.id, label: c.name, color: c.color }; }),
+      value: draft.categoryId, ariaDescribedBy: "modal-category-error", ariaRequired: true
+    });
+    form.appendChild(createPickerField("Danh mục", catPicker, "modal-category-error"));
+
+    let editScope = "series";
+    const showEditScope = mode === "edit" && !!draft.recurrence && !!currentOccDate;
+    let rec = null;
+    if (showEditScope) {
+      buildFormScopeSection(form, currentOccDate, editScope, ef, function (nextScope) {
+        editScope = nextScope;
+        const defaults = ef.scopeDateDefaults(editScope, draft.date, currentOccDate, dt.getSpanDays());
+        dt.moveToDate(defaults.date);
+        if (!defaults.showRecurrence) {
+          rec.recField.style.display = "none";
+          rec.recBox.style.display = "none";
+        } else {
+          rec.recField.style.display = "";
+          rec.updateRecurrenceUI();
+        }
+      });
+    }
+
+    rec = buildFormRecurrenceSection(form, draft, ef, function () { return showEditScope && editScope === "occurrence"; });
+
     const descInput = document.createElement("textarea");
-    descInput.id = descId;
+    descInput.id = "modal-desc-input";
     descInput.name = "description";
     descInput.value = draft.description || "";
     descInput.placeholder = "Ghi chú, địa điểm hoặc đường dẫn họp...";
-    descInput.maxLength = MAX_DESC_LENGTH;
-    descInput.setAttribute("aria-describedby", descErrId + " modal-desc-counter");
+    descInput.maxLength = ef.MAX_DESC_LENGTH;
+    descInput.setAttribute("aria-describedby", "modal-desc-error modal-desc-counter");
     descInput.rows = 4;
-    form.appendChild(createField("Mô tả", descInput, descErrId));
-    const descCounter = document.createElement("div");
-    descCounter.id = "modal-desc-counter";
-    descCounter.className = "char-counter";
-    descCounter.style.display = "none";
-    descCounter.style.fontSize = "11px";
-    descCounter.style.marginTop = "2px";
-    form.querySelector(".form-field:last-child").appendChild(descCounter);
-    descInput.addEventListener("input", function () {
-      updateCharCounter(descInput, "modal-desc-counter", MAX_DESC_LENGTH);
-    });
+    form.appendChild(createField("Mô tả", descInput, "modal-desc-error"));
+    form.querySelector(".form-field:last-child").appendChild(createCharCounter("modal-desc-counter"));
+    descInput.addEventListener("input", function () { updateCharCounter(descInput, "modal-desc-counter", ef.MAX_DESC_LENGTH); });
 
     const actions = document.createElement("div");
     actions.className = "modal-actions";
@@ -824,6 +1020,18 @@
     actions.appendChild(cancelBtn);
     form.appendChild(actions);
 
+    const fieldMap = {
+      title: { errId: "modal-title-error", target: titleInput, describedBy: "modal-title-error modal-title-counter" },
+      date: { errId: "modal-date-error", target: dt.datePicker.trigger },
+      endDate: { errId: "modal-enddate-error", target: dt.endDatePicker.trigger },
+      start: { errId: "modal-start-error", target: dt.startPicker.trigger },
+      end: { errId: "modal-end-error", target: dt.endPicker.trigger },
+      description: { errId: "modal-desc-error", target: descInput },
+      recurrenceInterval: { errEl: rec.intervalErr, target: rec.intervalInput },
+      recurrenceUntil: { errEl: rec.untilErr, target: rec.untilDatePicker.trigger },
+      recurrenceCount: { errEl: rec.untilErr, target: rec.countInput }
+    };
+
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       form.querySelectorAll(".form-error").forEach(function (el) { el.textContent = ""; });
@@ -831,215 +1039,57 @@
 
       const live = mode === "edit" ? findEvent(currentEventId) : null;
       if (mode === "edit" && !live) { closeGone(); return; }
-      const onlyOccurrence = showEditScope && editScope === "occurrence";
 
-      const title = titleInput.value.trim();
-      const date = datePicker.value;
-      const isAllDay = allDayCb.checked;
-      const endDateRaw = endDatePicker.value;
-      const endDate = (endDateRaw && endDateRaw !== date) ? endDateRaw : null;
-      const start = isAllDay ? "00:00" : startPicker.value;
-      const end = isAllDay ? "23:59" : endPicker.value;
-      const categoryId = catPicker.value;
-      const description = descInput.value;
-      let ok = true;
-      let firstErrorInput = null;
+      const result = ef.buildEventPatch({
+        mode: mode === "edit" ? "edit" : "create",
+        scope: showEditScope ? editScope : null,
+        masterEvent: live,
+        occDate: currentOccDate,
+        taskId: mode === "new" ? draft.taskId : null,
+        title: titleInput.value,
+        date: dt.datePicker.value,
+        endDate: dt.endDatePicker.value,
+        allDay: dt.allDayCb.checked,
+        start: dt.startPicker.value,
+        end: dt.endPicker.value,
+        categoryId: catPicker.value,
+        description: descInput.value,
+        recurrence: rec.readRecurrence()
+      });
 
-      if (!title) {
-        const errEl = document.getElementById(titleErrId);
-        errEl.textContent = "Tiêu đề không được để trống";
-        titleInput.setAttribute("aria-invalid", "true");
-        titleInput.setAttribute("aria-describedby", titleErrId + " modal-title-counter");
-        ok = false;
-        firstErrorInput = titleInput;
-      } else if (title.length > MAX_TITLE_LENGTH) {
-        const errEl = document.getElementById(titleErrId);
-        errEl.textContent = "Tiêu đề tối đa " + MAX_TITLE_LENGTH + " ký tự";
-        titleInput.setAttribute("aria-invalid", "true");
-        titleInput.setAttribute("aria-describedby", titleErrId + " modal-title-counter");
-        ok = false;
-        firstErrorInput = titleInput;
-      }
-
-      const baseDateObj = Cal.date.parseISODate(date);
-      if (!baseDateObj) {
-        document.getElementById("modal-date-error").textContent = "Ngày không hợp lệ";
-        datePicker.trigger.setAttribute("aria-invalid", "true");
-        ok = false;
-        if (!firstErrorInput) firstErrorInput = datePicker.trigger;
-      }
-      let isMultiDay = false;
-      if (endDate) {
-        const endDateObj = Cal.date.parseISODate(endDate);
-        if (!endDateObj || (baseDateObj && endDateObj.getTime() < baseDateObj.getTime())) {
-          document.getElementById("modal-enddate-error").textContent = "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu";
-          endDatePicker.trigger.setAttribute("aria-invalid", "true");
-          ok = false;
-          if (!firstErrorInput) firstErrorInput = endDatePicker.trigger;
-        } else {
-          isMultiDay = true;
-        }
-      }
-      if (!isAllDay) {
-        const sMin = Cal.date.parseTime(start);
-        const eMin = Cal.date.parseTime(end);
-        if (sMin === null) {
-          document.getElementById("modal-start-error").textContent = "Giờ bắt đầu không hợp lệ";
-          startPicker.trigger.setAttribute("aria-invalid", "true");
-          ok = false;
-          if (!firstErrorInput) firstErrorInput = startPicker.trigger;
-        }
-        if (eMin === null) {
-          document.getElementById("modal-end-error").textContent = "Giờ kết thúc không hợp lệ";
-          endPicker.trigger.setAttribute("aria-invalid", "true");
-          ok = false;
-          if (!firstErrorInput) firstErrorInput = endPicker.trigger;
-        }
-        if (sMin !== null && eMin !== null && !isMultiDay && eMin <= sMin) {
-          document.getElementById("modal-end-error").textContent = "Giờ kết thúc phải sau giờ bắt đầu";
-          endPicker.trigger.setAttribute("aria-invalid", "true");
-          ok = false;
-          if (!firstErrorInput) firstErrorInput = endPicker.trigger;
-        }
-      }
-      if (description.length > MAX_DESC_LENGTH) {
-        document.getElementById(descErrId).textContent = "Mô tả tối đa " + MAX_DESC_LENGTH + " ký tự";
-        descInput.setAttribute("aria-invalid", "true");
-        ok = false;
-        if (!firstErrorInput) firstErrorInput = descInput;
-      }
-
-      let recurrence = null;
-      const freq = recPicker.value;
-      if (freq !== "none" && !onlyOccurrence) {
-        const interval = parseInt(intervalInput.value, 10);
-        const intervalValid = Number.isInteger(interval) && interval >= 1 && interval <= 365;
-        if (!intervalValid) {
-          intervalErr.textContent = "Lặp mỗi phải là số nguyên từ 1 đến 365";
-          intervalInput.setAttribute("aria-invalid", "true");
-          ok = false;
-          if (!firstErrorInput) firstErrorInput = intervalInput;
-        }
-        recurrence = { freq: freq, interval: intervalValid ? interval : 1 };
-        if (freq === "weekly") {
-          const days = [];
-          weekdayWrap.querySelectorAll("input[type=checkbox]").forEach(function (cb) {
-            if (cb.checked) days.push(parseInt(cb.value, 10));
-          });
-          recurrence.byWeekdays = days;
-        }
-        if (untilPicker.value === "until") {
-          const ud = untilDatePicker.value;
-          const udDate = Cal.date.parseISODate(ud);
-          if (!udDate) {
-            untilErr.textContent = "Ngày kết thúc không hợp lệ";
-            untilDatePicker.trigger.setAttribute("aria-invalid", "true");
-            ok = false;
-            if (!firstErrorInput) firstErrorInput = untilDatePicker.trigger;
-          } else if (baseDateObj && udDate.getTime() < baseDateObj.getTime()) {
-            untilErr.textContent = "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu";
-            untilDatePicker.trigger.setAttribute("aria-invalid", "true");
-            ok = false;
-            if (!firstErrorInput) firstErrorInput = untilDatePicker.trigger;
-          } else {
-            recurrence.until = ud;
-          }
-        } else if (untilPicker.value === "count") {
-          const cnt = parseInt(countInput.value, 10);
-          if (!Number.isInteger(cnt) || cnt < 1 || cnt > 999) {
-            untilErr.textContent = "Số lần lặp phải từ 1 đến 999";
-            countInput.setAttribute("aria-invalid", "true");
-            ok = false;
-            if (!firstErrorInput) firstErrorInput = countInput;
-          } else {
-            recurrence.count = cnt;
-            recurrence.until = null;
-          }
-        } else {
-          recurrence.until = null;
-        }
-        // Lấy từ bản đang lưu: buổi vừa hủy ở máy khác cũng không sống lại.
-        if (live && live.recurrence && Array.isArray(live.recurrence.exdates) && live.recurrence.exdates.length > 0) {
-          recurrence.exdates = live.recurrence.exdates.slice();
-        }
-      }
-      if (!ok) {
-        if (firstErrorInput) firstErrorInput.focus();
+      if (!result.ok) {
+        applyFormErrors(fieldMap, result.errors || [{ field: result.field, message: result.error }]);
         return;
       }
-
-      const data = { title: title, date: date, endDate: endDate, allDay: isAllDay, start: start, end: end, categoryId: categoryId, description: description, recurrence: recurrence };
-      if (mode === "new" && draft.taskId && typeof Cal.store.scheduleTask === "function") {
-        const scheduled = Cal.store.scheduleTask(draft.taskId, {
-          date: date,
-          endDate: endDate,
-          allDay: isAllDay,
-          start: start,
-          end: end,
-          description: description,
-          recurrence: recurrence,
-          title: title,
-          categoryId: categoryId
-        });
-        if (!scheduled) { showSaveFailure(); return; }
-        if (Cal.audio && typeof Cal.audio.playSfx === "function") Cal.audio.playSfx("drop");
-      } else if (mode === "new") {
-        const created = Cal.store.createEvent(data);
-        if (!created) { showSaveFailure(); return; }
-      } else if (showEditScope && editScope !== "series") {
-        const saved = onlyOccurrence
-          ? Cal.store.detachOccurrence(currentEventId, currentOccDate, data)
-          : Cal.store.splitSeries(currentEventId, currentOccDate, data);
-        if (!saved) {
-          const stillThere = Cal.store.eventsForDate(currentOccDate).some(function (e) { return (e.masterId || e.id) === currentEventId; });
-          if (stillThere) showSaveFailure();
-          else closeGone("Buổi này không còn trong chuỗi (đã bị xóa hoặc dời ở nơi khác).");
-          return;
-        }
-      } else {
-        const res = Cal.store.updateEvent(currentEventId, data);
-        if (res === null) { showSaveFailure(); return; }
-      }
-      close();
+      if (commitFormPatch(result, draft.taskId)) close();
     });
 
     box.appendChild(form);
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
-
     titleInput.focus();
-
-    updateCharCounter(titleInput, "modal-title-counter", MAX_TITLE_LENGTH);
-    updateCharCounter(descInput, "modal-desc-counter", MAX_DESC_LENGTH);
-
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") close();
-    };
+    updateCharCounter(titleInput, "modal-title-counter", ef.MAX_TITLE_LENGTH);
+    updateCharCounter(descInput, "modal-desc-counter", ef.MAX_DESC_LENGTH);
+    root.onkeydown = function (e) { if (e.key === "Escape") close(); };
   }
 
   function openQuick(options) {
+    const ef = getEventForm();
     const { date, start, end, anchorRect, dateLabel } = options;
     mode = "quick";
     currentEventId = null;
     currentOccDate = null;
     draft = { title: "", date: date, start: start, end: end, categoryId: "work", description: "" };
 
-    beginBox();
+    function closeQuick() {
+      close();
+      cancelGhost();
+    }
 
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", function (e) {
-      if (e.target === backdrop) {
-        close();
-        Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
-      }
+    const shell = createModalShell("modal-quick-title", "modal-quick", function (e) {
+      if (e.target === shell.backdrop) closeQuick();
     });
-
-    const box = document.createElement("div");
-    box.className = "modal-box modal-quick";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-quick-title");
+    const box = shell.box;
 
     const h = document.createElement("h3");
     h.id = "modal-quick-title";
@@ -1055,42 +1105,29 @@
     form.className = "modal-form";
     form.noValidate = true;
 
-    const titleId = "modal-quick-title-input";
     const titleErrId = "modal-quick-title-error";
     const titleInput = document.createElement("input");
     titleInput.type = "text";
-    titleInput.id = titleId;
+    titleInput.id = "modal-quick-title-input";
     titleInput.name = "title";
     titleInput.placeholder = "Thêm tiêu đề";
     titleInput.value = "";
-    titleInput.maxLength = MAX_TITLE_LENGTH;
+    titleInput.maxLength = ef.MAX_TITLE_LENGTH;
     titleInput.setAttribute("aria-describedby", titleErrId + " modal-quick-title-counter");
     titleInput.setAttribute("aria-required", "true");
     form.appendChild(createField("Tiêu đề", titleInput, titleErrId));
-    const titleCounter = document.createElement("div");
-    titleCounter.id = "modal-quick-title-counter";
-    titleCounter.className = "char-counter";
-    titleCounter.style.display = "none";
-    titleCounter.style.fontSize = "11px";
-    titleCounter.style.marginTop = "2px";
-    form.querySelector(".form-field:last-child").appendChild(titleCounter);
-    titleInput.addEventListener("input", function () {
-      updateCharCounter(titleInput, "modal-quick-title-counter", MAX_TITLE_LENGTH);
-    });
+    form.querySelector(".form-field:last-child").appendChild(createCharCounter("modal-quick-title-counter"));
+    titleInput.addEventListener("input", function () { updateCharCounter(titleInput, "modal-quick-title-counter", ef.MAX_TITLE_LENGTH); });
 
     const catPicker = Cal.pickers.createSelect({
-      id: "modal-quick-category-input",
-      name: "categoryId",
+      id: "modal-quick-category-input", name: "categoryId",
       options: getCats().map(function (c) { return { value: c.id, label: c.name, color: c.color }; }),
-      value: "work",
-      ariaDescribedBy: "modal-quick-category-error",
-      ariaRequired: true
+      value: "work", ariaDescribedBy: "modal-quick-category-error", ariaRequired: true
     });
-    form.appendChild(createPickerField("Danh m\u1ee5c", catPicker, "modal-quick-category-error"));
+    form.appendChild(createPickerField("Danh mục", catPicker, "modal-quick-category-error"));
 
     const actions = document.createElement("div");
     actions.className = "modal-actions";
-
     const saveBtn = document.createElement("button");
     saveBtn.type = "submit";
     saveBtn.textContent = "Lưu";
@@ -1104,8 +1141,7 @@
       e.preventDefault();
       const typedTitle = titleInput.value;
       const chosenCat = catPicker.value;
-      close();
-      Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
+      closeQuick();
       Cal.modal.openNew({ date: date, start: start, end: end, title: typedTitle, categoryId: chosenCat });
     });
 
@@ -1113,10 +1149,7 @@
     cancelBtn.type = "button";
     cancelBtn.textContent = "Hủy";
     cancelBtn.className = "btn";
-    cancelBtn.addEventListener("click", function () {
-      close();
-      Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
-    });
+    cancelBtn.addEventListener("click", closeQuick);
 
     actions.appendChild(saveBtn);
     actions.appendChild(otherLink);
@@ -1128,49 +1161,34 @@
       form.querySelectorAll(".form-error").forEach(function (el) { el.textContent = ""; });
       form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
 
-      const title = titleInput.value.trim();
-      const categoryId = catPicker.value;
-      let ok = true;
-      let firstErrorInput = null;
-
-      if (!title) {
-        document.getElementById(titleErrId).textContent = "Tiêu đề không được để trống";
+      const result = ef.buildEventPatch({
+        mode: "create",
+        title: titleInput.value,
+        date: date,
+        start: start,
+        end: end,
+        categoryId: catPicker.value,
+        description: ""
+      });
+      if (!result.ok) {
+        const errEl = document.getElementById(titleErrId);
+        if (errEl) errEl.textContent = result.error;
         titleInput.setAttribute("aria-invalid", "true");
-        ok = false;
-        firstErrorInput = titleInput;
-      } else if (title.length > MAX_TITLE_LENGTH) {
-        document.getElementById(titleErrId).textContent = "Tiêu đề tối đa " + MAX_TITLE_LENGTH + " ký tự";
-        titleInput.setAttribute("aria-invalid", "true");
-        ok = false;
-        firstErrorInput = titleInput;
-      }
-
-      if (!ok) {
-        if (firstErrorInput) firstErrorInput.focus();
+        titleInput.focus();
         return;
       }
-
-      const data = { title: title, date: date, start: start, end: end, categoryId: categoryId, description: "" };
-      const created = Cal.store.createEvent(data);
+      const created = Cal.store.createEvent(result.patch);
       if (!created) { showSaveFailure(); return; }
-      close();
-      Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
+      closeQuick();
     });
 
     box.appendChild(form);
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
-
     positionQuickPopover(box, anchorRect);
     titleInput.focus();
-    updateCharCounter(titleInput, "modal-quick-title-counter", MAX_TITLE_LENGTH);
-
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") {
-        close();
-        Cal.interactions && Cal.interactions.cancelGhost && Cal.interactions.cancelGhost();
-      }
-    };
+    updateCharCounter(titleInput, "modal-quick-title-counter", ef.MAX_TITLE_LENGTH);
+    root.onkeydown = function (e) { if (e.key === "Escape") closeQuick(); };
   }
 
   function positionQuickPopover(box, anchorRect) {
@@ -1209,22 +1227,17 @@
 
   function openImport(info) {
     info = info || {};
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", function () { close(); if (typeof info.onCancel === "function") info.onCancel(); });
-    const box = document.createElement("div");
-    box.className = "modal-box";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-import-title");
+    function cancelImport() { close(); if (typeof info.onCancel === "function") info.onCancel(); }
+    const shell = createModalShell("modal-import-title", "", cancelImport);
+    const box = shell.box;
+
     const h = document.createElement("h3");
     h.id = "modal-import-title";
     h.textContent = "Nhập JSON";
     box.appendChild(h);
     const stats = document.createElement("div");
     stats.className = "modal-meta";
-    stats.textContent = (info.fileName || "") + " — tổng: " + (info.total||0) + ", hợp lệ: " + (info.valid||0) + ", sai: " + (info.invalid||0) + ", trùng id: " + (info.duplicates||0);
+    stats.textContent = (info.fileName || "") + " — tổng: " + (info.total || 0) + ", hợp lệ: " + (info.valid || 0) + ", sai: " + (info.invalid || 0) + ", trùng id: " + (info.duplicates || 0);
     box.appendChild(stats);
     if (typeof info.extras === "string" && info.extras) {
       const extras = document.createElement("div");
@@ -1239,38 +1252,27 @@
     mergeBtn.className = "btn btn-primary";
     mergeBtn.addEventListener("click", function () { close(); if (typeof info.onMerge === "function") info.onMerge(); });
     const replaceBtn = document.createElement("button");
-    replaceBtn.textContent = "Thay thế (xóa " + (info.existingCount||0) + " sự kiện hiện có)";
+    replaceBtn.textContent = "Thay thế (xóa " + (info.existingCount || 0) + " sự kiện hiện có)";
     replaceBtn.className = "btn btn-danger";
-    if ((info.valid||0) === 0) replaceBtn.disabled = true;
+    if ((info.valid || 0) === 0) replaceBtn.disabled = true;
     replaceBtn.addEventListener("click", function () { close(); if (typeof info.onReplace === "function") info.onReplace(); });
     const cancelBtn = document.createElement("button");
     cancelBtn.textContent = "Hủy";
     cancelBtn.className = "btn";
-    cancelBtn.addEventListener("click", function () { close(); if (typeof info.onCancel === "function") info.onCancel(); });
+    cancelBtn.addEventListener("click", cancelImport);
     actions.appendChild(mergeBtn);
     actions.appendChild(replaceBtn);
     actions.appendChild(cancelBtn);
     box.appendChild(actions);
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
-
     mergeBtn.focus();
-
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") { close(); if (typeof info.onCancel === "function") info.onCancel(); }
-    };
+    root.onkeydown = function (e) { if (e.key === "Escape") cancelImport(); };
   }
 
   function openShortcuts() {
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", close);
-    const box = document.createElement("div");
-    box.className = "modal-box";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-shortcuts-title");
+    const shell = createModalShell("modal-shortcuts-title", "", close);
+    const box = shell.box;
 
     const h = document.createElement("h3");
     h.id = "modal-shortcuts-title";
@@ -1318,24 +1320,15 @@
     actions.appendChild(closeBtn);
     box.appendChild(actions);
 
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
     closeBtn.focus();
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") close();
-    };
+    root.onkeydown = function (e) { if (e.key === "Escape") close(); };
   }
 
   function openAddCategory() {
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", close);
-    const box = document.createElement("div");
-    box.className = "modal-box modal-quick";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-cat-title");
+    const shell = createModalShell("modal-cat-title", "modal-quick", close);
+    const box = shell.box;
 
     const h = document.createElement("h3");
     h.id = "modal-cat-title";
@@ -1408,12 +1401,10 @@
     });
 
     box.appendChild(form);
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
     nameInput.focus();
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") close();
-    };
+    root.onkeydown = function (e) { if (e.key === "Escape") close(); };
   }
 
   function formatBytesShort(bytes) {
@@ -1424,29 +1415,7 @@
     return Math.round(kb) + " KB";
   }
 
-  function openStorageCleanup() {
-    beginBox();
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.addEventListener("click", close);
-
-    const box = document.createElement("div");
-    box.className = "modal-box modal-storage";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "modal-storage-title");
-
-    const h = document.createElement("h3");
-    h.id = "modal-storage-title";
-    h.textContent = "Dung lượng Firestore & Dọn dữ liệu cũ";
-    box.appendChild(h);
-
-    const info = (Cal.store && typeof Cal.store.getSyncPayloadSize === "function")
-      ? Cal.store.getSyncPayloadSize()
-      : { bytes: 0, maxBytes: 950000, warnBytes: 800000, ratio: 0, percent: 0, level: "green", color: "hsl(142, 82%, 52%)" };
-    const maxKb = Math.round(info.maxBytes / 1024);
-
-    // Storage meter summary card
+  function buildStorageMeterCard(info, maxKb) {
     const meter = document.createElement("div");
     meter.className = "storage-meter-card";
     meter.style.setProperty("--led-color", info.color);
@@ -1485,49 +1454,84 @@
     meter.appendChild(meterHead);
     meter.appendChild(track);
     meter.appendChild(note);
-    box.appendChild(meter);
+    return meter;
+  }
 
-    // Cutoff date picker (default: 1 month ago)
+  function renderPurgePreview(previewBox, prev, cutoff, ef) {
+    previewBox.textContent = "";
+    if (!prev) {
+      previewBox.textContent = "Vui lòng chọn ngày hợp lệ.";
+      return false;
+    }
+    if (prev.totalRemoved === 0) {
+      previewBox.textContent = "Không có dữ liệu nào từ " + ef.formatDateShort(cutoff) + " trở về trước phù hợp mục đã chọn.";
+      return false;
+    }
+    const parts = [];
+    if (prev.removedEvents > 0) parts.push(prev.removedEvents + " sự kiện");
+    if (prev.trimmedExdates > 0) parts.push(prev.trimmedExdates + " ngoại lệ lặp cũ");
+    if (prev.removedHabitDays > 0) parts.push(prev.removedHabitDays + " ngày lịch sử thói quen");
+    if (prev.removedFocusDays > 0) parts.push(prev.removedFocusDays + " ngày nhật ký Focus");
+    if (prev.removedCountdowns > 0) parts.push(prev.removedCountdowns + " mốc đếm ngược");
+    if (prev.removedTasks > 0) parts.push(prev.removedTasks + " việc đã xong");
+
+    const line1 = document.createElement("div");
+    line1.textContent = "Từ " + ef.formatDateShort(cutoff) + " trở về trước sẽ xóa: " + parts.join(", ") + ".";
+    const line2 = document.createElement("div");
+    line2.className = "storage-preview-savings";
+    line2.textContent = "Giảm ~" + formatBytesShort(prev.bytesSaved) + " (" + formatBytesShort(prev.bytesBefore) + " → " + formatBytesShort(prev.bytesAfter) + ")";
+    previewBox.appendChild(line1);
+    previewBox.appendChild(line2);
+    return true;
+  }
+
+  function openStorageCleanup() {
+    const ef = getEventForm();
+    const shell = createModalShell("modal-storage-title", "modal-storage", close);
+    const box = shell.box;
+
+    const h = document.createElement("h3");
+    h.id = "modal-storage-title";
+    h.textContent = "Dung lượng Firestore & Dọn dữ liệu cũ";
+    box.appendChild(h);
+
+    const info = (Cal.store && typeof Cal.store.getSyncPayloadSize === "function")
+      ? Cal.store.getSyncPayloadSize()
+      : { bytes: 0, maxBytes: 950000, warnBytes: 800000, ratio: 0, percent: 0, level: "green", color: "hsl(142, 82%, 52%)" };
+    box.appendChild(buildStorageMeterCard(info, Math.round(info.maxBytes / 1024)));
+
     const form = document.createElement("form");
     form.className = "modal-form";
     form.noValidate = true;
 
-    const defaultCutoff = Cal.date.toISODate(Cal.date.addMonths(new Date(), -1));
     const cutoffPicker = Cal.pickers.createDatePicker({
-      id: "modal-purge-date",
-      name: "purgeDate",
-      value: defaultCutoff,
-      ariaDescribedBy: "modal-purge-error",
-      ariaRequired: true
+      id: "modal-purge-date", name: "purgeDate",
+      value: Cal.date.toISODate(Cal.date.addMonths(new Date(), -1)),
+      ariaDescribedBy: "modal-purge-error", ariaRequired: true
     });
     const dateField = createPickerField("Xóa dữ liệu từ ngày này trở về trước", cutoffPicker, "modal-purge-error");
 
     const presetRow = document.createElement("div");
     presetRow.className = "storage-preset-row";
-    const presetButtons = [];
-    [
+    const presetButtons = [
       { label: "1 tháng trước", months: -1 },
       { label: "3 tháng trước", months: -3 },
       { label: "6 tháng trước", months: -6 },
       { label: "1 năm trước", months: -12 }
-    ].forEach(function (pr) {
+    ].map(function (pr) {
       const targetIso = Cal.date.toISODate(Cal.date.addMonths(new Date(), pr.months));
       const b = document.createElement("button");
       b.type = "button";
       b.className = "storage-preset-btn";
       b.dataset.iso = targetIso;
       b.textContent = pr.label;
-      b.addEventListener("click", function () {
-        cutoffPicker.value = targetIso;
-        refreshPreview();
-      });
+      b.addEventListener("click", function () { cutoffPicker.value = targetIso; refreshPreview(); });
       presetRow.appendChild(b);
-      presetButtons.push(b);
+      return b;
     });
     dateField.appendChild(presetRow);
     form.appendChild(dateField);
 
-    // Scope checkboxes
     const checksWrap = document.createElement("div");
     checksWrap.className = "storage-checks";
     function makeCheck(id, text, checked) {
@@ -1573,53 +1577,18 @@
     form.appendChild(actions);
 
     function currentOpts() {
-      return {
-        includeEvents: cbEvents.checked,
-        includeLogs: cbLogs.checked,
-        includeCountdowns: cbCountdowns.checked,
-        includeCompletedTasks: cbTasks.checked
-      };
+      return { includeEvents: cbEvents.checked, includeLogs: cbLogs.checked, includeCountdowns: cbCountdowns.checked, includeCompletedTasks: cbTasks.checked };
     }
-
     function refreshPreview() {
       const errEl = document.getElementById("modal-purge-error");
       if (errEl) errEl.textContent = "";
       const cutoff = cutoffPicker.value;
-      presetButtons.forEach(function (b) {
-        b.classList.toggle("active", b.dataset.iso === cutoff);
-      });
+      presetButtons.forEach(function (b) { b.classList.toggle("active", b.dataset.iso === cutoff); });
       const ro = Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
-      const prev = (Cal.store && typeof Cal.store.previewPurgeBefore === "function")
-        ? Cal.store.previewPurgeBefore(cutoff, currentOpts())
-        : null;
-      previewBox.textContent = "";
-      if (!prev) {
-        if (errEl) errEl.textContent = "Ngày không hợp lệ";
-        previewBox.textContent = "Vui lòng chọn ngày hợp lệ.";
-        purgeBtn.disabled = true;
-        return;
-      }
-      if (prev.totalRemoved === 0) {
-        previewBox.textContent = "Không có dữ liệu nào từ " + formatDateShort(cutoff) + " trở về trước phù hợp mục đã chọn.";
-        purgeBtn.disabled = true;
-        return;
-      }
-      const parts = [];
-      if (prev.removedEvents > 0) parts.push(prev.removedEvents + " sự kiện");
-      if (prev.trimmedExdates > 0) parts.push(prev.trimmedExdates + " ngoại lệ lặp cũ");
-      if (prev.removedHabitDays > 0) parts.push(prev.removedHabitDays + " ngày lịch sử thói quen");
-      if (prev.removedFocusDays > 0) parts.push(prev.removedFocusDays + " ngày nhật ký Focus");
-      if (prev.removedCountdowns > 0) parts.push(prev.removedCountdowns + " mốc đếm ngược");
-      if (prev.removedTasks > 0) parts.push(prev.removedTasks + " việc đã xong");
-
-      const line1 = document.createElement("div");
-      line1.textContent = "Từ " + formatDateShort(cutoff) + " trở về trước sẽ xóa: " + parts.join(", ") + ".";
-      const line2 = document.createElement("div");
-      line2.className = "storage-preview-savings";
-      line2.textContent = "Giảm ~" + formatBytesShort(prev.bytesSaved) + " (" + formatBytesShort(prev.bytesBefore) + " → " + formatBytesShort(prev.bytesAfter) + ")";
-      previewBox.appendChild(line1);
-      previewBox.appendChild(line2);
-      purgeBtn.disabled = ro;
+      const prev = (Cal.store && typeof Cal.store.previewPurgeBefore === "function") ? Cal.store.previewPurgeBefore(cutoff, currentOpts()) : null;
+      if (!prev && errEl) errEl.textContent = "Ngày không hợp lệ";
+      const hasRemovable = renderPurgePreview(previewBox, prev, cutoff, ef);
+      purgeBtn.disabled = !hasRemovable || ro;
     }
 
     cutoffPicker.addEventListener("change", refreshPreview);
@@ -1627,22 +1596,11 @@
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (Cal.store.isReadOnly()) {
-        showSaveFailure();
-        return;
-      }
-      const cutoff = cutoffPicker.value;
-      const res = Cal.store.purgeBefore(cutoff, currentOpts());
-      if (!res) {
-        showSaveFailure();
-        return;
-      }
-      if (res.totalRemoved === 0) {
-        close();
-        return;
-      }
+      if (Cal.store.isReadOnly()) { showSaveFailure(); return; }
+      const res = Cal.store.purgeBefore(cutoffPicker.value, currentOpts());
+      if (!res) { showSaveFailure(); return; }
       close();
-      if (Cal.toast) {
+      if (res.totalRemoved > 0 && Cal.toast) {
         Cal.toast.show(
           "Đã xóa " + res.totalRemoved + " mục cũ (giảm " + formatBytesShort(res.bytesSaved) + ")",
           {
@@ -1660,13 +1618,22 @@
     });
 
     box.appendChild(form);
-    root.appendChild(backdrop);
+    root.appendChild(shell.backdrop);
     root.appendChild(box);
     cancelBtn.focus();
-    root.onkeydown = function (e) {
-      if (e.key === "Escape") close();
-    };
+    root.onkeydown = function (e) { if (e.key === "Escape") close(); };
   }
 
-  Cal.modal = { openNew: openNew, openView: openView, close: close, openQuick: openQuick, openImport: openImport, openShortcuts: openShortcuts, openAddCategory: openAddCategory, openStorageCleanup: openStorageCleanup };
+  Cal.modal = {
+    openNew: openNew,
+    openView: openView,
+    close: close,
+    openQuick: openQuick,
+    openImport: openImport,
+    openShortcuts: openShortcuts,
+    openAddCategory: openAddCategory,
+    openStorageCleanup: openStorageCleanup,
+    setHooks: setHooks,
+    init: setHooks
+  };
 })();
