@@ -287,8 +287,7 @@
   }
 
   // Chữ ký rút gọn (53 bit) để so và lưu, thay cho chuỗi signature dài bằng cả tài liệu.
-  function hashOf(payload) {
-    const str = signature(payload);
+  function hashString(str) {
     let a = 0xdeadbeef, b = 0x41c6ce57;
     for (let i = 0; i < str.length; i++) {
       const c = str.charCodeAt(i);
@@ -298,6 +297,12 @@
     a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (b >>> 0).toString(36) + "." + (a >>> 0).toString(36);
+  }
+  function callSignature(payload) {
+    return (Cal.sync && typeof Cal.sync.signature === "function" ? Cal.sync.signature : signature)(payload);
+  }
+  function hashOf(payload) {
+    return hashString(callSignature(payload));
   }
 
   // Cloud do app cũ ghi có thể thiếu trường; khi đổi tài khoản phải điền rỗng, nếu không store giữ dữ liệu của người trước.
@@ -356,10 +361,53 @@
     let warnedSize = false;
     let lastWarn = "";
     let schemaCache = null;
+    let localCache = { rev: null, payload: null, sig: null, hash: null };
     const listeners = [];
 
+    function currentRevision() {
+      if (!store || typeof store.getSyncRevision !== "function") return null;
+      const rev = store.getSyncRevision();
+      return (rev === null || rev === undefined) ? null : rev;
+    }
+    function getLocalPayload() {
+      const rev = currentRevision();
+      if (rev !== null && localCache.rev === rev && localCache.payload !== null) {
+        return localCache.payload;
+      }
+      const payload = store.getSyncPayload();
+      if (rev !== null) {
+        if (localCache.rev !== rev) localCache = { rev: rev, payload: payload, sig: null, hash: null };
+        else localCache.payload = payload;
+      } else {
+        localCache = { rev: null, payload: null, sig: null, hash: null };
+      }
+      return payload;
+    }
+    function localSignature() {
+      const rev = currentRevision();
+      if (rev !== null && localCache.rev === rev && localCache.sig !== null) {
+        return localCache.sig;
+      }
+      const payload = getLocalPayload();
+      const sig = callSignature(payload);
+      if (rev !== null) {
+        const h = hashString(sig);
+        if (localCache.rev !== rev) localCache = { rev: rev, payload: payload, sig: sig, hash: h };
+        else { localCache.sig = sig; localCache.hash = h; }
+      }
+      return sig;
+    }
+    function localHash() {
+      const rev = currentRevision();
+      if (rev !== null && localCache.rev === rev && localCache.hash !== null) {
+        return localCache.hash;
+      }
+      const sig = localSignature();
+      return (rev !== null && localCache.rev === rev && localCache.hash !== null) ? localCache.hash : hashString(sig);
+    }
+
     function currentSchema() {
-      if (schemaCache === null) { try { schemaCache = store.getSyncPayload().schemaVersion; } catch (e) { schemaCache = 1; } }
+      if (schemaCache === null) { try { schemaCache = getLocalPayload().schemaVersion; } catch (e) { schemaCache = 1; } }
       return schemaCache;
     }
 
@@ -429,7 +477,7 @@
       if (!s) return;
       if (s.sent && s.sent.cloud === now && s.sent.at !== now) {
         // Tab bị đóng sau khi áp bản đã ghi nhưng trước khi lưu mốc mới: state này chính là bản trên đám mây.
-        base = { maps: buildSyncBase(user.uid, store.getSyncPayload()), at: now, sent: null };
+        base = { maps: buildSyncBase(user.uid, getLocalPayload()), at: now, sent: null };
         return;
       }
       base = s;
@@ -447,7 +495,7 @@
     function refreshDirty() {
       base = resolveBase(chain, base, null);
       if (!base) return;
-      dirty = !matchesBase(base.maps, store.getSyncPayload());
+      dirty = !matchesBase(base.maps, getLocalPayload());
       if (!dirty) { syncedHash = chain[chain.length - 1]; store.setSyncMeta({ dirty: false }); }
     }
 
@@ -501,6 +549,7 @@
       const next = hashOf(m.payload);
       flight.conflicts = m.conflicts;
       flight.bytes = 0;
+      flight.lastCloudHash = next;
       if (next === cloud) return null;
       flight.bytes = utf8Length(JSON.stringify(m.payload));
       if (flight.bytes > MAX_BYTES) throw makeErr("too_large");
@@ -520,12 +569,12 @@
       refreshDirty();
       if (!dirty) return;
       clearPush();
-      const local = JSON.parse(JSON.stringify(store.getSyncPayload())); // bỏ khóa undefined: Firestore từ chối
+      const local = JSON.parse(JSON.stringify(getLocalPayload())); // bỏ khóa undefined: Firestore từ chối
       const flight = {
         session: session,
         at: chain[chain.length - 1], path: chain.slice(), from: base,
         maps: buildSyncBase(user.uid, local),         // mốc mới một khi phần gửi đi đã nằm trên đám mây
-        wrote: {}, conflicts: 0, bytes: 0, reloaded: false
+        wrote: {}, conflicts: 0, bytes: 0, reloaded: false, lastCloudHash: null
       };
       inFlight = flight;
       let p;
@@ -548,7 +597,7 @@
         if (dirty) schedulePush(DEBOUNCE_MS);
       } else {
         // Phần đã gửi coi như đã đồng ý với đám mây; chỉ còn những gì sửa thêm trong lúc chờ.
-        settle(res.data, { maps: flight.maps, at: flight.at, sent: null }, { conflicts: flight.conflicts });
+        settle(res.data, { maps: flight.maps, at: flight.at, sent: null }, { conflicts: flight.conflicts, cloudHash: flight.lastCloudHash });
       }
       takeDeferred();
       emit();
@@ -600,11 +649,12 @@
     // from: mốc khớp với state hiện tại, hoặc null. opts: { ms, conflicts, union, now }
     function settle(cloud, from, opts) {
       const uid = user.uid;
-      const local = store.getSyncPayload();
+      const local = getLocalPayload();
       const m = merge3(from && from.maps, local, cloud);
-      const nextHash = hashOf(m.payload), localHash = hashOf(local);
+      const nextHash = hashOf(m.payload), localH = localHash();
+      const cHash = opts.cloudHash || hashOf(cloud);
       const conflicts = m.conflicts + (opts.conflicts || 0);
-      const changed = nextHash !== localHash;
+      const changed = nextHash !== localH;
       let now = local, undoKey = null;
       if (changed) {
         if (conflicts > 0 || opts.union) undoKey = store.backupState();
@@ -616,13 +666,13 @@
           if (dirty && !timer) schedulePush(DEBOUNCE_MS);
           return;
         }
-        now = store.getSyncPayload();
+        now = getLocalPayload();
         if (r.skipped > 0) warnOnce("Đã bỏ " + r.skipped + " bản ghi không hợp lệ từ đám mây.");
       }
-      const at = changed ? hashOf(now) : localHash;
-      cloudHash = hashOf(cloud);
+      const at = changed ? localHash() : localH;
+      cloudHash = cHash;
       if (!backend.transactDoc) lastRemote = cloud;
-      markAgreed(agreeBase(uid, cloud, m.payload, now, from && from.maps), at, nextHash !== cloudHash, opts.ms);
+      markAgreed(agreeBase(uid, cloud, m.payload, now, from && from.maps), at, nextHash !== cHash, opts.ms);
       announceMerge(uid, conflicts, opts.union && changed ? m.payload.events.length : -1, undoKey);
       if (dirty && (opts.now || !timer)) schedulePush(opts.now ? 0 : DEBOUNCE_MS);
     }
@@ -664,7 +714,7 @@
     // ---------- đối chiếu ban đầu sau khi đăng nhập ----------
     function reconcileInitial(snap) {
       const uid = user.uid;
-      const local = store.getSyncPayload();
+      const local = getLocalPayload();
       const hasData = (local.events.length > 0 && !store.isPristineSeed()) || hasLifeOSData(local);
       if (snap.exists && !acceptRemote(snap.data)) return; // chưa đối chiếu được thì chưa được đẩy gì
       const from = owner || store.getSyncMeta().uid;
@@ -683,7 +733,8 @@
       }
       // Chưa có mốc nhưng máy này chắc chắn không có gì riêng → state hiện tại chính là mốc, tức là nhận bản đám mây.
       if (!base && (from ? !dirty : !hasData)) base = { maps: buildSyncBase(uid, local), at: here, sent: null };
-      settle(snap.data, resolveBase(chain, base, hashOf(snap.data)), { ms: snap.updatedAtMs || 0, union: !base, now: true });
+      const cHash = hashOf(snap.data);
+      settle(snap.data, resolveBase(chain, base, cHash), { ms: snap.updatedAtMs || 0, union: !base, now: true, cloudHash: cHash });
     }
 
     // Máy này từng gắn với tài khoản khác: KHÔNG gộp (tránh rò dữ liệu giữa hai tài khoản) → thay bằng dữ liệu của tài khoản mới.
@@ -695,10 +746,10 @@
         if (!r.applied) { rejectApply(r.reason); return; } // initialDone vẫn false: dữ liệu của người trước không được đẩy lên
       }
       initialDone = true;
-      const now = store.getSyncPayload();
+      const now = getLocalPayload();
       cloudHash = snap.exists ? hashOf(snap.data) : null;
       if (snap.exists && !backend.transactDoc) lastRemote = snap.data;
-      markAgreed(snap.exists ? agreeBase(user.uid, next, next, now, null) : buildSyncBase(user.uid, now), hashOf(now), false, snap.updatedAtMs || 0);
+      markAgreed(snap.exists ? agreeBase(user.uid, next, next, now, null) : buildSyncBase(user.uid, now), localHash(), false, snap.updatedAtMs || 0);
       if (hadData) say("Đã đổi sang tài khoản khác: dữ liệu trên máy được thay bằng dữ liệu của tài khoản này.", { type: "success", timeout: 10000 });
     }
 
@@ -715,7 +766,7 @@
         return;
       }
       catchUp();
-      settle(snap.data, resolveBase(chain, base, hash), { ms: remoteMs });
+      settle(snap.data, resolveBase(chain, base, hash), { ms: remoteMs, cloudHash: hash });
     }
 
     function handleSnapshot(snap) {
@@ -737,14 +788,14 @@
 
     // ---------- thay đổi từ store ----------
     function onStoreChange(_state, source) {
-      if (source === "remote") return;                // do chính settle()/switchAccount() áp vào
+      if (source === "remote" || source === "pref") return; // áp từ đám mây hoặc chỉ tùy chọn máy
       if (source === "storage") { onOtherTab(); return; }
       if (!user) {
-        if (!store.isReadOnly() && store.getSyncMeta().uid && hashOf(store.getSyncPayload()) !== syncedHash) store.setSyncMeta({ dirty: true });
+        if (!store.isReadOnly() && store.getSyncMeta().uid && localHash() !== syncedHash) store.setSyncMeta({ dirty: true });
         return;
       }
       if (store.isReadOnly()) return;
-      const now = hashOf(store.getSyncPayload());
+      const now = localHash();
       if (now === chain[chain.length - 1]) return;    // vd đổi view/sidebar: không phải dữ liệu đồng bộ
       chain.push(now);
       dirty = true;
@@ -757,12 +808,12 @@
     function onOtherTab() {
       owner = store.getSyncMeta().uid;
       if (!user || store.isReadOnly()) return;
-      const now = hashOf(store.getSyncPayload());
+      const now = localHash();
       if (now === chain[chain.length - 1]) return;    // không có gì mới: cặp trong RAM vẫn khớp
       loadPair(now);
       cloudHash = null;
       if (inFlight) inFlight.reloaded = true;
-      dirty = !base || !matchesBase(base.maps, store.getSyncPayload());
+      dirty = !base || !matchesBase(base.maps, getLocalPayload());
       syncedHash = dirty ? null : now;
       if (dirty) schedulePush(TAKEOVER_MS); else clearPush();
       emit();
@@ -785,7 +836,7 @@
       user = u;
       syncedHash = null;
       dirty = store.getSyncMeta().dirty === true;
-      loadPair(hashOf(store.getSyncPayload()));
+      loadPair(localHash());
       if (store.isReadOnly()) { emit(); return; }    // chế độ chỉ đọc: không đăng ký lắng nghe, không ghi
       unsubDoc = backend.subscribeDoc(u.uid, handleSnapshot, handleSnapError);
       emit();
