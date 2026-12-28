@@ -17,6 +17,11 @@
   let globalShortcutBound = false;
   let overlayKeydownBound = false;
 
+  const NORM_CACHE_MAX = 5000;
+  const normCache = new Map();
+  let lastEventCount = 0;
+  const TITLE_COLLATOR = (typeof Intl !== "undefined" && typeof Intl.Collator === "function") ? new Intl.Collator() : null;
+
   function pad2(n) {
     return String(n).padStart(2, "0");
   }
@@ -401,7 +406,6 @@
         keepFocusOpen: true,
         action: function () {
           if (typeof hooks.onOpenFocus === "function") hooks.onOpenFocus();
-          else if (Cal.focus && typeof Cal.focus.open === "function") Cal.focus.open();
         }
       },
       {
@@ -570,8 +574,73 @@
     }
   }
 
+  function getNormEntry(ev) {
+    const id = ev.id;
+    const title = ev.title || "";
+    const desc = ev.description || "";
+    const updatedAt = ev.updatedAt;
+    if (id) {
+      const hit = normCache.get(id);
+      if (hit && hit.updatedAt === updatedAt && hit.title === title && hit.desc === desc) {
+        return hit;
+      }
+    }
+    const entry = {
+      updatedAt: updatedAt,
+      title: title,
+      desc: desc,
+      titleRaw: title.toLowerCase(),
+      descRaw: desc.toLowerCase(),
+      titleNorm: normalizeQuery(title),
+      descNorm: normalizeQuery(desc)
+    };
+    if (id && (normCache.size < NORM_CACHE_MAX || normCache.has(id))) {
+      normCache.set(id, entry);
+    }
+    return entry;
+  }
+
+  function pruneNormCache(masters) {
+    if (normCache.size === 0) return;
+    if (!masters || masters.length === 0) {
+      normCache.clear();
+      return;
+    }
+    const needPrune = normCache.size > NORM_CACHE_MAX || (masters.length < lastEventCount && normCache.size > masters.length);
+    if (!needPrune) return;
+    const liveIds = new Set();
+    for (let i = 0; i < masters.length; i++) {
+      const ev = masters[i];
+      if (ev && ev.id) liveIds.add(ev.id);
+    }
+    normCache.forEach(function (_val, key) {
+      if (!liveIds.has(key)) normCache.delete(key);
+    });
+    if (normCache.size > NORM_CACHE_MAX) {
+      const excess = normCache.size - NORM_CACHE_MAX;
+      let removed = 0;
+      const iter = normCache.keys();
+      while (removed < excess) {
+        const next = iter.next();
+        if (next.done) break;
+        normCache.delete(next.value);
+        removed++;
+      }
+    }
+  }
+
+  function compareExpandedEvents(a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.start !== b.start) return a.start < b.start ? -1 : 1;
+    if (a.end !== b.end) return a.end < b.end ? -1 : 1;
+    if (a.title === b.title) return 0;
+    return TITLE_COLLATOR ? TITLE_COLLATOR.compare(a.title, b.title) : (a.title < b.title ? -1 : 1);
+  }
+
   function searchEvents(rawQuery) {
-    if (!Cal.store || typeof Cal.store.eventsInRange !== "function") return [];
+    if (!Cal.store) return [];
+    const canPreFilter = typeof Cal.store.allEvents === "function" && typeof Cal.store.expandEventInRange === "function";
+    if (!canPreFilter && typeof Cal.store.eventsInRange !== "function") return [];
     const qLower = rawQuery.trim().toLowerCase();
     const qNorm = normalizeQuery(rawQuery);
     if (!qNorm) return [];
@@ -579,7 +648,59 @@
     const now = new Date();
     const startISO = toISO(addDays(now, -90));
     const endISO = toISO(addDays(now, 365));
-    const expanded = Cal.store.eventsInRange(startISO, endISO) || [];
+
+    let expanded;
+    if (canPreFilter) {
+      const masters = Cal.store.allEvents() || [];
+      pruneNormCache(masters);
+      lastEventCount = masters.length;
+
+      const matched = [];
+      for (let i = 0; i < masters.length; i++) {
+        const ev = masters[i];
+        if (!ev) continue;
+        if (!ev.recurrence) {
+          if (ev.endDate && ev.endDate > ev.date) {
+            if (ev.endDate < startISO || ev.date > endISO) continue;
+          } else if (ev.date < startISO || ev.date > endISO) {
+            continue;
+          }
+        } else if (ev.date > endISO) {
+          continue;
+        }
+        const entry = getNormEntry(ev);
+        const matchRaw = entry.titleRaw.indexOf(qLower) !== -1 || entry.descRaw.indexOf(qLower) !== -1;
+        const matchNorm = !matchRaw && (entry.titleNorm.indexOf(qNorm) !== -1 || entry.descNorm.indexOf(qNorm) !== -1);
+        if (!matchRaw && !matchNorm) continue;
+        matched.push(ev);
+      }
+
+      if (matched.length === 0) return [];
+
+      expanded = [];
+      for (let i = 0; i < matched.length; i++) {
+        const ev = matched[i];
+        if (!ev.recurrence && !(ev.endDate && ev.endDate > ev.date)) {
+          expanded.push(ev);
+        } else {
+          const occs = Cal.store.expandEventInRange(ev, startISO, endISO) || [];
+          for (let j = 0; j < occs.length; j++) expanded.push(occs[j]);
+        }
+      }
+      expanded.sort(compareExpandedEvents);
+    } else {
+      const all = Cal.store.eventsInRange(startISO, endISO) || [];
+      expanded = [];
+      for (let i = 0; i < all.length; i++) {
+        const ev = all[i];
+        if (!ev) continue;
+        const entry = getNormEntry(ev);
+        const matchRaw = entry.titleRaw.indexOf(qLower) !== -1 || entry.descRaw.indexOf(qLower) !== -1;
+        const matchNorm = !matchRaw && (entry.titleNorm.indexOf(qNorm) !== -1 || entry.descNorm.indexOf(qNorm) !== -1);
+        if (matchRaw || matchNorm) expanded.push(ev);
+      }
+    }
+
     const catMap = getCategoryMap();
     const seen = {};
     const out = [];
@@ -588,10 +709,6 @@
       const ev = expanded[i];
       if (!ev) continue;
       const title = ev.title || "";
-      const desc = ev.description || "";
-      const matchRaw = title.toLowerCase().indexOf(qLower) !== -1 || desc.toLowerCase().indexOf(qLower) !== -1;
-      const matchNorm = normalizeQuery(title).indexOf(qNorm) !== -1 || normalizeQuery(desc).indexOf(qNorm) !== -1;
-      if (!matchRaw && !matchNorm) continue;
 
       const key = (ev.masterId || ev.id) + "|" + ev.date;
       if (seen[key]) continue;
@@ -615,8 +732,8 @@
           if (targetDate && typeof hooks.onNavigate === "function") {
             hooks.onNavigate(targetDate);
           }
-          if (Cal.modal && typeof Cal.modal.openView === "function") {
-            Cal.modal.openView(ev.masterId || ev.id, ev.date);
+          if (typeof hooks.onOpenEvent === "function") {
+            hooks.onOpenEvent(ev.masterId || ev.id, ev.date);
           }
         }
       });
@@ -695,9 +812,7 @@
         action: function () {
           if (isReadOnly()) return;
           if (typeof hooks.onNewEvent === "function") {
-            hooks.onNewEvent({ title: trimmed, date: activeYearISO });
-          } else if (Cal.modal && typeof Cal.modal.openNew === "function") {
-            Cal.modal.openNew({ title: trimmed, date: activeYearISO, start: "09:00", end: "10:00" });
+            hooks.onNewEvent({ title: trimmed, date: activeYearISO, start: "09:00", end: "10:00" });
           }
         }
       });
@@ -747,8 +862,19 @@
   function executeItem(item) {
     if (!item || typeof item.action !== "function") return;
     close(); // nhả bẫy và trả focus trước: lệnh mở modal sẽ ghi nhớ đúng nút gốc
-    if (!item.keepFocusOpen && Cal.focus && typeof Cal.focus.isOpen === "function" && Cal.focus.isOpen()) {
-      if (typeof Cal.focus.close === "function") Cal.focus.close();
+    if (!item.keepFocusOpen) {
+      if (hooks && typeof hooks.onCloseFocus === "function") {
+        hooks.onCloseFocus();
+      } else if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+        const focusOverlay = document.getElementById("focus-overlay");
+        if (focusOverlay && focusOverlay.parentNode && (!focusOverlay.classList || !focusOverlay.classList.contains("hidden"))) {
+          const closeBtn = typeof focusOverlay.querySelector === "function" ? focusOverlay.querySelector("#focus-close-btn") : document.getElementById("focus-close-btn");
+          if (closeBtn) {
+            if (typeof closeBtn.click === "function") closeBtn.click();
+            else if (typeof closeBtn.dispatchEvent === "function") closeBtn.dispatchEvent({ type: "click" });
+          }
+        }
+      }
     }
     item.action();
   }
