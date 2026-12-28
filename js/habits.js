@@ -197,7 +197,226 @@
     }
   }
 
-  function buildHabitAddForm(hooks) {
+  function hasClass(el, cls) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === "function" && el.classList.contains(cls)) return true;
+    return typeof el.className === "string" && (" " + el.className + " ").indexOf(" " + cls + " ") !== -1;
+  }
+
+  function shouldSelfRender(hooks) {
+    return !(hooks && hooks.deferRender);
+  }
+
+  function captureSelection(el) {
+    if (!el || typeof el.selectionStart !== "number") return null;
+    return {
+      start: el.selectionStart,
+      end: typeof el.selectionEnd === "number" ? el.selectionEnd : el.selectionStart
+    };
+  }
+
+  function restoreFocus(el, sel) {
+    if (!el || typeof el.focus !== "function") return;
+    el.focus();
+    if (sel && typeof el.setSelectionRange === "function") {
+      try { el.setSelectionRange(sel.start, sel.end); } catch (e) {}
+    }
+  }
+
+  function findItemByData(container, itemCls, dataKey, id) {
+    if (!container || !id) return null;
+    const items = container.querySelectorAll(itemCls);
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].dataset && items[i].dataset[dataKey] === id) return items[i];
+    }
+    return null;
+  }
+
+  function captureHabitDraftAndFocus(habitsEl) {
+    const out = { addDraft: null, editDraft: null, focus: null };
+    if (!habitsEl) return out;
+    if (addHabitOpen) {
+      const addForm = habitsEl.querySelector("#habit-add-form");
+      if (addForm) {
+        const titleEl = addForm.querySelector("#habit-add-title");
+        const colorEl = addForm.querySelector(".inline-color-input");
+        out.addDraft = {
+          title: titleEl ? titleEl.value : "",
+          color: colorEl ? colorEl.value : "#5fe3a1"
+        };
+      }
+    }
+    if (editingHabitId) {
+      const editForm = habitsEl.querySelector(".habit-edit-form");
+      if (editForm) {
+        const titleEl = editForm.querySelector("input[type='text']");
+        const colorEl = editForm.querySelector(".inline-color-input");
+        out.editDraft = {
+          title: titleEl ? titleEl.value : null,
+          color: colorEl ? colorEl.value : null
+        };
+      }
+    }
+    if (typeof document !== "undefined" && document.activeElement && habitsEl.contains(document.activeElement)) {
+      const active = document.activeElement;
+      const sel = captureSelection(active);
+      if (active.id === "habit-add-title") {
+        out.focus = { kind: "id", id: "habit-add-title", sel: sel };
+      } else if (active.closest && active.closest("#habit-add-form")) {
+        if (hasClass(active, "inline-color-input")) {
+          out.focus = { kind: "addColor" };
+        } else if (hasClass(active, "inline-color-swatch")) {
+          out.focus = { kind: "addSwatch", color: active.dataset && active.dataset.color };
+        }
+      } else if (active.closest && active.closest(".habit-edit-form")) {
+        if (active.type === "text") out.focus = { kind: "editTitle", sel: sel };
+        else if (hasClass(active, "inline-color-input")) out.focus = { kind: "editColor" };
+      } else if (active.closest) {
+        const item = active.closest(".habit-item");
+        if (item) {
+          const allItems = habitsEl.querySelectorAll(".habit-item");
+          let idx = -1;
+          for (let i = 0; i < allItems.length; i++) {
+            if (allItems[i] === item) { idx = i; break; }
+          }
+          let btnCls = ".habit-check-btn";
+          if (hasClass(active, "habit-edit-btn")) btnCls = ".habit-edit-btn";
+          else if (hasClass(active, "habit-del-btn")) btnCls = ".habit-del-btn";
+          out.focus = { kind: "habitBtn", habitId: item.dataset && item.dataset.habitId, btnCls: btnCls, index: idx };
+        }
+      }
+    }
+    return out;
+  }
+
+  function restoreHabitFocus(habitsEl, focus) {
+    if (!habitsEl || !focus) return;
+    if (focus.kind === "id") {
+      restoreFocus(habitsEl.querySelector("#" + focus.id), focus.sel);
+    } else if (focus.kind === "addColor") {
+      const f = habitsEl.querySelector("#habit-add-form");
+      if (f) restoreFocus(f.querySelector(".inline-color-input"), null);
+    } else if (focus.kind === "addSwatch") {
+      const f = habitsEl.querySelector("#habit-add-form");
+      if (f && focus.color) {
+        const swatches = f.querySelectorAll(".inline-color-swatch");
+        for (let i = 0; i < swatches.length; i++) {
+          if (swatches[i].dataset && swatches[i].dataset.color === focus.color) {
+            restoreFocus(swatches[i], null);
+            break;
+          }
+        }
+      }
+    } else if (focus.kind === "editTitle" || focus.kind === "editColor") {
+      const f = habitsEl.querySelector(".habit-edit-form");
+      if (f) {
+        const target = focus.kind === "editTitle" ? f.querySelector("input[type='text']") : f.querySelector(".inline-color-input");
+        restoreFocus(target, focus.sel);
+      }
+    } else if (focus.kind === "habitBtn") {
+      const item = findItemByData(habitsEl, ".habit-item", "habitId", focus.habitId);
+      if (item) {
+        restoreFocus(item.querySelector(focus.btnCls) || item.querySelector(".habit-check-btn"), null);
+        return;
+      }
+      const items = habitsEl.querySelectorAll(".habit-item");
+      if (items.length > 0) {
+        const fallback = items[Math.max(0, Math.min(focus.index, items.length - 1))];
+        restoreFocus(fallback.querySelector(".habit-check-btn"), null);
+      } else if (typeof document !== "undefined") {
+        restoreFocus(document.getElementById("btn-add-habit"), null);
+      }
+    }
+  }
+
+  function captureCountdownDraftAndFocus(countdownsEl) {
+    const out = { addDraft: null, editDraft: null, focus: null };
+    if (!countdownsEl) return out;
+    if (addCountdownOpen) {
+      const addForm = countdownsEl.querySelector("#countdown-add-form");
+      if (addForm) {
+        const titleEl = addForm.querySelector("#countdown-add-title");
+        const dateEl = addForm.querySelector("#countdown-add-date");
+        const colorEl = addForm.querySelector(".inline-color-input");
+        out.addDraft = {
+          title: titleEl ? titleEl.value : "",
+          targetDate: dateEl ? dateEl.value : "",
+          color: colorEl ? colorEl.value : "#8b7bff"
+        };
+      }
+    }
+    if (editingCountdownId) {
+      const editForm = countdownsEl.querySelector(".countdown-edit-form");
+      if (editForm) {
+        const titleEl = editForm.querySelector("input[type='text']");
+        const dateEl = editForm.querySelector("input[type='date']");
+        const colorEl = editForm.querySelector(".inline-color-input");
+        out.editDraft = {
+          title: titleEl ? titleEl.value : null,
+          targetDate: dateEl ? dateEl.value : null,
+          color: colorEl ? colorEl.value : null
+        };
+      }
+    }
+    if (typeof document !== "undefined" && document.activeElement && countdownsEl.contains(document.activeElement)) {
+      const active = document.activeElement;
+      const sel = captureSelection(active);
+      if (active.id === "countdown-add-title" || active.id === "countdown-add-date") {
+        out.focus = { kind: "id", id: active.id, sel: sel };
+      } else if (active.closest && active.closest("#countdown-add-form")) {
+        if (hasClass(active, "inline-color-input")) out.focus = { kind: "addColor" };
+      } else if (active.closest && active.closest(".countdown-edit-form")) {
+        if (active.type === "text") out.focus = { kind: "editTitle", sel: sel };
+        else if (active.type === "date") out.focus = { kind: "editDate" };
+        else if (hasClass(active, "inline-color-input")) out.focus = { kind: "editColor" };
+      } else if (active.closest) {
+        const card = active.closest(".countdown-card");
+        if (card) {
+          const allCards = countdownsEl.querySelectorAll(".countdown-card");
+          let idx = -1;
+          for (let i = 0; i < allCards.length; i++) {
+            if (allCards[i] === card) { idx = i; break; }
+          }
+          const btnCls = hasClass(active, "countdown-del-btn") ? ".countdown-del-btn" : ".countdown-edit-btn";
+          out.focus = { kind: "cdBtn", countdownId: card.dataset && card.dataset.countdownId, btnCls: btnCls, index: idx };
+        }
+      }
+    }
+    return out;
+  }
+
+  function restoreCountdownFocus(countdownsEl, focus) {
+    if (!countdownsEl || !focus) return;
+    if (focus.kind === "id") {
+      restoreFocus(countdownsEl.querySelector("#" + focus.id), focus.sel);
+    } else if (focus.kind === "addColor") {
+      const f = countdownsEl.querySelector("#countdown-add-form");
+      if (f) restoreFocus(f.querySelector(".inline-color-input"), null);
+    } else if (focus.kind === "editTitle" || focus.kind === "editDate" || focus.kind === "editColor") {
+      const f = countdownsEl.querySelector(".countdown-edit-form");
+      if (f) {
+        const target = focus.kind === "editTitle"
+          ? f.querySelector("input[type='text']")
+          : (focus.kind === "editDate" ? f.querySelector("input[type='date']") : f.querySelector(".inline-color-input"));
+        restoreFocus(target, focus.sel);
+      }
+    } else if (focus.kind === "cdBtn") {
+      const card = findItemByData(countdownsEl, ".countdown-card", "countdownId", focus.countdownId);
+      if (card) {
+        restoreFocus(card.querySelector(focus.btnCls) || card.querySelector(".countdown-edit-btn"), null);
+        return;
+      }
+      const cards = countdownsEl.querySelectorAll(".countdown-card");
+      if (cards.length > 0) {
+        const fallback = cards[Math.max(0, Math.min(focus.index, cards.length - 1))];
+        restoreFocus(fallback.querySelector(".countdown-edit-btn"), null);
+      } else if (typeof document !== "undefined") {
+        restoreFocus(document.getElementById("btn-add-countdown"), null);
+      }
+    }
+  }
+
+  function buildHabitAddForm(hooks, draft) {
     const form = document.createElement("form");
     form.id = "habit-add-form";
     form.className = "inline-add-form";
@@ -209,9 +428,10 @@
     titleInput.required = true;
     titleInput.placeholder = "Tên thói quen mới…";
     titleInput.setAttribute("aria-label", "Tên thói quen mới");
+    if (draft && typeof draft.title === "string") titleInput.value = draft.title;
     form.appendChild(titleInput);
 
-    const picker = createColorPicker("#5fe3a1", "Màu thói quen");
+    const picker = createColorPicker((draft && draft.color) || "#5fe3a1", "Màu thói quen");
     form.appendChild(picker.el);
 
     const actions = document.createElement("div");
@@ -259,13 +479,13 @@
       }
       addHabitOpen = false;
       if (hooks && typeof hooks.onHabitChange === "function") hooks.onHabitChange(false, created);
-      render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
     });
 
     return form;
   }
 
-  function buildCountdownAddForm(hooks) {
+  function buildCountdownAddForm(hooks, draft) {
     const form = document.createElement("form");
     form.id = "countdown-add-form";
     form.className = "inline-add-form";
@@ -277,17 +497,18 @@
     titleInput.required = true;
     titleInput.placeholder = "Tên sự kiện đếm ngược…";
     titleInput.setAttribute("aria-label", "Tên sự kiện đếm ngược");
+    if (draft && typeof draft.title === "string") titleInput.value = draft.title;
     form.appendChild(titleInput);
 
     const dateInput = document.createElement("input");
     dateInput.id = "countdown-add-date";
     dateInput.type = "date";
     dateInput.required = true;
-    dateInput.value = Cal.date.toISODate(Cal.date.addDays(new Date(), 7));
+    dateInput.value = (draft && draft.targetDate) ? draft.targetDate : Cal.date.toISODate(Cal.date.addDays(new Date(), 7));
     dateInput.setAttribute("aria-label", "Ngày mục tiêu");
     form.appendChild(dateInput);
 
-    const picker = createColorPicker("#8b7bff", "Màu đếm ngược");
+    const picker = createColorPicker((draft && draft.color) || "#8b7bff", "Màu đếm ngược");
     form.appendChild(picker.el);
 
     const actions = document.createElement("div");
@@ -336,7 +557,7 @@
         return;
       }
       addCountdownOpen = false;
-      render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
     });
 
     return form;
@@ -344,6 +565,7 @@
 
   function renderHabits(habitsEl, hooks) {
     if (!habitsEl) return;
+    const preserved = captureHabitDraftAndFocus(habitsEl);
     clearEl(habitsEl);
     const ro = isReadOnly();
     if (ro) {
@@ -352,7 +574,7 @@
     }
 
     if (addHabitOpen && !ro) {
-      habitsEl.appendChild(buildHabitAddForm(hooks));
+      habitsEl.appendChild(buildHabitAddForm(hooks, preserved.addDraft));
     }
 
     const habits = Cal.store && typeof Cal.store.getHabits === "function" ? Cal.store.getHabits() : [];
@@ -365,6 +587,7 @@
       empty.className = "sidebar-empty";
       empty.textContent = "Chưa có thói quen nào";
       habitsEl.appendChild(empty);
+      restoreHabitFocus(habitsEl, preserved.focus);
       return;
     }
 
@@ -399,7 +622,7 @@
         if (hooks && typeof hooks.onHabitChange === "function") {
           hooks.onHabitChange(nextChecked, h);
         }
-        render(lastHabitsContainer, lastCountdownsContainer, hooks);
+        if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
       });
 
       const dot = document.createElement("span");
@@ -452,7 +675,7 @@
           if (hooks && typeof hooks.onHabitChange === "function") {
             hooks.onHabitChange(false, h);
           }
-          render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
         }
       });
 
@@ -474,11 +697,11 @@
         editInput.type = "text";
         editInput.maxLength = 60;
         editInput.required = true;
-        editInput.value = h.title;
+        editInput.value = (preserved.editDraft && preserved.editDraft.title !== null) ? preserved.editDraft.title : h.title;
         editInput.setAttribute("aria-label", "Sửa tên thói quen");
         editForm.appendChild(editInput);
 
-        const picker = createColorPicker(h.color, "Sửa màu thói quen");
+        const picker = createColorPicker((preserved.editDraft && preserved.editDraft.color) || h.color, "Sửa màu thói quen");
         editForm.appendChild(picker.el);
 
         const editActions = document.createElement("div");
@@ -525,7 +748,7 @@
           }
           editingHabitId = null;
           if (hooks && typeof hooks.onHabitChange === "function") hooks.onHabitChange(checked, updated);
-          render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
         });
 
         item.appendChild(editForm);
@@ -533,10 +756,13 @@
 
       habitsEl.appendChild(item);
     });
+
+    restoreHabitFocus(habitsEl, preserved.focus);
   }
 
   function renderCountdowns(countdownsEl, hooks) {
     if (!countdownsEl) return;
+    const preserved = captureCountdownDraftAndFocus(countdownsEl);
     clearEl(countdownsEl);
     const ro = isReadOnly();
     if (ro) {
@@ -545,7 +771,7 @@
     }
 
     if (addCountdownOpen && !ro) {
-      countdownsEl.appendChild(buildCountdownAddForm(hooks));
+      countdownsEl.appendChild(buildCountdownAddForm(hooks, preserved.addDraft));
     }
 
     const countdowns = Cal.store && typeof Cal.store.getCountdowns === "function" ? Cal.store.getCountdowns() : [];
@@ -556,6 +782,7 @@
       empty.className = "sidebar-empty";
       empty.textContent = "Chưa có mốc đếm ngược";
       countdownsEl.appendChild(empty);
+      restoreCountdownFocus(countdownsEl, preserved.focus);
       return;
     }
 
@@ -630,7 +857,7 @@
         if (isReadOnly()) return;
         if (Cal.store.deleteCountdown(c.id)) {
           if (editingCountdownId === c.id) editingCountdownId = null;
-          render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
         }
       });
 
@@ -650,18 +877,18 @@
         editTitle.type = "text";
         editTitle.maxLength = 60;
         editTitle.required = true;
-        editTitle.value = c.title;
+        editTitle.value = (preserved.editDraft && preserved.editDraft.title !== null) ? preserved.editDraft.title : c.title;
         editTitle.setAttribute("aria-label", "Sửa tên đếm ngược");
         editForm.appendChild(editTitle);
 
         const editDate = document.createElement("input");
         editDate.type = "date";
         editDate.required = true;
-        editDate.value = c.targetDate;
+        editDate.value = (preserved.editDraft && preserved.editDraft.targetDate !== null) ? preserved.editDraft.targetDate : c.targetDate;
         editDate.setAttribute("aria-label", "Sửa ngày mục tiêu");
         editForm.appendChild(editDate);
 
-        const picker = createColorPicker(c.color, "Sửa màu đếm ngược");
+        const picker = createColorPicker((preserved.editDraft && preserved.editDraft.color) || c.color, "Sửa màu đếm ngược");
         editForm.appendChild(picker.el);
 
         const editActions = document.createElement("div");
@@ -713,7 +940,7 @@
             return;
           }
           editingCountdownId = null;
-          render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
         });
 
         card.appendChild(editForm);
@@ -721,6 +948,8 @@
 
       countdownsEl.appendChild(card);
     });
+
+    restoreCountdownFocus(countdownsEl, preserved.focus);
   }
 
   function render(habitsContainer, countdownsContainer, hooks) {

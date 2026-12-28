@@ -6,6 +6,56 @@
   let activeDragPayload = null;
   let selectedDuration = 60;
   let lastContainer = null;
+  let lastCatSelectEl = null;
+  let lastCatSelectSig = null;
+
+  function hasClass(el, cls) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === "function" && el.classList.contains(cls)) return true;
+    return typeof el.className === "string" && (" " + el.className + " ").indexOf(" " + cls + " ") !== -1;
+  }
+
+  function shouldSelfRender() {
+    return !(moduleHooks && moduleHooks.deferRender);
+  }
+
+  function captureTaskFocus(el) {
+    if (!el || typeof document === "undefined" || !document.activeElement || !el.contains(document.activeElement)) {
+      return null;
+    }
+    const active = document.activeElement;
+    const item = active.closest ? active.closest(".task-item") : null;
+    if (!item) return null;
+    const allItems = el.querySelectorAll(".task-item");
+    let idx = -1;
+    for (let i = 0; i < allItems.length; i++) {
+      if (allItems[i] === item) { idx = i; break; }
+    }
+    let btnCls = ".task-check-btn";
+    if (hasClass(active, "task-schedule-btn")) btnCls = ".task-schedule-btn";
+    else if (hasClass(active, "task-del-btn")) btnCls = ".task-del-btn";
+    return { taskId: item.dataset && item.dataset.taskId, btnCls: btnCls, index: idx };
+  }
+
+  function restoreTaskFocus(el, focus) {
+    if (!el || !focus) return;
+    const items = el.querySelectorAll(".task-item");
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].dataset && items[i].dataset.taskId === focus.taskId) {
+        const btn = items[i].querySelector(focus.btnCls) || items[i].querySelector(".task-check-btn");
+        if (btn && typeof btn.focus === "function") btn.focus();
+        return;
+      }
+    }
+    if (items.length > 0) {
+      const fallback = items[Math.max(0, Math.min(focus.index, items.length - 1))];
+      const btn = fallback.querySelector(".task-check-btn");
+      if (btn && typeof btn.focus === "function") btn.focus();
+    } else if (typeof document !== "undefined") {
+      const inp = document.getElementById("task-quick-input");
+      if (inp && typeof inp.focus === "function") inp.focus();
+    }
+  }
 
   function clearEl(el) {
     if (!el) return;
@@ -66,6 +116,15 @@
     const sel = document.getElementById("task-category-select");
     if (!sel) return;
     const cats = Cal.store && typeof Cal.store.getCategories === "function" ? Cal.store.getCategories() : [];
+    const sig = cats.map(function (c) { return c.id + "\u0000" + c.name; }).join("\u0001");
+    if (sel === lastCatSelectEl && sig === lastCatSelectSig && sel.children && sel.children.length === cats.length) {
+      if (!cats.some(function (c) { return c.id === sel.value; }) && cats.some(function (c) { return c.id === "personal"; })) {
+        sel.value = "personal";
+      }
+      return;
+    }
+    lastCatSelectEl = sel;
+    lastCatSelectSig = sig;
     const prevVal = sel.value;
     clearEl(sel);
     cats.forEach(function (c) {
@@ -114,7 +173,7 @@
       showToast(reason === "quota" ? "Bộ nhớ trình duyệt đã đầy" : "Không thể thêm công việc", "error");
       return null;
     }
-    render(lastContainer);
+    if (shouldSelfRender()) render(lastContainer);
     return created;
   }
 
@@ -189,6 +248,7 @@
     bindQuickForm();
     if (!el) return;
 
+    const focusState = captureTaskFocus(el);
     clearEl(el);
     const ro = isReadOnly();
     const tasks = Cal.store && typeof Cal.store.getTasks === "function" ? Cal.store.getTasks() : [];
@@ -205,6 +265,7 @@
       empty.className = "sidebar-empty";
       empty.textContent = "Chưa có việc cần làm";
       el.appendChild(empty);
+      restoreTaskFocus(el, focusState);
       return;
     }
 
@@ -234,7 +295,7 @@
         const updated = Cal.store.toggleTaskCompleted(t.id);
         if (!updated) return;
         playSfx("check");
-        render(lastContainer);
+        if (shouldSelfRender()) render(lastContainer);
       });
 
       const body = document.createElement("div");
@@ -300,7 +361,7 @@
         e.stopPropagation();
         if (isReadOnly()) return;
         if (Cal.store.deleteTask(t.id)) {
-          render(lastContainer);
+          if (shouldSelfRender()) render(lastContainer);
         }
       });
 
@@ -340,6 +401,8 @@
 
       el.appendChild(item);
     });
+
+    restoreTaskFocus(el, focusState);
   }
 
   function init(hooks) {
