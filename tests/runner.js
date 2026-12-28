@@ -19,7 +19,7 @@ const TZ_OFFSETS = {
 // Chi phí đo được (ms) của các test nặng: dùng để chia đều, không ảnh hưởng việc test nào được chạy.
 const HEAVY = [
   ["PixelWorld: every scene × 4 seasons", 21600],
-  ["PixelWorld: 5 scenes registry", 5800],
+  ["PixelWorld: 6 scenes registry", 5800],
   ["PixelWorld: every scene reacts to habits", 5700],
   ["recurrence S2: thuật toán mới trùng với brute force", 2900],
   ["PixelWorld: seasons, day phases", 2000],

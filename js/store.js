@@ -82,7 +82,7 @@
   function backupRaw(raw) { const b = takeBackup(raw); return b ? b.key : null; }
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
-  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "custom"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "teahouse", "custom"];
   function genId(prefix) {
     if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
     return (prefix || "id") + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);

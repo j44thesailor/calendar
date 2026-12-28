@@ -502,6 +502,16 @@
         keepFocusOpen: true,
         action: function () { setScene("temple"); }
       },
+      {
+        id: "scene-teahouse",
+        group: "Khung cảnh Pixel Sanctuary",
+        icon: "flame",
+        label: "Nền: Nhà trà bên sông",
+        hint: "",
+        keywords: "nen canh nha tra ben song cau go den long kawadoko teahouse river japan scene wallpaper",
+        keepFocusOpen: true,
+        action: function () { setScene("teahouse"); }
+      },
 
       // Seasons
       {
@@ -585,14 +595,20 @@
         return hit;
       }
     }
+    const titleRaw = title.toLowerCase();
+    const descRaw = desc.toLowerCase();
+    const titleNorm = normalizeQuery(title);
+    const descNorm = normalizeQuery(desc);
     const entry = {
       updatedAt: updatedAt,
       title: title,
       desc: desc,
-      titleRaw: title.toLowerCase(),
-      descRaw: desc.toLowerCase(),
-      titleNorm: normalizeQuery(title),
-      descNorm: normalizeQuery(desc)
+      titleRaw: titleRaw,
+      descRaw: descRaw,
+      titleNorm: titleNorm,
+      descNorm: descNorm,
+      hayRaw: descRaw ? (titleRaw + "\n" + descRaw) : titleRaw,
+      hayNorm: descNorm ? (titleNorm + "\n" + descNorm) : titleNorm
     };
     if (id && (normCache.size < NORM_CACHE_MAX || normCache.has(id))) {
       normCache.set(id, entry);
@@ -637,6 +653,42 @@
     return TITLE_COLLATOR ? TITLE_COLLATOR.compare(a.title, b.title) : (a.title < b.title ? -1 : 1);
   }
 
+  let cachedSearchIndex = null;
+
+  function getSearchIndex(startISO, endISO) {
+    const rev = (Cal.store && typeof Cal.store.getSyncRevision === "function") ? Cal.store.getSyncRevision() : null;
+    if (
+      rev !== null &&
+      cachedSearchIndex &&
+      cachedSearchIndex.rev === rev &&
+      cachedSearchIndex.startISO === startISO &&
+      cachedSearchIndex.endISO === endISO
+    ) {
+      return cachedSearchIndex.items;
+    }
+    const masters = Cal.store.allEvents() || [];
+    pruneNormCache(masters);
+    lastEventCount = masters.length;
+    const items = [];
+    for (let i = 0; i < masters.length; i++) {
+      const ev = masters[i];
+      if (!ev) continue;
+      if (!ev.recurrence) {
+        if (ev.endDate && ev.endDate > ev.date) {
+          if (ev.endDate < startISO || ev.date > endISO) continue;
+        } else if (ev.date < startISO || ev.date > endISO) {
+          continue;
+        }
+      } else if (ev.date > endISO) {
+        continue;
+      }
+      const entry = getNormEntry(ev);
+      items.push({ ev: ev, hayRaw: entry.hayRaw, hayNorm: entry.hayNorm });
+    }
+    cachedSearchIndex = rev !== null ? { rev: rev, startISO: startISO, endISO: endISO, items: items } : null;
+    return items;
+  }
+
   function searchEvents(rawQuery) {
     if (!Cal.store) return [];
     const canPreFilter = typeof Cal.store.allEvents === "function" && typeof Cal.store.expandEventInRange === "function";
@@ -651,28 +703,14 @@
 
     let expanded;
     if (canPreFilter) {
-      const masters = Cal.store.allEvents() || [];
-      pruneNormCache(masters);
-      lastEventCount = masters.length;
-
+      const items = getSearchIndex(startISO, endISO);
+      const sameQuery = qLower === qNorm;
       const matched = [];
-      for (let i = 0; i < masters.length; i++) {
-        const ev = masters[i];
-        if (!ev) continue;
-        if (!ev.recurrence) {
-          if (ev.endDate && ev.endDate > ev.date) {
-            if (ev.endDate < startISO || ev.date > endISO) continue;
-          } else if (ev.date < startISO || ev.date > endISO) {
-            continue;
-          }
-        } else if (ev.date > endISO) {
-          continue;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.hayNorm.indexOf(qNorm) !== -1 || (!sameQuery && it.hayRaw.indexOf(qLower) !== -1)) {
+          matched.push(it.ev);
         }
-        const entry = getNormEntry(ev);
-        const matchRaw = entry.titleRaw.indexOf(qLower) !== -1 || entry.descRaw.indexOf(qLower) !== -1;
-        const matchNorm = !matchRaw && (entry.titleNorm.indexOf(qNorm) !== -1 || entry.descNorm.indexOf(qNorm) !== -1);
-        if (!matchRaw && !matchNorm) continue;
-        matched.push(ev);
       }
 
       if (matched.length === 0) return [];

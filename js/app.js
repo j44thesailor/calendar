@@ -5,7 +5,7 @@
   const VALID_VIEWS = ["month", "week", "day", "agenda", "analytics"];
   const VALID_SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
   const VALID_TIMES = ["auto", "dawn", "day", "dusk", "night"];
-  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "custom"];
+  const VALID_PIXEL_SCENES = ["lakeside", "lighthouse", "rain", "island", "temple", "teahouse", "custom"];
   const SEASON_LABELS = {
     spring: "Xuân",
     summer: "Hạ",
@@ -18,6 +18,7 @@
     rain: "Trạm mưa",
     island: "Đảo nổi",
     temple: "Chùa Nhật",
+    teahouse: "Nhà trà",
     custom: "Nền riêng"
   };
   const SCENE_FULL_LABELS = {
@@ -26,6 +27,7 @@
     rain: "Trạm chờ mưa",
     island: "Đảo nổi thiên văn",
     temple: "Chùa Nhật 4 mùa",
+    teahouse: "Nhà trà bên sông",
     custom: "Nền tùy chỉnh"
   };
 

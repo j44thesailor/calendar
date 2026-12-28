@@ -4455,10 +4455,10 @@ test("PixelWorld: seasons, day phases, threshold & ice helpers, multi-instance &
   rmScene.destroy();
 });
 
-test("PixelWorld: 5 scenes registry, real pixel-buffer rendering for all 5 scenes (light & dark), pixelScene local persistence & cmdk hook", function () {
+test("PixelWorld: 6 scenes registry, real pixel-buffer rendering for all 6 scenes (light & dark), pixelScene local persistence & cmdk hook", function () {
   const { Cal, document } = fresh(EMPTY);
-  assertEqual(Cal.pixelWorld.VALID_SCENES.join(","), "lakeside,lighthouse,rain,island,temple", "5 valid scenes exported");
-  assertEqual(Cal.pixelWorld.SCENES.length, 5, "5 scene metadata entries");
+  assertEqual(Cal.pixelWorld.VALID_SCENES.join(","), "lakeside,lighthouse,rain,island,temple,teahouse", "6 valid scenes exported");
+  assertEqual(Cal.pixelWorld.SCENES.length, 6, "6 scene metadata entries");
   assertEqual(Cal.pixelWorld.normalizeSceneId("rain"), "rain");
   assertEqual(Cal.pixelWorld.normalizeSceneId("unknown-scene"), "lakeside", "invalid scene normalizes to lakeside");
 
@@ -4493,7 +4493,7 @@ test("PixelWorld: 5 scenes registry, real pixel-buffer rendering for all 5 scene
 
   const ctl = Cal.pixelWorld.mount(mockCanvas, { scene: "lakeside", month: 4, seasonMode: "spring", theme: "dark" });
   assertEqual(ctl.getState().scene, "lakeside", "mounted default scene");
-  ["lakeside", "lighthouse", "rain", "island", "temple"].forEach(function (sc) {
+  ["lakeside", "lighthouse", "rain", "island", "temple", "teahouse"].forEach(function (sc) {
     ["light", "dark"].forEach(function (th) {
       const prevPuts = putCount;
       ctl.setState({ scene: sc, theme: th, timeMode: "auto", focusActive: th === "dark" });
@@ -4666,6 +4666,34 @@ test("PixelWorld temple: wired into store, Peek bar, app labels & cmdk; engine s
   const engine = fs.readFileSync(nodePath.join(root, "js", "pixel-world.js"), "utf8");
   assert(!/Math\.random\s*\(/.test(engine), "engine is deterministic (no Math.random)");
   assert(!/getContext\(\s*["']webgl/.test(engine), "engine stays Canvas 2D");
+});
+
+test("PixelWorld teahouse: wired into store, Peek bar, cmdk, 4 seasons & Focus/habits", function () {
+  const { Cal, document } = fresh(EMPTY);
+  Cal.store.setSettings({ pixelScene: "teahouse" });
+  Cal.store.reload();
+  assertEqual(Cal.store.getSettings().pixelScene, "teahouse", "teahouse persists across reload");
+  let picked = null;
+  Cal.cmdk.init({ onSetScene: function (id) { picked = id; } });
+  Cal.cmdk.open();
+  const input = document.getElementById("cmdk-input");
+  input.value = "nha tra";
+  input.dispatchEvent({ type: "input" });
+  const opt = document.getElementById("cmdk-list").querySelector(".cmdk-item");
+  assert(opt, "teahouse command matched in cmdk");
+  opt.dispatchEvent({ type: "click" });
+  assertEqual(picked, "teahouse", "cmdk invoked onSetScene('teahouse')");
+
+  const ctx = fresh(EMPTY, { reducedMotion: true });
+  ["light", "dark"].forEach(function (th) {
+    const p = mountPixelProbe(ctx, { scene: "teahouse", theme: th, timeMode: th === "dark" ? "night" : "day", habitDoneCount: 0 });
+    const base = p.frame();
+    p.ctl.setState({ habitDoneCount: 6 });
+    assert(countPixelDiff(base, p.frame(), 0, 0, 479, 269) > 100, "teahouse habits light lanterns / bloom flowers (" + th + ")");
+    p.ctl.setState({ habitDoneCount: 0, focusActive: true });
+    assert(countPixelDiff(base, p.frame(), 0, 0, 479, 269) > 500, "teahouse focus warms andon & scene (" + th + ")");
+    p.ctl.destroy();
+  });
 });
 
 test("Audio Music: CC0 presets, parseYouTubeId, YouTube/local file/volume controls & bundled audio files exist", function () {
