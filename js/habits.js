@@ -670,12 +670,29 @@
       appendIcon(delBtn, "trash", "×", { size: 12 });
       delBtn.addEventListener("click", function () {
         if (isReadOnly()) return;
+        const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
         if (Cal.store.deleteHabit(h.id)) {
           if (editingHabitId === h.id) editingHabitId = null;
           if (hooks && typeof hooks.onHabitChange === "function") {
             hooks.onHabitChange(false, h);
           }
           if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (Cal.toast && typeof Cal.toast.show === "function") {
+            Cal.toast.show("Đã xóa thói quen \"" + h.title + "\"", {
+              type: "info",
+              timeout: 10000,
+              actionLabel: undo ? "Hoàn tác" : undefined,
+              onAction: undo ? function () {
+                if (undo()) {
+                  if (hooks && typeof hooks.onHabitChange === "function") {
+                    hooks.onHabitChange(false, h);
+                  }
+                  if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+                  Cal.toast.show("Đã hoàn tác xóa thói quen", { type: "success" });
+                }
+              } : undefined
+            });
+          }
         }
       });
 
@@ -855,9 +872,23 @@
       appendIcon(delBtn, "trash", "×", { size: 12 });
       delBtn.addEventListener("click", function () {
         if (isReadOnly()) return;
+        const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
         if (Cal.store.deleteCountdown(c.id)) {
           if (editingCountdownId === c.id) editingCountdownId = null;
           if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          if (Cal.toast && typeof Cal.toast.show === "function") {
+            Cal.toast.show("Đã xóa đếm ngược \"" + c.title + "\"", {
+              type: "info",
+              timeout: 10000,
+              actionLabel: undo ? "Hoàn tác" : undefined,
+              onAction: undo ? function () {
+                if (undo()) {
+                  if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+                  Cal.toast.show("Đã hoàn tác xóa đếm ngược", { type: "success" });
+                }
+              } : undefined
+            });
+          }
         }
       });
 

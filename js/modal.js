@@ -1065,6 +1065,7 @@
     });
 
     box.appendChild(form);
+    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     titleInput.focus();
@@ -1183,6 +1184,7 @@
     });
 
     box.appendChild(form);
+    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     positionQuickPopover(box, anchorRect);
@@ -1401,6 +1403,7 @@
     });
 
     box.appendChild(form);
+    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     nameInput.focus();
@@ -1483,6 +1486,105 @@
     previewBox.appendChild(line1);
     previewBox.appendChild(line2);
     return true;
+  }
+
+  function formatBackupTimestamp(ts) {
+    if (typeof ts !== "number" || !isFinite(ts) || ts <= 0) return "Không rõ thời gian";
+    const d = new Date(ts);
+    const pad = Cal.date.pad;
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + " · " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + d.getFullYear();
+  }
+
+  function formatBackupSummary(entry) {
+    const parts = [(entry.eventCount || 0) + " sự kiện"];
+    const lifeCount = (entry.habitCount || 0) + (entry.taskCount || 0) + (entry.countdownCount || 0);
+    if (lifeCount > 0) parts.push(lifeCount + " mục Life OS");
+    if (entry.sizeBytes > 0) parts.push(formatBytesShort(entry.sizeBytes));
+    return parts.join(" · ");
+  }
+
+  function buildRestoreStationSection() {
+    const section = document.createElement("div");
+    section.className = "restore-station";
+
+    const heading = document.createElement("h4");
+    heading.className = "restore-station-title";
+    heading.textContent = "Trạm khôi phục (3 bản sao lưu gần nhất)";
+    section.appendChild(heading);
+
+    const backups = (Cal.store && typeof Cal.store.listBackups === "function") ? Cal.store.listBackups() : [];
+    if (backups.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "restore-station-empty";
+      empty.textContent = "Chưa có bản sao lưu tự động nào";
+      section.appendChild(empty);
+      return section;
+    }
+
+    const ro = Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
+    const list = document.createElement("div");
+    list.className = "restore-station-list";
+
+    backups.forEach(function (entry) {
+      const row = document.createElement("div");
+      row.className = "restore-station-item";
+
+      const info = document.createElement("div");
+      info.className = "restore-station-info";
+
+      const timeEl = document.createElement("div");
+      timeEl.className = "restore-station-time";
+      timeEl.textContent = formatBackupTimestamp(entry.timestamp);
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "restore-station-meta";
+      metaEl.textContent = formatBackupSummary(entry);
+
+      info.appendChild(timeEl);
+      info.appendChild(metaEl);
+
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "btn btn-xs restore-station-btn";
+      restoreBtn.textContent = "Khôi phục";
+      restoreBtn.setAttribute("data-backup-key", entry.key);
+      restoreBtn.dataset.backupKey = entry.key;
+      restoreBtn.disabled = ro;
+      restoreBtn.addEventListener("click", function () {
+        if (Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly()) {
+          showSaveFailure();
+          return;
+        }
+        const undo = (Cal.store && typeof Cal.store.undoPoint === "function") ? Cal.store.undoPoint() : null;
+        const ok = Cal.store.restoreBackup(entry.key, { freshTimestamps: true });
+        if (!ok) {
+          const reason = typeof Cal.store.lastSaveReason === "function" ? Cal.store.lastSaveReason() : null;
+          if (reason === "quota" || reason === "readonly") showSaveFailure();
+          else if (Cal.toast) Cal.toast.show("Không thể khôi phục bản sao lưu này.", { type: "error" });
+          return;
+        }
+        close();
+        if (Cal.toast) {
+          Cal.toast.show("Đã khôi phục bản sao lưu (" + formatBackupTimestamp(entry.timestamp) + ")", {
+            type: "success",
+            timeout: 15000,
+            actionLabel: undo ? "Hoàn tác" : undefined,
+            onAction: undo ? function () {
+              const reverted = undo();
+              if (reverted && Cal.toast) Cal.toast.show("Đã hoàn tác khôi phục", { type: "info" });
+              return reverted;
+            } : undefined
+          });
+        }
+      });
+
+      row.appendChild(info);
+      row.appendChild(restoreBtn);
+      list.appendChild(row);
+    });
+
+    section.appendChild(list);
+    return section;
   }
 
   function openStorageCleanup() {
@@ -1618,6 +1720,7 @@
     });
 
     box.appendChild(form);
+    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     cancelBtn.focus();

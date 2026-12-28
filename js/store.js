@@ -15,7 +15,8 @@
     "soundSfx",
     "seasonMode",
     "pixelScene",
-    "pixelCustomBgId"
+    "pixelCustomBgId",
+    "rolloverDismissedDate"
   ];
 
   const CATEGORIES = [
@@ -43,15 +44,23 @@
   let batchNotifySource = null;
   let batchNeedsNotify = false;
   function backupKey(){return BACKUP_PREFIX + Date.now() + "-" + (++backupCounter);}
+  function parseBackupKeyMeta(k) {
+    const rest = k.slice(BACKUP_PREFIX.length).split("-");
+    const ts = Number(rest[0]);
+    const seq = rest.length > 1 ? Number(rest[1]) : 0;
+    return { ts: (isFinite(ts) && ts > 0) ? ts : 0, seq: isFinite(seq) ? seq : 0 };
+  }
   // Khóa các bản sao lưu, cũ nhất trước (so theo số: "…-10" phải đứng sau "…-9").
-  function listBackups() {
-    const order = function (k) { return k.slice(BACKUP_PREFIX.length).split("-").map(Number); };
+  function listBackupKeys() {
     const keys = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (k && k.indexOf(BACKUP_PREFIX) === 0) keys.push(k);
     }
-    return keys.sort(function (a, b) { const x = order(a), y = order(b); return (x[0] - y[0]) || (x[1] - y[1]) || (a < b ? -1 : 1); });
+    return keys.sort(function (a, b) {
+      const x = parseBackupKeyMeta(a), y = parseBackupKeyMeta(b);
+      return (x.ts - y.ts) || (x.seq - y.seq) || (a < b ? -1 : 1);
+    });
   }
   function putBack(evicted) {
     evicted.forEach(function (row) { try { localStorage.setItem(row[0], row[1]); } catch (e) {} });
@@ -63,7 +72,7 @@
     const evict = function (k) { evicted.push([k, localStorage.getItem(k)]); localStorage.removeItem(k); };
     try {
       const key = backupKey();
-      const old = listBackups();
+      const old = listBackupKeys();
       const write = function () { try { localStorage.setItem(key, raw); return true; } catch (e) { if (e && e.name === "QuotaExceededError") return false; throw e; } };
       let done = write();
       // Ghi đè bản cũ bằng chính nó mà cũng hỏng thì bộ nhớ không nhận gì nữa: xóa đi sẽ không trả lại được.
@@ -254,7 +263,8 @@
       soundSfx: typeof s.soundSfx === "boolean" ? s.soundSfx : true,
       seasonMode: VALID_SEASONS.indexOf(s.seasonMode) !== -1 ? s.seasonMode : "auto",
       pixelScene: VALID_PIXEL_SCENES.indexOf(s.pixelScene) !== -1 ? s.pixelScene : "lakeside",
-      pixelCustomBgId: (typeof s.pixelCustomBgId === "string" && s.pixelCustomBgId.trim()) ? s.pixelCustomBgId.trim().slice(0, 80) : null
+      pixelCustomBgId: (typeof s.pixelCustomBgId === "string" && s.pixelCustomBgId.trim()) ? s.pixelCustomBgId.trim().slice(0, 80) : null,
+      rolloverDismissedDate: isValidISODate(s.rolloverDismissedDate) ? s.rolloverDismissedDate : null
     };
   }
   function cloneDeep(val) {
@@ -1347,6 +1357,10 @@ function restoreSettings(snap) {
     }
     if (partial.pixelCustomBgId !== undefined) {
       target.pixelCustomBgId = (typeof partial.pixelCustomBgId === "string" && partial.pixelCustomBgId.trim()) ? partial.pixelCustomBgId.trim().slice(0, 80) : null;
+      touched = true;
+    }
+    if (partial.rolloverDismissedDate !== undefined) {
+      target.rolloverDismissedDate = isValidISODate(partial.rolloverDismissedDate) ? partial.rolloverDismissedDate : null;
       touched = true;
     }
     return touched;
@@ -2447,12 +2461,71 @@ function restoreSettings(snap) {
 
   // Sao lưu trạng thái hiện tại vào cơ chế backup có sẵn (tối đa 3 bản) → trả về key để khôi phục.
   function backupState() { return backupRaw(JSON.stringify(state)); }
-  function restoreBackup(key) {
-    if (readOnly) return false;
+  function listBackups() {
+    const keys = listBackupKeys().reverse();
+    const out = [];
+    for (let i = 0; i < keys.length && out.length < 3; i++) {
+      const k = keys[i];
+      let raw;
+      try { raw = localStorage.getItem(k); } catch (e) { continue; }
+      if (typeof raw !== "string" || !raw) continue;
+      let p;
+      try { p = JSON.parse(raw); } catch (e) { continue; }
+      if (!p || typeof p !== "object" || Array.isArray(p) || !Array.isArray(p.events)) continue;
+      const ps = (p.settings && typeof p.settings === "object" && !Array.isArray(p.settings)) ? p.settings : {};
+      const meta = parseBackupKeyMeta(k);
+      out.push({
+        key: k,
+        timestamp: meta.ts,
+        eventCount: p.events.length,
+        habitCount: Array.isArray(ps.habits) ? ps.habits.length : 0,
+        taskCount: Array.isArray(ps.tasks) ? ps.tasks.length : 0,
+        countdownCount: Array.isArray(ps.countdowns) ? ps.countdowns.length : 0,
+        categoryCount: Array.isArray(ps.customCategories) ? ps.customCategories.length : 0,
+        sizeBytes: utf8ByteLength(raw)
+      });
+    }
+    return out;
+  }
+  function maxEntityStamp(events, settings, syncBase) {
+    let maxTs = 0;
+    const scanList = function (arr) {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        const ts = arr[i] && arr[i].updatedAt;
+        if (typeof ts === "number" && isFinite(ts) && ts > maxTs) maxTs = ts;
+      }
+    };
+    const scanMap = function (map) {
+      if (!map || typeof map !== "object") return;
+      Object.keys(map).forEach(function (id) {
+        const ts = map[id];
+        if (typeof ts === "number" && isFinite(ts) && ts > maxTs) maxTs = ts;
+      });
+    };
+    scanList(events);
+    if (settings && typeof settings === "object") {
+      scanList(settings.habits);
+      scanList(settings.tasks);
+      scanList(settings.countdowns);
+    }
+    if (syncBase && typeof syncBase === "object") {
+      scanMap(syncBase.events);
+      scanMap(syncBase.habits);
+      scanMap(syncBase.tasks);
+      scanMap(syncBase.countdowns);
+    }
+    return maxTs;
+  }
+  function restoreBackup(key, opts) {
+    if (readOnly) { saveError = true; lastReason = "readonly"; return false; }
     if (typeof key !== "string" || key.indexOf(BACKUP_PREFIX) !== 0) return false;
     let p;
     try { p = JSON.parse(localStorage.getItem(key)); } catch (e) { return false; }
     if (!p || typeof p !== "object" || !Array.isArray(p.events)) return false;
+    const syncBase = getSyncBase();
+    const shouldFreshStamp = Boolean((opts && opts.freshTimestamps) || syncBase !== null || readSyncMeta().uid !== null);
+    let maxTs = shouldFreshStamp ? maxEntityStamp(state.events, state.settings, syncBase) : 0;
     const snap = snapshotState();
     if (Number.isInteger(p.schemaVersion) && p.schemaVersion >= SCHEMA_VERSION && p.schemaVersion <= MAX_READ_SCHEMA_VERSION) {
       noteSchemaVersion(p.schemaVersion);
@@ -2470,6 +2543,13 @@ function restoreSettings(snap) {
     state.settings.tasks = normalizeTasks(ps.tasks, getCategories());
     state.settings.countdowns = normalizeCountdowns(ps.countdowns);
     state.settings.focusMinutesByDate = normalizeFocusMinutes(ps.focusMinutesByDate);
+    if (shouldFreshStamp) {
+      maxTs = Math.max(maxTs, maxEntityStamp(state.events, state.settings, null));
+      const freshTs = Math.max(Date.now(), maxTs + 1);
+      [state.events, state.settings.habits, state.settings.tasks, state.settings.countdowns].forEach(function (list) {
+        for (let i = 0; i < list.length; i++) list[i].updatedAt = freshTs;
+      });
+    }
     if (!save()) { restoreState(snap); return false; }
     bumpSyncRevision();
     markUserModified();
@@ -2817,6 +2897,7 @@ function restoreSettings(snap) {
     setSyncBase: setSyncBase,
     isPristineSeed: isPristineSeed,
     backupState: backupState,
+    listBackups: listBackups,
     restoreBackup: restoreBackup,
     getState: function () { return state; },
     isReadOnly: function () { return readOnly; },
