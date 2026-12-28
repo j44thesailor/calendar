@@ -1662,6 +1662,8 @@
     }
 
     renderAll();
+    if (Cal.pwa && typeof Cal.pwa.init === "function") Cal.pwa.init();
+    if (Cal.reminders && typeof Cal.reminders.init === "function") Cal.reminders.init();
     if (Cal.rollover && typeof Cal.rollover.init === "function") Cal.rollover.init();
     scrollTo8();
     // current time line update (60s): chỉ di chuyển .tg-nowline, không render lại toàn bộ.

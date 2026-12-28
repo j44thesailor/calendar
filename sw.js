@@ -3,7 +3,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "20261228b";
+const CACHE_VERSION = "20261228c";
 const CACHE_PREFIX = "sanctuary-cache-";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
@@ -37,6 +37,8 @@ const PRECACHE_URLS = [
   "./js/sync-core.js?v=" + CACHE_VERSION,
   "./js/sync-ui.js?v=" + CACHE_VERSION,
   "./js/pwa.js?v=" + CACHE_VERSION,
+  "./js/reminders.js?v=" + CACHE_VERSION,
+  "./js/rollover.js?v=" + CACHE_VERSION,
   "./js/app.js?v=" + CACHE_VERSION,
   "./js/sync.js?v=" + CACHE_VERSION,
   "./assets/icons/icon.svg",

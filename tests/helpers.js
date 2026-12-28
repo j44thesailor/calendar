@@ -466,7 +466,10 @@ function fresh(seed, options) {
     "ai.js",
     "ai-ui.js",
     "cmdk.js",
-    "sync-core.js"
+    "sync-core.js",
+    "pwa.js",
+    "reminders.js",
+    "rollover.js"
   ];
   for (let i = 0; i < moduleFiles.length; i++) {
     runModule(sandbox, moduleFiles[i]);

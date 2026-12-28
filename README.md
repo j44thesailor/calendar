@@ -5,7 +5,10 @@
 ## Tính năng
 - **5 chế độ xem lịch & Life OS**: **Tháng** (kèm thanh sự kiện nhiều ngày vắt ngang tuần), **Tuần**, **Ngày**, **Lịch trình (Agenda 60 ngày)** và **Thống kê (Analytics)**; mini-calendar điều hướng nhanh có chấm sự kiện.
 - **Sự kiện toàn diện**: tạo, sửa, xóa; kéo tạo/di chuyển/đổi thời lượng trên lưới Tuần/Ngày hoặc kéo đổi ngày ở Tháng (đều có **Hoàn tác**); hỗ trợ sự kiện **Cả ngày**, **vắt qua nửa đêm / nhiều ngày**, lặp lại hằng ngày / tuần (chọn thứ) / tháng / **năm** (có ngày kết thúc hoặc **theo số lần**, loại trừ từng buổi hoặc sửa từ buổi này trở đi); **phóng to/thu nhỏ trục giờ** (`Ctrl/Cmd + cuộn` hoặc nút `+/-`, lưu mức zoom theo máy).
-- **Nền Pixel Art toàn màn hình (`480×270`) + Lịch kính mờ (Frosted Glass)**: khung cảnh hồ rừng, dãy núi & cabin gỗ vẽ hoàn toàn bằng code Canvas 2D phủ trọn màn hình phía sau giao diện kính mờ trong suốt; chuyển đổi 4 mùa (**Tự động / Xuân / Hạ / Thu / Đông**) theo ngưỡng từng pixel, băng hồ mọc dần từ bờ kèm vệt phản chiếu mặt nước, ánh sáng **Sáng / Trưa / Chiều / Đêm**, nút **Ngắm cảnh (`P`)** ẩn lịch xem trọn nền pixel, hoàn thành thói quen nở hoa dại & thắp đèn lồng.
+- **Nền Pixel Art toàn màn hình (`480×270`) + Lịch kính mờ (Frosted Glass)**: 6 khung cảnh sống vẽ bằng Canvas 2D (**Hồ 4 mùa**, **Hải đăng**, **Trạm mưa**, **Đảo nổi**, **Chùa Nhật**, **Nhà trà bên sông**) kèm ảnh/GIF/video nền riêng (IndexedDB), chuyển đổi 4 mùa, ánh sáng **Sáng / Trưa / Chiều / Đêm**, nút **Ngắm cảnh (`P`)**, tương phản chữ đạt chuẩn WCAG AA `>= 4.5:1`.
+- **Hoàn tác mọi nơi & Trạm khôi phục**: mọi thao tác xóa (sự kiện, danh mục, thói quen kèm nhật ký, mốc đếm ngược, việc cần làm, dọn dữ liệu cũ) đều có toast **Hoàn tác**; hộp dung lượng (nút đèn LED góc trái dưới) có **Trạm khôi phục** liệt kê 3 bản sao lưu gần nhất với `updatedAt` mới an toàn khi đồng bộ nhiều máy.
+- **Mở offline như ứng dụng (PWA)**: có `manifest.webmanifest`, bộ icon `assets/icons/` và Service Worker `sw.js` cache theo `?v=` (không cache Firebase hay API AI), chỉ tải bản cập nhật khi người dùng bấm **Tải lại**.
+- **Nhắc lịch trước giờ & Dời việc dở dang**: bộ máy nhắc lịch (`js/reminders.js`) dùng 1 timer duy nhất cho mốc gần nhất, chống nhắc trùng giữa nhiều tab, chỉ nhắc khi app đang mở và chỉ xin quyền `Notification` khi người dùng chủ động bật; thẻ **Dời việc dở dang** hỏi 1 lần/ngày cho việc hôm qua chưa xong (`Dời sang hôm nay` trong 1 lượt ghi + Hoàn tác, `Để lại`, `Bỏ`, đóng bằng `Esc`).
 - **Lịch Âm Việt Nam (offline)**: tính theo thuật toán Hồ Ngọc Đức (GMT+7), hiển thị ngày âm, Mùng 1, Rằm và các ngày lễ (Tết Nguyên Đán, Giỗ Tổ Hùng Vương, Tết Trung Thu...) ngay trên view Tháng và Ngày (bật/tắt nhanh trên thanh công cụ).
 - **Thói quen & Mốc đếm ngược**: check 1 chạm hằng ngày, đếm chuỗi liên tiếp (streak), tạo/sửa/xóa mốc đếm ngược tới sự kiện quan trọng.
 - **Việc cần làm (Task Inbox)**: thêm nhanh việc (30p / 60p / 90p + danh mục), kéo trực tiếp vào lưới Tuần/Ngày để đặt khung giờ (hoặc bấm nút xếp lịch nhanh trên di động), đồng bộ trạng thái hoàn thành 2 chiều giữa Task và Event.
@@ -30,29 +33,38 @@
 
 ## Cấu trúc thư mục
 ```text
-index.html              # Trang chính, bố cục Shell + Sanctuary + Focus/CmdK + thứ tự nạp script
+index.html              # Trang chính, CSP, manifest PWA, bố cục Shell + Sanctuary + Focus/CmdK
+manifest.webmanifest    # Web App Manifest để cài PWA ra màn hình chính
+sw.js                   # Service Worker viết tay cache theo ?v= (không cache Firebase/AI)
+assets/icons/           # Bộ icon pixel PWA (SVG + PNG 192/512/maskable)
 css/styles.css          # Cozy Pixel-Modern 70/30 design system, dark/light theme, 4-season accents, responsive
 js/date.js              # Hàm ngày/giờ thuần (Cal.date)
 js/lunar.js             # Lịch Âm Việt Nam offline GMT+7 (Cal.lunar)
 js/icons.js             # Bộ icon SVG 16x16 crispEdges (Cal.icons)
-js/store.js             # Truy cập localStorage duy nhất, validate, Life OS & sync payload (Cal.store)
-js/audio.js             # Âm thanh nền Web Audio (Rain/Campfire/Brown) & micro-SFX (Cal.audio)
-js/pixel-world.js       # Engine nền Pixel Art toàn màn hình 480x270 4 mùa, phản chiếu nước & ánh sáng (Cal.pixelWorld)
-js/calendar-views.js    # Render thuần Tháng/Tuần/Ngày/Agenda/Mini-cal, zoom & AI Ghost Preview (Cal.views)
-js/pickers.js           # Ô chọn ngày/giờ/danh mục tùy biến (Cal.pickers)
-js/modal.js             # Hộp thoại tạo/sửa/xem sự kiện, nhập JSON, phím tắt, danh mục (Cal.modal)
-js/interactions.js      # Kéo-thả tạo/di chuyển/resize, wheel zoom, kéo Task vào timegrid (Cal.interactions)
+js/recurrence.js        # Engine mở rộng chuỗi lặp thuần theo chuỗi ISO, an toàn DST (Cal.recurrence)
+js/store.js             # Truy cập localStorage duy nhất, batch(), prefs, Life OS, sao lưu & sync (Cal.store)
+js/audio.js             # Âm thanh nền Web Audio (Rain/Campfire/Brown), nhạc nền & micro-SFX (Cal.audio)
+js/pixel-world.js       # Engine nền Pixel Art 480x270 6 cảnh × 4 mùa, phản chiếu nước & ánh sáng (Cal.pixelWorld)
+js/calendar-views.js    # Render thuần Tháng/Tuần/Ngày/Agenda/Mini-cal, zoom --hh & AI Ghost Preview (Cal.views)
+js/dialog.js            # Bẫy focus dùng chung có xếp chồng cho mọi hộp thoại/popover (Cal.dialog)
+js/pickers.js           # Ô chọn ngày/giờ/danh mục hỗ trợ bàn phím đầy đủ (Cal.pickers)
+js/event-form.js        # Logic tạo patch & kiểm tra form sự kiện thuần (Cal.eventForm)
+js/modal.js             # Hộp thoại sự kiện, nhập JSON, phím tắt, danh mục, Trạm khôi phục (Cal.modal)
+js/interactions.js      # Kéo-thả tạo/di chuyển/resize, wheel zoom --hh, kéo Task vào timegrid (Cal.interactions)
 js/toast.js             # Thông báo toast kèm nút Hoàn tác (Cal.toast)
-js/habits.js            # Thói quen hằng ngày, streak & mốc đếm ngược (Cal.habits)
-js/tasks.js             # Task Inbox & payload kéo-thả (Cal.tasks)
+js/habits.js            # Thói quen hằng ngày, streak & mốc đếm ngược có Hoàn tác (Cal.habits)
+js/tasks.js             # Task Inbox, payload kéo-thả & Hoàn tác xóa việc (Cal.tasks)
 js/analytics.js         # View Thống kê: Heatmap 365 ngày & phân bổ danh mục (Cal.analytics)
-js/focus.js             # Zen Focus Mode overlay & bộ đếm tập trung (Cal.focus)
-js/ai.js                # Logic AI Time Architect, prompt, multimodal, validate & applyOps (Cal.ai)
+js/focus.js             # Zen Focus Mode overlay, bộ đếm tập trung & nút tắt nhạc nổi (Cal.focus)
+js/ai.js                # Logic AI Time Architect, prompt, multimodal, validate & batch applyOps (Cal.ai)
 js/ai-ui.js             # Giao diện chat AI, preview, đính kèm ảnh & voice vi-VN (Cal.aiUI)
-js/cmdk.js              # Bảng lệnh nhanh Ctrl+K / Cmd+K (Cal.cmdk)
+js/cmdk.js              # Bảng lệnh nhanh Ctrl+K / Cmd+K có cache tìm kiếm (Cal.cmdk)
 js/firebase-config.js   # Cấu hình Firebase web (công khai theo thiết kế) -> Cal.firebaseConfig
-js/sync-core.js         # Logic đồng bộ thuần, backend-agnostic (Cal.sync)
+js/sync-core.js         # Logic đồng bộ gộp 3 chiều thuần, backend-agnostic (Cal.sync)
 js/sync-ui.js           # Nút tài khoản ở header + chỉ báo trạng thái đồng bộ (Cal.syncUI)
+js/pwa.js               # Đăng ký Service Worker & toast xác nhận Tải lại khi có bản mới (Cal.pwa)
+js/reminders.js         # Bộ máy nhắc trước giờ 1 timer, chống trùng đa tab (Cal.reminders)
+js/rollover.js          # Thẻ dời việc dở dang hằng ngày dùng batch() + Hoàn tác (Cal.rollover)
 js/app.js               # Trạng thái UI, phím tắt toàn cục & điều phối các module
 js/sync.js              # ES module: nạp Firebase SDK từ CDN gstatic và gắn backend vào Cal.sync
 firestore.rules         # Quy tắc bảo mật Firestore (publish thủ công)
@@ -95,11 +107,12 @@ Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt.
 - Đổi sang tài khoản Google khác trên cùng máy: dữ liệu trên máy được sao lưu rồi thay bằng dữ liệu của tài khoản mới (không trộn giữa hai tài khoản).
 - Chỉ báo ở thanh trạng thái: icon đã đồng bộ / đang đồng bộ / offline hoặc lỗi (rê chuột để xem chi tiết).
 
-## Chạy test
+## Chạy test & lint
 ```text
-node tests/run.js
+node tests/lint.js
+node tests/run.js --tz=all
 ```
-Không cần npm hay trình duyệt. Bộ chạy test gồm **296 test** (0 fail) sử dụng `tests/helpers.js` để dựng môi trường Node `vm` giả lập `localStorage`, DOM tối giản, Canvas 2D và Backend Auth/Firestore giả.
+Không cần npm hay trình duyệt. `tests/lint.js` kiểm tra 12 rule kiến trúc; `tests/run.js --tz=all` chạy toàn bộ bộ test trên cả 3 múi giờ (`Asia/Ho_Chi_Minh`, `America/New_York`, `America/Santiago`) bằng sandbox Node `vm` trong `tests/helpers.js`.
 
 ## Chạy test AI với OpenRouter thật (tests/live-ai.js)
 `tests/live-ai.js` là script độc lập (không nằm trong `tests/run.js`), chạy các nhóm **A, C, D, E, F** đối với endpoint **OpenRouter thật** qua `Cal.ai.plan()` trong sandbox `vm` (không sửa dữ liệu lịch thật).

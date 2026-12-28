@@ -1,8 +1,4 @@
 [
-  { "rule": "L10", "file": "js/app.js", "match": "Cal.store.deleteCategory(", "reason": "Xóa danh mục chưa có Hoàn tác (P1-10)", "removeBy": "3E" },
-  { "rule": "L10", "file": "js/habits.js", "match": "Cal.store.deleteHabit(", "reason": "Xóa thói quen chưa có Hoàn tác (P1-10)", "removeBy": "3A" },
-  { "rule": "L10", "file": "js/habits.js", "match": "Cal.store.deleteCountdown(", "reason": "Xóa đếm ngược chưa có Hoàn tác (P1-10)", "removeBy": "3A" },
-  { "rule": "L10", "file": "js/tasks.js", "match": "Cal.store.deleteTask(", "reason": "Xóa việc chưa có Hoàn tác (P1-10)", "removeBy": "3A" },
   { "rule": "L12", "file": "js/ai-ui.js", "match": "document.addEventListener(\"keydown\") trong init()", "reason": "Singleton: cờ docKeyBound bảo đảm chỉ gắn một lần, sống cùng trang", "removeBy": "never" },
   { "rule": "L12", "file": "js/app.js", "match": "document.addEventListener(\"keydown\") trong init()", "reason": "Singleton: init() của app chạy một lần sau DOMContentLoaded, phím tắt sống cùng trang", "removeBy": "never" },
   { "rule": "L12", "file": "js/app.js", "match": "window.addEventListener(\"storage\") trong init()", "reason": "Singleton: init() của app chạy một lần, nghe tab khác suốt đời trang", "removeBy": "never" },

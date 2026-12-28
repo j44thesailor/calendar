@@ -282,6 +282,12 @@
           moved++;
         }
       }
+      if (moved > 0 && typeof Cal.store.getSettings === "function" && typeof Cal.store.setSettings === "function") {
+        const s = Cal.store.getSettings();
+        if (s && Object.prototype.hasOwnProperty.call(s, "rolloverDismissedDate") && s.rolloverDismissedDate !== today) {
+          Cal.store.setSettings({ rolloverDismissedDate: today });
+        }
+      }
       return moved > 0;
     });
 
@@ -289,7 +295,8 @@
       return { moved: 0, undo: null };
     }
 
-    dismiss(today);
+    dismissedDate = today;
+    closeBanner();
 
     if (Cal.toast && typeof Cal.toast.show === "function") {
       Cal.toast.show("Đã dời " + moved + " việc sang hôm nay", {
