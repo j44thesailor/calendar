@@ -1,8 +1,4 @@
 [
-  { "rule": "L04", "file": "js/ai-ui.js", "match": "Cal.cmdk", "reason": "Dò hộp thoại đang mở bằng cách gọi chéo, sẽ hỏi Cal.dialog", "removeBy": "2F" },
-  { "rule": "L04", "file": "js/ai-ui.js", "match": "Cal.focus", "reason": "Dò hộp thoại đang mở bằng cách gọi chéo, sẽ hỏi Cal.dialog", "removeBy": "2F" },
-  { "rule": "L04", "file": "js/cmdk.js", "match": "Cal.focus", "reason": "Bảng lệnh gọi thẳng Focus thay vì qua hook của app.js", "removeBy": "2F" },
-  { "rule": "L04", "file": "js/cmdk.js", "match": "Cal.modal", "reason": "Bảng lệnh gọi thẳng modal thay vì qua hook của app.js", "removeBy": "2F" },
   { "rule": "L10", "file": "js/app.js", "match": "Cal.store.deleteCategory(", "reason": "Xóa danh mục chưa có Hoàn tác (P1-10)", "removeBy": "3E" },
   { "rule": "L10", "file": "js/habits.js", "match": "Cal.store.deleteHabit(", "reason": "Xóa thói quen chưa có Hoàn tác (P1-10)", "removeBy": "3A" },
   { "rule": "L10", "file": "js/habits.js", "match": "Cal.store.deleteCountdown(", "reason": "Xóa đếm ngược chưa có Hoàn tác (P1-10)", "removeBy": "3A" },

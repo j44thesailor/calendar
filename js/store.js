@@ -484,9 +484,13 @@ function savePrefs() {
   }
 }
 
-function snapshotState() { return { state: cloneDeep(state), highest: highestSchemaVersion }; }
+function snapshotState(force) {
+  if (batchDepth > 0 && !force) return null;
+  return { state: cloneDeep(state), highest: highestSchemaVersion };
+}
 function restoreState(snap) {
-  if (snap && snap.state && typeof snap.highest === "number") {
+  if (!snap) return;
+  if (snap.state && typeof snap.highest === "number") {
     state = snap.state;
     highestSchemaVersion = snap.highest;
   } else {
@@ -494,8 +498,15 @@ function restoreState(snap) {
   }
   cachedCustomCatRef = null;
 }
-function snapshotSettings() { return cloneDeep(state.settings); }
-function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = null; }
+function snapshotSettings(force) {
+  if (batchDepth > 0 && !force) return null;
+  return cloneDeep(state.settings);
+}
+function restoreSettings(snap) {
+  if (!snap) return;
+  state.settings = snap;
+  cachedCustomCatRef = null;
+}
 
   function load() {
     // returns object with special flags handled by init/reload
@@ -563,7 +574,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
   function batch(fn) {
     if (typeof fn !== "function") return null;
     if (batchDepth > 0) {
-      const innerSnap = snapshotState();
+      const innerSnap = snapshotState(true);
       const savedFlags = [batchDirtyData, batchDirtyPrefs, batchSyncedChanged, batchUserModified, batchNotifySource, batchNeedsNotify];
       batchDepth++;
       try {
@@ -581,7 +592,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
         batchDepth--;
       }
     }
-    const snap = snapshotState();
+    const snap = snapshotState(true);
     const prevDirtyData = batchDirtyData;
     const prevDirtyPrefs = batchDirtyPrefs;
     const prevSyncedChanged = batchSyncedChanged;
@@ -1657,7 +1668,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     const list = state.settings.tasks || [];
     const idx = list.findIndex(function (t) { return t.id === taskId; });
     if (idx === -1) return null;
-    const snap = snapshotState();
+    const snap = snapshotState(true);
     const task = state.settings.tasks[idx];
     const now = Date.now();
     if (opts.title !== undefined) {
@@ -1935,7 +1946,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       if (at[id] === undefined) { at[id] = deduped.length; deduped.push(c.event); }
       else { duplicatesInFile++; deduped[at[id]] = c.event; }
     });
-    const snap = snapshotState();
+    const snap = snapshotState(true);
     function failImport() { restoreState(snap); return { added: 0, updated: 0, skipped: records.length, duplicatesInFile: 0, saved: false }; }
     const settle = function (list) {
       const groups = settleGroups(list, state.unknownEvents);
@@ -2404,7 +2415,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
       if (!Number.isInteger(remote.schemaVersion) || remote.schemaVersion < 1) return { applied: false, reason: "invalid" };
       if (remote.schemaVersion > MAX_READ_SCHEMA_VERSION) return { applied: false, reason: "too_new" };
     }
-    const snap = snapshotState();
+    const snap = snapshotState(true);
     if (Number.isInteger(remote.schemaVersion)) {
       noteSchemaVersion(remote.schemaVersion);
       if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
@@ -2536,7 +2547,7 @@ function restoreSettings(snap) { state.settings = snap; cachedCustomCatRef = nul
     const backup = takeBackup(JSON.stringify(state));
     if (backup) result.backupKey = backup.key;
     if (replace && !backup) { saveError = true; lastReason = "quota"; return fail("backup"); }
-    const snap = snapshotState();
+    const snap = snapshotState(true);
     if (read.schemaVersion) {
       noteSchemaVersion(read.schemaVersion);
       if (state.schemaVersion < highestSchemaVersion) state.schemaVersion = highestSchemaVersion;
