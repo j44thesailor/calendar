@@ -859,8 +859,19 @@
         del.addEventListener("click", function (ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          Cal.store.deleteCategory(c.id);
-          if (Cal.toast) Cal.toast.show("Đã xóa danh mục “" + c.name + "”", { type: "info" });
+          const undo = Cal.store.undoPoint();
+          if (Cal.store.deleteCategory(c.id)) {
+            if (Cal.toast) {
+              Cal.toast.show("Đã xóa danh mục “" + c.name + "”", {
+                type: "info",
+                timeout: 12000,
+                actionLabel: "Hoàn tác",
+                onAction: function () {
+                  if (undo()) Cal.toast.show("Đã hoàn tác xóa danh mục \"" + c.name + "\"", { type: "success" });
+                }
+              });
+            }
+          }
         });
         wrap.appendChild(del);
       }
@@ -1651,6 +1662,7 @@
     }
 
     renderAll();
+    if (Cal.rollover && typeof Cal.rollover.init === "function") Cal.rollover.init();
     scrollTo8();
     // current time line update (60s): chỉ di chuyển .tg-nowline, không render lại toàn bộ.
     // qua nửa đêm thì renderAll 1 lần để cập nhật "hôm nay" ở mọi view.
@@ -1674,6 +1686,7 @@
       if (nowIso !== lastDayIso) {
         lastDayIso = nowIso;
         renderAll();
+        if (Cal.rollover && typeof Cal.rollover.check === "function") Cal.rollover.check(nowIso);
       }
     }, 60000);
   }
