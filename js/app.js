@@ -57,6 +57,14 @@
   let customBgs = [];
   let activeCustomBgUrl = null;
   let activeCustomBgIdRendered = null;
+  let renderedView = null;
+  let renderedShowLunar = null;
+  let renderedTheme = null;
+  let renderedSeasonMode = null;
+  let renderedPixelScene = null;
+  let renderedPixelCustomBgId = null;
+  let pendingRender = false;
+  let pendingRenderRafId = null;
 
   // Device-local IndexedDB store for custom uploaded backgrounds (images, animated GIFs, looping MP4/WebM)
   const BG_DB_NAME = "sanctuary.media.v1";
@@ -410,6 +418,10 @@
 
   function syncSanctuaryWorld() {
     applySeasonState();
+    renderedTheme = state.theme;
+    renderedSeasonMode = state.seasonMode;
+    renderedPixelScene = state.pixelScene;
+    renderedPixelCustomBgId = state.pixelCustomBgId;
     const showingCustom = applyCustomBackgroundLayer();
     if (!sanctuaryController || typeof sanctuaryController.setState !== "function") return;
     const now = new Date();
@@ -426,6 +438,67 @@
       habitTotalCount: stats.habitTotalCount,
       focusActive: state.focusActive
     });
+  }
+
+  function applySidebarCollapsed() {
+    const sidebar = document.getElementById("sidebar");
+    if (sidebar) {
+      if (state.sidebarCollapsed) sidebar.classList.add("collapsed");
+      else sidebar.classList.remove("collapsed");
+    }
+    if (updateHeaderAria) updateHeaderAria();
+  }
+
+  function cancelScheduledRender() {
+    if (pendingRenderRafId !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(pendingRenderRafId);
+      } else {
+        clearTimeout(pendingRenderRafId);
+      }
+      pendingRenderRafId = null;
+    }
+    pendingRender = false;
+  }
+
+  function flushScheduledRender() {
+    pendingRenderRafId = null;
+    if (!pendingRender) return;
+    pendingRender = false;
+    syncFromStore();
+    setActiveViewButton();
+    renderAll();
+  }
+
+  function scheduleRender() {
+    if (pendingRender) return;
+    pendingRender = true;
+    if (typeof requestAnimationFrame === "function") {
+      pendingRenderRafId = requestAnimationFrame(flushScheduledRender);
+    } else {
+      pendingRenderRafId = setTimeout(flushScheduledRender, 0);
+    }
+  }
+
+  function onStoreNotify(_nextState, source) {
+    if (source === "pref") {
+      syncFromStore();
+      setActiveViewButton();
+      applySidebarCollapsed();
+      if (
+        state.theme !== renderedTheme ||
+        state.seasonMode !== renderedSeasonMode ||
+        state.pixelScene !== renderedPixelScene ||
+        state.pixelCustomBgId !== renderedPixelCustomBgId
+      ) {
+        syncSanctuaryWorld();
+      }
+      if (state.view !== renderedView || state.showLunar !== renderedShowLunar) {
+        renderAll();
+      }
+      return;
+    }
+    scheduleRender();
   }
 
   function syncFromStore() {
@@ -562,11 +635,105 @@
     btn.setAttribute("aria-label", tip);
   }
 
+  function hasClass(el, cls) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === "function" && el.classList.contains(cls)) return true;
+    return typeof el.className === "string" && (" " + el.className + " ").indexOf(" " + cls + " ") !== -1;
+  }
+
+  function captureViewFocus(container) {
+    if (!container || typeof document === "undefined" || !document.activeElement || !container.contains(document.activeElement)) {
+      return null;
+    }
+    const active = document.activeElement;
+    if (hasClass(active, "ev-check-btn")) {
+      const evEl = active.closest ? active.closest("[data-event-id]") : null;
+      if (evEl && evEl.dataset) {
+        return { kind: "evCheck", eventId: evEl.dataset.eventId, occDate: evEl.dataset.occDate || "" };
+      }
+    }
+    if (active.dataset && active.dataset.eventId) {
+      return { kind: "ev", eventId: active.dataset.eventId, occDate: active.dataset.occDate || "" };
+    }
+    if (hasClass(active, "month-cell") && active.dataset && active.dataset.iso) {
+      return { kind: "cell", iso: active.dataset.iso };
+    }
+    return null;
+  }
+
+  function restoreViewFocus(container, focus) {
+    if (!container || !focus) return;
+    if (focus.kind === "ev" || focus.kind === "evCheck") {
+      const nodes = container.querySelectorAll("[data-event-id]");
+      for (let i = 0; i < nodes.length; i++) {
+        const d = nodes[i].dataset;
+        if (d && d.eventId === focus.eventId && (d.occDate || "") === focus.occDate) {
+          const target = focus.kind === "evCheck" ? (nodes[i].querySelector(".ev-check-btn") || nodes[i]) : nodes[i];
+          if (target && typeof target.focus === "function") target.focus();
+          return;
+        }
+      }
+    } else if (focus.kind === "cell") {
+      const cells = container.querySelectorAll(".month-cell");
+      for (let i = 0; i < cells.length; i++) {
+        if (cells[i].dataset && cells[i].dataset.iso === focus.iso) {
+          if (typeof cells[i].focus === "function") cells[i].focus();
+          return;
+        }
+      }
+    }
+  }
+
+  function captureCategoryFocus(cbContainer) {
+    if (!cbContainer || typeof document === "undefined" || !document.activeElement || !cbContainer.contains(document.activeElement)) {
+      return null;
+    }
+    const active = document.activeElement;
+    if (active.dataset && active.dataset.cat) {
+      return { kind: "catCheck", cat: active.dataset.cat };
+    }
+    if (hasClass(active, "cat-del-btn")) {
+      const wrap = active.closest ? active.closest(".cat-filter") : null;
+      const cb = wrap ? wrap.querySelector("input") : null;
+      if (cb && cb.dataset && cb.dataset.cat) {
+        return { kind: "catDel", cat: cb.dataset.cat };
+      }
+    }
+    return null;
+  }
+
+  function restoreCategoryFocus(cbContainer, focus) {
+    if (!cbContainer || !focus) return;
+    const inputs = cbContainer.querySelectorAll("input");
+    for (let i = 0; i < inputs.length; i++) {
+      if (inputs[i].dataset && inputs[i].dataset.cat === focus.cat) {
+        if (focus.kind === "catDel") {
+          const wrap = inputs[i].closest ? inputs[i].closest(".cat-filter") : null;
+          const del = wrap ? wrap.querySelector(".cat-del-btn") : null;
+          if (del && typeof del.focus === "function") del.focus();
+          else if (typeof inputs[i].focus === "function") inputs[i].focus();
+        } else if (typeof inputs[i].focus === "function") {
+          inputs[i].focus();
+        }
+        return;
+      }
+    }
+  }
+
   function renderAll() {
+    cancelScheduledRender();
     const container = document.getElementById("view-container");
+    const sameView = renderedView === state.view;
     const keepScroll = !state.searchQuery && (state.view === "week" || state.view === "day");
-    const bodyOld = document.querySelector(".tg-body");
-    const savedScrollTop = keepScroll && bodyOld ? bodyOld.scrollTop : null;
+    const bodyOld = keepScroll ? document.querySelector(".tg-body") : null;
+    const savedScrollTop = (bodyOld && typeof bodyOld.scrollTop === "number") ? bodyOld.scrollTop : null;
+    const savedScrollLeft = (bodyOld && typeof bodyOld.scrollLeft === "number") ? bodyOld.scrollLeft : null;
+    const agendaOld = (!state.searchQuery && sameView && state.view === "agenda") ? document.querySelector(".agenda-view") : null;
+    const savedAgendaScrollTop = (agendaOld && typeof agendaOld.scrollTop === "number") ? agendaOld.scrollTop : null;
+    const savedContainerScrollTop = (sameView && container && typeof container.scrollTop === "number") ? container.scrollTop : null;
+    const sidebar = document.getElementById("sidebar");
+    const savedSidebarScrollTop = (sidebar && typeof sidebar.scrollTop === "number") ? sidebar.scrollTop : null;
+    const savedViewFocus = captureViewFocus(container);
     let monthRangeStartISO = null;
     let monthRangeEndISO = null;
     let monthRangeEvents = null;
@@ -633,11 +800,14 @@
     syncSanctuaryWorld();
 
     // sidebar collapsed
-    const sidebar = document.getElementById("sidebar");
-    if (state.sidebarCollapsed) sidebar.classList.add("collapsed"); else sidebar.classList.remove("collapsed");
+    if (sidebar) {
+      if (state.sidebarCollapsed) sidebar.classList.add("collapsed");
+      else sidebar.classList.remove("collapsed");
+    }
 
     // category checkboxes
     const cbContainer = document.getElementById("category-filters");
+    const savedCatFocus = captureCategoryFocus(cbContainer);
     cbContainer.innerHTML = "";
     const allCats = (typeof Cal.store.getCategories === "function") ? Cal.store.getCategories() : Cal.store.CATEGORIES;
     const allEvs = Cal.store.allEvents();
@@ -694,6 +864,7 @@
       }
       cbContainer.appendChild(wrap);
     });
+    restoreCategoryFocus(cbContainer, savedCatFocus);
 
     const viewTitle = titleForView();
     document.getElementById("period-title").textContent = viewTitle;
@@ -734,11 +905,27 @@
       liveRegion.textContent = "Đang xem " + viewTitle;
     }
 
-    // giữ vị trí cuộn của .tg-body qua mỗi lần render (Tuần/Ngày)
+    // giữ vị trí cuộn qua mỗi lần render (Tuần/Ngày, Lịch trình, thanh bên) và khôi phục focus
     if (keepScroll) {
       const bodyNew = document.querySelector(".tg-body");
-      if (bodyNew) bodyNew.scrollTop = savedScrollTop !== null ? savedScrollTop : 0;
+      if (bodyNew) {
+        bodyNew.scrollTop = savedScrollTop !== null ? savedScrollTop : 0;
+        if (savedScrollLeft !== null) bodyNew.scrollLeft = savedScrollLeft;
+      }
+    } else if (savedAgendaScrollTop !== null) {
+      const agendaNew = document.querySelector(".agenda-view");
+      if (agendaNew) agendaNew.scrollTop = savedAgendaScrollTop;
     }
+    if (savedContainerScrollTop !== null && container) {
+      container.scrollTop = savedContainerScrollTop;
+    }
+    if (savedSidebarScrollTop !== null && sidebar) {
+      sidebar.scrollTop = savedSidebarScrollTop;
+    }
+    restoreViewFocus(container, savedViewFocus);
+
+    renderedView = state.view;
+    renderedShowLunar = state.showLunar;
   }
 
   function monthStepDate(from, delta) {
@@ -1099,6 +1286,9 @@
             theme: state.theme
           };
         },
+        isCommandPaletteOpen: function () {
+          return !!(Cal.cmdk && typeof Cal.cmdk.isOpen === "function" && Cal.cmdk.isOpen());
+        },
         onFocusChange: function (isOpen) {
           state.focusActive = Boolean(isOpen);
           if (state.focusActive && state.peekWorld) setPeekWorld(false);
@@ -1173,8 +1363,18 @@
             }
           }
         },
+        onOpenEvent: function (id, occDate) {
+          if (Cal.modal && typeof Cal.modal.openView === "function") {
+            Cal.modal.openView(id, occDate);
+          }
+        },
         onOpenFocus: function () {
           if (Cal.focus && typeof Cal.focus.open === "function") Cal.focus.open();
+        },
+        onCloseFocus: function () {
+          if (Cal.focus && typeof Cal.focus.isOpen === "function" && Cal.focus.isOpen()) {
+            Cal.focus.close();
+          }
         },
         onSetSeason: function (mode) {
           if (VALID_SEASONS.indexOf(mode) === -1) return;
@@ -1333,16 +1533,18 @@
       }
     });
 
-    Cal.store.subscribe(refreshFromStore);
+    Cal.store.subscribe(onStoreNotify);
 
     if (Cal.habits && typeof Cal.habits.init === "function") {
       Cal.habits.init({
-        onHabitChange: function () { renderAll(); }
+        deferRender: true,
+        onHabitChange: function () { syncSanctuaryWorld(); }
       });
     }
 
     if (Cal.tasks && typeof Cal.tasks.init === "function") {
       Cal.tasks.init({
+        deferRender: true,
         onScheduleTask: function (task) {
           if (Cal.store.isReadOnly() || !task) return;
           const startMin = 9 * 60;
@@ -1411,12 +1613,14 @@
               const d = Cal.date.parseISODate(firstDate);
               if (d) state.currentDate = d;
             }
+            let renderedBySwitch = false;
             if (state.view === "month" || state.view === "agenda" || state.view === "analytics") {
               state.view = "week";
               setActiveViewButton();
               saveSettings();
+              renderedBySwitch = renderedView === "week";
             }
-            renderAll();
+            if (!renderedBySwitch) renderAll();
             const targetMins = findFirstPreviewMinutes(pending);
             setTimeout(function () {
               const body = document.querySelector(".tg-body");
@@ -1456,7 +1660,8 @@
       if (state.view === "week" || state.view === "day") {
         const line = document.querySelector(".tg-nowline");
         if (line) {
-          line.style.top = (mins / 60 * Cal.views.HOUR_HEIGHT) + "px";
+          const hours = Math.round((mins / 60) * 1000000) / 1000000;
+          line.style.top = "calc(var(--hh, 48px) * " + hours + ")";
           const lbl = line.querySelector(".tg-nowline-label");
           if (lbl) lbl.textContent = Cal.date.minutesToHHmm(mins);
         }
