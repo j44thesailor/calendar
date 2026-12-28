@@ -685,36 +685,54 @@
   }
 
   // Áp dụng kết quả đã được người dùng xác nhận. Sao lưu trước (backupKey) để hoàn tác toàn bộ bằng store.restoreBackup.
-  // Mỗi thao tác là một lệnh ghi nguyên tử của store: hỏng thì không để lại dấu vết.
+  // Gộp toàn bộ thao tác trong store.batch(): chỉ 1 lần ghi localStorage, 1 notify, 1 lần vẽ lại và rollback trọn gói nếu đầy bộ nhớ.
   function applyOps(result) {
     const S = Cal.store;
     const out = { backupKey: null, created: 0, updated: 0, deleted: 0, tasksCreated: 0, countdownsCreated: 0, failed: 0, firstDate: null };
     if (typeof S.backupState === "function") out.backupKey = S.backupState() || null;
-    function touch(d) { if (d && (!out.firstDate || d < out.firstDate)) out.firstDate = d; }
 
-    (result.events || []).forEach(function (ev) {
-      if (S.createEvent(ev)) { out.created++; touch(ev.date); } else out.failed++;
-    });
-    function run(op) {
-      const master = findMaster(op.id);
-      const w = master && planWrite(op, master);
-      if (!w) return false;
-      if (w.t === "detach") return !!S.detachOccurrence(w.id, w.date, w.patch);
-      if (w.t === "split") return !!S.splitSeries(w.id, w.date, w.patch);
-      if (w.t === "update") return !!S.updateEvent(w.id, w.patch);
-      if (w.t === "exclude") return S.excludeOccurrence(w.id, w.date);
-      return S.deleteEvent(w.id);
+    function executeAll() {
+      const res = { created: 0, updated: 0, deleted: 0, tasksCreated: 0, countdownsCreated: 0, failed: 0, firstDate: null };
+      function touch(d) { if (d && (!res.firstDate || d < res.firstDate)) res.firstDate = d; }
+
+      (result.events || []).forEach(function (ev) {
+        if (S.createEvent(ev)) { res.created++; touch(ev.date); } else res.failed++;
+      });
+      function run(op) {
+        const master = findMaster(op.id);
+        const w = master && planWrite(op, master);
+        if (!w) return false;
+        if (w.t === "detach") return !!S.detachOccurrence(w.id, w.date, w.patch);
+        if (w.t === "split") return !!S.splitSeries(w.id, w.date, w.patch);
+        if (w.t === "update") return !!S.updateEvent(w.id, w.patch);
+        if (w.t === "exclude") return S.excludeOccurrence(w.id, w.date);
+        return S.deleteEvent(w.id);
+      }
+      (result.updates || []).forEach(function (op) { if (run(op)) { res.updated++; touch(op.after.date); } else res.failed++; });
+      (result.deletes || []).forEach(function (op) { if (run(op)) { res.deleted++; touch(op.occDate); } else res.failed++; });
+      (result.tasks || []).forEach(function (t) {
+        if (typeof S.addTask === "function" && S.addTask(t)) res.tasksCreated++;
+        else res.failed++;
+      });
+      (result.countdowns || []).forEach(function (c) {
+        if (typeof S.addCountdown === "function" && S.addCountdown(c)) res.countdownsCreated++;
+        else res.failed++;
+      });
+      return res;
     }
-    (result.updates || []).forEach(function (op) { if (run(op)) { out.updated++; touch(op.after.date); } else out.failed++; });
-    (result.deletes || []).forEach(function (op) { if (run(op)) { out.deleted++; touch(op.occDate); } else out.failed++; });
-    (result.tasks || []).forEach(function (t) {
-      if (typeof S.addTask === "function" && S.addTask(t)) out.tasksCreated++;
-      else out.failed++;
-    });
-    (result.countdowns || []).forEach(function (c) {
-      if (typeof S.addCountdown === "function" && S.addCountdown(c)) out.countdownsCreated++;
-      else out.failed++;
-    });
+
+    const committed = typeof S.batch === "function" ? S.batch(executeAll) : executeAll();
+    if (committed) {
+      out.created = committed.created;
+      out.updated = committed.updated;
+      out.deleted = committed.deleted;
+      out.tasksCreated = committed.tasksCreated;
+      out.countdownsCreated = committed.countdownsCreated;
+      out.failed = committed.failed;
+      out.firstDate = committed.firstDate;
+    } else {
+      out.failed = (result.events || []).length + (result.updates || []).length + (result.deletes || []).length + (result.tasks || []).length + (result.countdowns || []).length;
+    }
     return out;
   }
 

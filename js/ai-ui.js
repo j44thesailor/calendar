@@ -496,8 +496,7 @@
   }
 
   function isOverlayOpen() {
-    if (Cal.cmdk && typeof Cal.cmdk.isOpen === "function" && Cal.cmdk.isOpen()) return true;
-    if (Cal.focus && typeof Cal.focus.isOpen === "function" && Cal.focus.isOpen()) return true;
+    if (Cal.dialog && typeof Cal.dialog.isOpen === "function" && Cal.dialog.isOpen()) return true;
     const mr = document.getElementById("modal-root");
     if (mr && !mr.classList.contains("hidden") && mr.children && mr.children.length > 0) return true;
     const cmdk = document.getElementById("cmdk-overlay");
