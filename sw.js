@@ -3,7 +3,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "20261228c";
+const CACHE_VERSION = "20261228d";
 const CACHE_PREFIX = "sanctuary-cache-";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
@@ -23,6 +23,7 @@ const PRECACHE_URLS = [
   "./js/dialog.js?v=" + CACHE_VERSION,
   "./js/pickers.js?v=" + CACHE_VERSION,
   "./js/event-form.js?v=" + CACHE_VERSION,
+  "./js/ics.js?v=" + CACHE_VERSION,
   "./js/modal.js?v=" + CACHE_VERSION,
   "./js/interactions.js?v=" + CACHE_VERSION,
   "./js/toast.js?v=" + CACHE_VERSION,
@@ -39,6 +40,7 @@ const PRECACHE_URLS = [
   "./js/pwa.js?v=" + CACHE_VERSION,
   "./js/reminders.js?v=" + CACHE_VERSION,
   "./js/rollover.js?v=" + CACHE_VERSION,
+  "./js/mobile-ui.js?v=" + CACHE_VERSION,
   "./js/app.js?v=" + CACHE_VERSION,
   "./js/sync.js?v=" + CACHE_VERSION,
   "./assets/icons/icon.svg",

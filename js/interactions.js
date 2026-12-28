@@ -9,9 +9,18 @@
   const LONG_PRESS_MS = 300;
   const LONG_PRESS_MOVE_THRESHOLD = 10;
   const ZOOM_SAVE_DEBOUNCE_MS = 200;
+  const SWIPE_MIN_X = 56;
+  const SWIPE_AXIS_RATIO = 1.6;
+  const SWIPE_MAX_MS = 650;
+  const SHEET_DISMISS_MIN_Y = 72;
   const DAY = 24 * 60;
 
   let dragState = null;
+  let swipeState = null;
+  let swipeStartHandler = null;
+  let swipeMoveHandler = null;
+  let swipeEndHandler = null;
+  let swipeCancelHandler = null;
   let ghostEl = null;
   let labelEl = null;
   let scrollTimer = null;
@@ -1134,9 +1143,187 @@
     vc.addEventListener("wheel", wheelHandler, { passive: false });
   }
 
+  function prefersReducedMotion() {
+    return typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function hasBlockingOverlayOrSelection(target) {
+    if (dragState) return true;
+    if (target && typeof target.closest === "function") {
+      if (target.closest("input, textarea, select, [contenteditable='true']")) return true;
+    }
+    if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+      if (document.querySelector(".picker-popover, .dp-popover, .tp-popover, .sel-popover")) return true;
+      const modalRoot = document.getElementById("modal-root");
+      if (modalRoot && modalRoot.classList && !modalRoot.classList.contains("hidden")) return true;
+    }
+    if (typeof window !== "undefined" && typeof window.getSelection === "function") {
+      try {
+        const sel = window.getSelection();
+        if (sel && String(sel).length > 0) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function readTouchPoint(e, preferChanged) {
+    const list = preferChanged ? (e.changedTouches || e.touches) : (e.touches || e.changedTouches);
+    if (list && list.length > 0) return { x: list[0].clientX, y: list[0].clientY, count: list.length };
+    if (typeof e.clientX === "number" && typeof e.clientY === "number") return { x: e.clientX, y: e.clientY, count: 1 };
+    return null;
+  }
+
+  function initTouchSwipe(vc) {
+    swipeStartHandler = function (e) {
+      swipeState = null;
+      if (!interactionHooks || typeof interactionHooks.onSwipeNavigate !== "function") return;
+      if (e.touches && e.touches.length > 1) return;
+      if (hasBlockingOverlayOrSelection(e.target)) return;
+      const pt = readTouchPoint(e, false);
+      if (!pt) return;
+      swipeState = {
+        startX: pt.x,
+        startY: pt.y,
+        lastX: pt.x,
+        lastY: pt.y,
+        startTime: Date.now(),
+        lockedVertical: false,
+        cancelled: false
+      };
+    };
+
+    swipeMoveHandler = function (e) {
+      if (!swipeState || swipeState.cancelled) return;
+      if (dragState || (e.touches && e.touches.length > 1)) {
+        swipeState.cancelled = true;
+        return;
+      }
+      const pt = readTouchPoint(e, false);
+      if (!pt) return;
+      swipeState.lastX = pt.x;
+      swipeState.lastY = pt.y;
+      const absX = Math.abs(pt.x - swipeState.startX);
+      const absY = Math.abs(pt.y - swipeState.startY);
+      if (absY > 14 && absX <= absY * SWIPE_AXIS_RATIO) {
+        swipeState.lockedVertical = true;
+      }
+    };
+
+    swipeEndHandler = function (e) {
+      const s = swipeState;
+      swipeState = null;
+      if (!s || s.cancelled || s.lockedVertical) return;
+      if (hasBlockingOverlayOrSelection(e.target)) return;
+      const pt = readTouchPoint(e, true) || { x: s.lastX, y: s.lastY };
+      const dx = pt.x - s.startX;
+      const dy = pt.y - s.startY;
+      const dt = Date.now() - s.startTime;
+      if (dt > SWIPE_MAX_MS) return;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      if (absX > SWIPE_MIN_X && absX > absY * SWIPE_AXIS_RATIO) {
+        if (interactionHooks && typeof interactionHooks.onSwipeNavigate === "function") {
+          interactionHooks.onSwipeNavigate(dx < 0 ? 1 : -1);
+        }
+      }
+    };
+
+    swipeCancelHandler = function () {
+      swipeState = null;
+    };
+
+    vc.addEventListener("touchstart", swipeStartHandler, { passive: true });
+    vc.addEventListener("touchmove", swipeMoveHandler, { passive: true });
+    vc.addEventListener("touchend", swipeEndHandler, { passive: true });
+    vc.addEventListener("touchcancel", swipeCancelHandler, { passive: true });
+  }
+
+  function attachSheetDismiss(sheetEl, onDismiss, opts) {
+    if (!sheetEl || typeof onDismiss !== "function") return function () {};
+    const options = opts && typeof opts === "object" ? opts : {};
+    const threshold = typeof options.threshold === "number" ? options.threshold : SHEET_DISMISS_MIN_Y;
+    let st = null;
+
+    function clearTransform() {
+      if (sheetEl.style) {
+        sheetEl.style.transform = "";
+        sheetEl.style.transition = "";
+      }
+    }
+
+    function onStart(e) {
+      st = null;
+      if (e.touches && e.touches.length > 1) return;
+      const scrollHost = typeof options.getScrollHost === "function" ? options.getScrollHost() : sheetEl;
+      const scrollTop = scrollHost && typeof scrollHost.scrollTop === "number" ? scrollHost.scrollTop : 0;
+      const inHandle = e.target && typeof e.target.closest === "function" && e.target.closest(".sheet-handle, .sheet-header, .modal-header");
+      if (scrollTop > 0 && !inHandle) return;
+      const pt = readTouchPoint(e, false);
+      if (!pt) return;
+      st = { startX: pt.x, startY: pt.y, dy: 0, active: false, cancelled: false };
+    }
+
+    function onMove(e) {
+      if (!st || st.cancelled) return;
+      if (e.touches && e.touches.length > 1) { st.cancelled = true; clearTransform(); return; }
+      const pt = readTouchPoint(e, false);
+      if (!pt) return;
+      const dx = pt.x - st.startX;
+      const dy = pt.y - st.startY;
+      if (!st.active) {
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { st.cancelled = true; return; }
+        if (dy < 8) return;
+        if (dy > Math.abs(dx) * 1.4) st.active = true;
+        else return;
+      }
+      st.dy = Math.max(0, dy);
+      if (!prefersReducedMotion() && sheetEl.style) {
+        sheetEl.style.transition = "none";
+        sheetEl.style.transform = "translateY(" + Math.round(st.dy) + "px)";
+      }
+    }
+
+    function onEnd(e) {
+      const cur = st;
+      st = null;
+      if (!cur || cur.cancelled || !cur.active) {
+        clearTransform();
+        return;
+      }
+      const pt = readTouchPoint(e, true);
+      const finalDy = pt ? Math.max(cur.dy, pt.y - cur.startY) : cur.dy;
+      clearTransform();
+      if (finalDy >= threshold) {
+        onDismiss();
+      }
+    }
+
+    function onCancel() {
+      st = null;
+      clearTransform();
+    }
+
+    sheetEl.addEventListener("touchstart", onStart, { passive: true });
+    sheetEl.addEventListener("touchmove", onMove, { passive: true });
+    sheetEl.addEventListener("touchend", onEnd, { passive: true });
+    sheetEl.addEventListener("touchcancel", onCancel, { passive: true });
+
+    return function detach() {
+      st = null;
+      clearTransform();
+      sheetEl.removeEventListener("touchstart", onStart, { passive: true });
+      sheetEl.removeEventListener("touchmove", onMove, { passive: true });
+      sheetEl.removeEventListener("touchend", onEnd, { passive: true });
+      sheetEl.removeEventListener("touchcancel", onCancel, { passive: true });
+    };
+  }
+
   function destroy() {
     clearZoomSaveTimer();
     cancelActiveDrags();
+    swipeState = null;
     if (typeof storeUnsub === "function") {
       storeUnsub();
       storeUnsub = null;
@@ -1147,8 +1334,16 @@
       if (wheelHandler) {
         viewEl.removeEventListener("wheel", wheelHandler, { passive: false });
       }
+      if (swipeStartHandler) viewEl.removeEventListener("touchstart", swipeStartHandler, { passive: true });
+      if (swipeMoveHandler) viewEl.removeEventListener("touchmove", swipeMoveHandler, { passive: true });
+      if (swipeEndHandler) viewEl.removeEventListener("touchend", swipeEndHandler, { passive: true });
+      if (swipeCancelHandler) viewEl.removeEventListener("touchcancel", swipeCancelHandler, { passive: true });
     }
     wheelHandler = null;
+    swipeStartHandler = null;
+    swipeMoveHandler = null;
+    swipeEndHandler = null;
+    swipeCancelHandler = null;
     viewEl = null;
     initialized = false;
   }
@@ -1166,7 +1361,15 @@
     initMonthDrag(vc);
     initTaskDrop(vc);
     initTimelineZoom(vc);
+    initTouchSwipe(vc);
   }
 
-  Cal.interactions = { init: init, destroy: destroy, cancelGhost: cancelGhost, commitMove: commitMove, commitResize: commitResize };
+  Cal.interactions = {
+    init: init,
+    destroy: destroy,
+    cancelGhost: cancelGhost,
+    commitMove: commitMove,
+    commitResize: commitResize,
+    attachSheetDismiss: attachSheetDismiss
+  };
 })();

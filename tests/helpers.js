@@ -456,6 +456,7 @@ function fresh(seed, options) {
     "dialog.js",
     "pickers.js",
     "event-form.js",
+    "ics.js",
     "modal.js",
     "interactions.js",
     "toast.js",
@@ -469,7 +470,8 @@ function fresh(seed, options) {
     "sync-core.js",
     "pwa.js",
     "reminders.js",
-    "rollover.js"
+    "rollover.js",
+    "mobile-ui.js"
   ];
   for (let i = 0; i < moduleFiles.length; i++) {
     runModule(sandbox, moduleFiles[i]);

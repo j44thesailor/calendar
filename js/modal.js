@@ -376,6 +376,19 @@
         actions.appendChild(editBtn);
         actions.appendChild(delBtn);
       }
+      if (Cal.ics && typeof Cal.ics.downloadEventICS === "function") {
+        const icsBtn = document.createElement("button");
+        icsBtn.type = "button";
+        icsBtn.className = "btn modal-ics-btn";
+        icsBtn.textContent = "Lưu vào lịch máy (.ics)";
+        icsBtn.addEventListener("click", function () {
+          const res = Cal.ics.downloadEventICS(ev);
+          if (Cal.toast && res && res.ok) {
+            Cal.toast.show("Đã tải file lịch " + res.filename, { type: "success" });
+          }
+        });
+        actions.appendChild(icsBtn);
+      }
       const closeBtn = document.createElement("button");
       closeBtn.textContent = "Đóng";
       closeBtn.className = "btn";

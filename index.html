@@ -5,7 +5,9 @@
   <!-- CSP: chặn script lạ vì API key nằm trong localStorage. apis.google.com là script popup đăng nhập của Firebase Auth.
        connect-src để mở https: vì người dùng tự đặt được Base URL của AI. -->
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-src https://www.youtube-nocookie.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self'" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0b0e17" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>Lịch Cá Nhân</title>
@@ -13,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="css/styles.css?v=20261228c" />
+  <link rel="stylesheet" href="css/styles.css?v=20261228d" />
 </head>
 <body>
   <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
@@ -55,6 +57,8 @@
       <button type="button" data-view="analytics">Thống kê</button>
     </div>
     <div class="header-actions">
+      <button id="btn-mobile-search" class="icon-btn mobile-only" type="button" title="Tìm kiếm sự kiện" aria-label="Tìm kiếm sự kiện" aria-expanded="false" data-icon="search" data-icon-size="16"></button>
+      <span id="mobile-offline-pill" class="mobile-offline-pill mobile-only" hidden aria-live="polite">Ngoại tuyến</span>
       <div class="search-wrap">
         <input id="search-input" class="search-input" type="search" placeholder="Tìm sự kiện (/)" aria-label="Tìm kiếm sự kiện" autocomplete="off" />
       </div>
@@ -198,6 +202,11 @@
     <main id="main">
       <div id="view-container"></div>
       <section id="ai-dock" aria-label="Trợ lý AI xếp lịch">
+        <div class="sheet-handle mobile-only" aria-hidden="true"></div>
+        <div class="mobile-sheet-header mobile-only">
+          <span class="mobile-sheet-title">Trợ lý AI xếp lịch</span>
+          <button id="btn-close-ai-sheet" class="icon-btn icon-btn-xs" type="button" aria-label="Đóng trợ lý AI" data-icon="close" data-icon-size="14"></button>
+        </div>
         <div id="ai-panel" class="ai-panel hidden" aria-live="polite"></div>
         <div id="ai-image-preview" class="ai-image-preview hidden" aria-live="polite"></div>
         <form id="ai-form" class="ai-form">
@@ -224,36 +233,72 @@
     <span id="status-sync" class="status-sync" role="status" hidden></span>
     <span id="status-right"></span>
   </footer>
+  <div id="mobile-sheet-backdrop" class="mobile-sheet-backdrop mobile-only" aria-hidden="true"></div>
+  <section id="mobile-lifeos-sheet" class="mobile-bottom-sheet mobile-only" role="dialog" aria-modal="true" aria-label="Life OS" hidden>
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="mobile-sheet-header">
+      <span class="mobile-sheet-title">Life OS · Thói quen &amp; Việc</span>
+      <button id="btn-close-lifeos-sheet" class="icon-btn icon-btn-xs" type="button" aria-label="Đóng bảng Life OS" data-icon="close" data-icon-size="14"></button>
+    </div>
+    <div id="mobile-lifeos-body" class="mobile-sheet-body"></div>
+  </section>
+  <button id="mobile-fab" class="mobile-fab mobile-only" type="button" aria-label="Tạo sự kiện mới" title="Tạo sự kiện mới">
+    <span data-icon="plus" data-icon-size="20" aria-hidden="true"></span>
+  </button>
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav mobile-only" aria-label="Điều hướng chính trên di động">
+    <button type="button" class="mobile-nav-btn active" data-mobile-tab="month" aria-pressed="true" aria-current="page">
+      <span class="mobile-nav-icon" data-icon="calendar" data-icon-size="16" aria-hidden="true"></span>
+      <span class="mobile-nav-label">Tháng</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="3day" aria-pressed="false">
+      <span class="mobile-nav-icon" data-icon="clock" data-icon-size="16" aria-hidden="true"></span>
+      <span class="mobile-nav-label">3 ngày</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="agenda" aria-pressed="false">
+      <span class="mobile-nav-icon" data-icon="inbox" data-icon-size="16" aria-hidden="true"></span>
+      <span class="mobile-nav-label">Lịch trình</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="lifeos" aria-pressed="false">
+      <span class="mobile-nav-icon" data-icon="flame" data-icon-size="16" aria-hidden="true"></span>
+      <span class="mobile-nav-label">Life OS</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="ai" aria-pressed="false">
+      <span class="mobile-nav-icon" data-icon="spark" data-icon-size="16" aria-hidden="true"></span>
+      <span class="mobile-nav-label">AI</span>
+    </button>
+  </nav>
   <div id="modal-root" class="modal-root hidden"></div>
 
-  <script defer src="js/date.js?v=20261228c"></script>
-  <script defer src="js/lunar.js?v=20261228c"></script>
-  <script defer src="js/icons.js?v=20261228c"></script>
-  <script defer src="js/recurrence.js?v=20261228c"></script>
-  <script defer src="js/store.js?v=20261228c"></script>
-  <script defer src="js/audio.js?v=20261228c"></script>
-  <script defer src="js/pixel-world.js?v=20261228c"></script>
-  <script defer src="js/calendar-views.js?v=20261228c"></script>
-  <script defer src="js/dialog.js?v=20261228c"></script>
-  <script defer src="js/pickers.js?v=20261228c"></script>
-  <script defer src="js/event-form.js?v=20261228c"></script>
-  <script defer src="js/modal.js?v=20261228c"></script>
-  <script defer src="js/interactions.js?v=20261228c"></script>
-  <script defer src="js/toast.js?v=20261228c"></script>
-  <script defer src="js/habits.js?v=20261228c"></script>
-  <script defer src="js/tasks.js?v=20261228c"></script>
-  <script defer src="js/analytics.js?v=20261228c"></script>
-  <script defer src="js/focus.js?v=20261228c"></script>
-  <script defer src="js/ai.js?v=20261228c"></script>
-  <script defer src="js/ai-ui.js?v=20261228c"></script>
-  <script defer src="js/cmdk.js?v=20261228c"></script>
-  <script defer src="js/firebase-config.js?v=20261228c"></script>
-  <script defer src="js/sync-core.js?v=20261228c"></script>
-  <script defer src="js/sync-ui.js?v=20261228c"></script>
-  <script defer src="js/pwa.js?v=20261228c"></script>
-  <script defer src="js/reminders.js?v=20261228c"></script>
-  <script defer src="js/rollover.js?v=20261228c"></script>
-  <script defer src="js/app.js?v=20261228c"></script>
-  <script type="module" src="js/sync.js?v=20261228c"></script>
+  <script defer src="js/date.js?v=20261228d"></script>
+  <script defer src="js/lunar.js?v=20261228d"></script>
+  <script defer src="js/icons.js?v=20261228d"></script>
+  <script defer src="js/recurrence.js?v=20261228d"></script>
+  <script defer src="js/store.js?v=20261228d"></script>
+  <script defer src="js/audio.js?v=20261228d"></script>
+  <script defer src="js/pixel-world.js?v=20261228d"></script>
+  <script defer src="js/calendar-views.js?v=20261228d"></script>
+  <script defer src="js/dialog.js?v=20261228d"></script>
+  <script defer src="js/pickers.js?v=20261228d"></script>
+  <script defer src="js/event-form.js?v=20261228d"></script>
+  <script defer src="js/ics.js?v=20261228d"></script>
+  <script defer src="js/modal.js?v=20261228d"></script>
+  <script defer src="js/interactions.js?v=20261228d"></script>
+  <script defer src="js/toast.js?v=20261228d"></script>
+  <script defer src="js/habits.js?v=20261228d"></script>
+  <script defer src="js/tasks.js?v=20261228d"></script>
+  <script defer src="js/analytics.js?v=20261228d"></script>
+  <script defer src="js/focus.js?v=20261228d"></script>
+  <script defer src="js/ai.js?v=20261228d"></script>
+  <script defer src="js/ai-ui.js?v=20261228d"></script>
+  <script defer src="js/cmdk.js?v=20261228d"></script>
+  <script defer src="js/firebase-config.js?v=20261228d"></script>
+  <script defer src="js/sync-core.js?v=20261228d"></script>
+  <script defer src="js/sync-ui.js?v=20261228d"></script>
+  <script defer src="js/pwa.js?v=20261228d"></script>
+  <script defer src="js/reminders.js?v=20261228d"></script>
+  <script defer src="js/rollover.js?v=20261228d"></script>
+  <script defer src="js/mobile-ui.js?v=20261228d"></script>
+  <script defer src="js/app.js?v=20261228d"></script>
+  <script type="module" src="js/sync.js?v=20261228d"></script>
 </body>
 </html>

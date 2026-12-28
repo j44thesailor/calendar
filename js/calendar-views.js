@@ -293,9 +293,148 @@
     return ev;
   }
 
+  function isMobileLayout(state) {
+    if (state && typeof state.isMobile === "boolean") return state.isMobile;
+    return typeof window !== "undefined" && Number(window.innerWidth) > 0 && window.innerWidth <= 768;
+  }
+
+  function buildMobileDayEventsMap(visibleEvents) {
+    const map = Object.create(null);
+    const seen = Object.create(null);
+    for (let i = 0; i < visibleEvents.length; i++) {
+      const e = visibleEvents[i];
+      if (!e) continue;
+      const iso = e.date;
+      if (!iso) continue;
+      const key = iso + "|" + (e.masterId || e.id) + "|" + (e.occDate || iso);
+      if (seen[key]) continue;
+      seen[key] = true;
+      if (!map[iso]) map[iso] = [];
+      map[iso].push(e);
+    }
+    return map;
+  }
+
+  function renderMobileDayPanelContent(panel, selectedISO, state, mobileByDate, showLunar) {
+    panel.innerHTML = "";
+    panel.dataset.iso = selectedISO;
+    const selDate = Cal.date.parseISODate(selectedISO) || state.currentDate;
+
+    const head = document.createElement("div");
+    head.className = "mobile-day-panel-head";
+    const titles = document.createElement("div");
+    titles.className = "mobile-day-panel-titles";
+
+    const solarEl = document.createElement("div");
+    solarEl.className = "mobile-day-solar";
+    solarEl.textContent = formatDateVN(selDate);
+    titles.appendChild(solarEl);
+
+    if (showLunar && Cal.lunar) {
+      const lunar = Cal.lunar.fromISODate(selectedISO);
+      if (lunar) {
+        const lunarRow = document.createElement("div");
+        lunarRow.className = "mobile-day-lunar";
+        const fullTxt = typeof Cal.lunar.formatFull === "function"
+          ? Cal.lunar.formatFull(lunar)
+          : (lunar.day + "/" + lunar.month + (lunar.leap ? " (nhuận)" : "") + " Âm lịch");
+        const lText = document.createElement("span");
+        lText.textContent = fullTxt;
+        lunarRow.appendChild(lText);
+        const hol = typeof Cal.lunar.getHoliday === "function" ? Cal.lunar.getHoliday(lunar) : null;
+        if (hol && hol.name) {
+          const badge = document.createElement("span");
+          badge.className = "mobile-lunar-holiday" + (hol.major ? " major" : "");
+          badge.textContent = hol.name;
+          lunarRow.appendChild(badge);
+        }
+        titles.appendChild(lunarRow);
+      }
+    }
+    head.appendChild(titles);
+
+    const isRO = Cal.store && typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
+    if (!isRO) {
+      const quickAdd = document.createElement("button");
+      quickAdd.type = "button";
+      quickAdd.className = "btn btn-xs mobile-day-add-btn";
+      quickAdd.dataset.addIso = selectedISO;
+      quickAdd.setAttribute("aria-label", "Thêm sự kiện ngày " + formatDateVN(selDate));
+      if (Cal.icons && typeof Cal.icons.svg === "function") quickAdd.appendChild(Cal.icons.svg("plus", { size: 12 }));
+      else quickAdd.textContent = "+";
+      head.appendChild(quickAdd);
+    }
+    panel.appendChild(head);
+
+    const listEl = document.createElement("div");
+    listEl.className = "mobile-day-panel-list";
+    const dayItems = (mobileByDate[selectedISO] || []).slice().sort(function (a, b) {
+      if (!!a.allDay !== !!b.allDay) return a.allDay ? -1 : 1;
+      const sa = a.start || "", sb = b.start || "";
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      return String(a.title || "").localeCompare(String(b.title || ""));
+    });
+
+    if (dayItems.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "mobile-day-empty";
+      const msg = document.createElement("p");
+      msg.className = "mobile-day-empty-text";
+      msg.textContent = "Không có sự kiện nào trong ngày này.";
+      empty.appendChild(msg);
+      if (!isRO) {
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "btn btn-primary mobile-day-empty-add";
+        addBtn.dataset.addIso = selectedISO;
+        addBtn.textContent = "+ Thêm sự kiện ngày này";
+        empty.appendChild(addBtn);
+      }
+      listEl.appendChild(empty);
+    } else {
+      for (let i = 0; i < dayItems.length; i++) {
+        const e = dayItems[i];
+        const row = document.createElement("div");
+        row.className = "mobile-day-event" + (e.completed === true ? " ev-completed" : "");
+        const col = catColor(e.categoryId);
+        row.style.borderLeftColor = col;
+        const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
+        row.setAttribute("role", "button");
+        row.setAttribute("tabindex", "0");
+        row.setAttribute("aria-label", eventAriaLabel(e, occDate));
+        row.dataset.eventId = e.masterId || e.id;
+        row.dataset.date = e.occDate || e.origDate || e.date;
+        if (occDate) row.dataset.occDate = occDate;
+
+        if (e.taskId) row.appendChild(createEventCheckBtn(e, state));
+        const timeEl = document.createElement("span");
+        timeEl.className = "mobile-day-event-time";
+        timeEl.textContent = e.allDay ? "Cả ngày" : ((e.start || "") + (e.end ? " – " + e.end : ""));
+        row.appendChild(timeEl);
+
+        const bodyEl = document.createElement("div");
+        bodyEl.className = "mobile-day-event-body";
+        const titleEl = document.createElement("div");
+        titleEl.className = "mobile-day-event-title";
+        titleEl.textContent = (e.recurrence ? "↻ " : "") + e.title;
+        bodyEl.appendChild(titleEl);
+        const catEl = document.createElement("div");
+        catEl.className = "mobile-day-event-cat";
+        catEl.textContent = catName(e.categoryId);
+        catEl.style.color = col;
+        bodyEl.appendChild(catEl);
+        row.appendChild(bodyEl);
+
+        listEl.appendChild(row);
+      }
+    }
+    panel.appendChild(listEl);
+  }
+
   function renderMonth(container, state, events) {
     container.innerHTML = "";
     activeCatMap = buildCatMap();
+    const mobile = isMobileLayout(state);
     const year = state.currentDate.getFullYear();
     const month = state.currentDate.getMonth();
     const first = new Date(year, month, 1);
@@ -304,6 +443,10 @@
     const visibleEvents = (events || []).filter(function (e) { return hidden.indexOf(e.categoryId) === -1; });
     const singleDayEvents = [];
     const multiDayMasters = Object.create(null);
+    const mobileByDate = mobile ? buildMobileDayEventsMap(visibleEvents) : null;
+    const selectedISO = (state && typeof state.selectedDate === "string" && Cal.date.parseISODate(state.selectedDate))
+      ? state.selectedDate
+      : Cal.date.toISODate(state.currentDate);
 
     visibleEvents.forEach(function (e) {
       if (isMultiDayEvent(e)) {
@@ -418,6 +561,10 @@
       if (d.getMonth() !== month) cell.classList.add("other-month");
       if (d.getDay() === 0 || d.getDay() === 6) cell.classList.add("weekend");
       if (Cal.date.isSameDay(d, today)) cell.classList.add("today");
+      if (mobile && iso === selectedISO) {
+        cell.classList.add("selected");
+        cell.setAttribute("aria-selected", "true");
+      }
 
       const num = document.createElement("div");
       num.className = "month-daynum";
@@ -502,14 +649,68 @@
       }
 
       const totalCount = coveringSlices.length + daySingles.length;
+      if (mobile) {
+        const dayAll = mobileByDate[iso] || [];
+        const dotsWrap = document.createElement("div");
+        dotsWrap.className = "month-mobile-dots";
+        const dotCount = Math.min(3, dayAll.length);
+        for (let di = 0; di < dotCount; di++) {
+          const dot = document.createElement("span");
+          dot.className = "month-dot";
+          dot.style.background = catColor(dayAll[di].categoryId);
+          dotsWrap.appendChild(dot);
+        }
+        if (dayAll.length > 3) {
+          const plusEl = document.createElement("span");
+          plusEl.className = "month-dot-more";
+          plusEl.textContent = "+" + (dayAll.length - 3);
+          dotsWrap.appendChild(plusEl);
+        }
+        cell.appendChild(dotsWrap);
+      }
       cell.appendChild(list);
       cell.setAttribute("tabindex", "0");
       cell.setAttribute("aria-label", formatDateVN(d) + (totalCount ? ", " + totalCount + " sự kiện" : ""));
       cell.dataset.iso = iso;
       grid.appendChild(cell);
     }
-    renderEmptyHint(container, state, visibleEvents);
-    container.appendChild(grid);
+    if (!mobile) {
+      renderEmptyHint(container, state, visibleEvents);
+      container.appendChild(grid);
+    } else {
+      const splitWrap = document.createElement("div");
+      splitWrap.className = "month-split";
+      grid.classList.add("month-grid-mobile");
+      splitWrap.appendChild(grid);
+
+      const panel = document.createElement("section");
+      panel.className = "mobile-day-panel";
+      panel.setAttribute("aria-label", "Sự kiện trong ngày đã chọn");
+      renderMobileDayPanelContent(panel, selectedISO, state, mobileByDate, showLunar);
+      splitWrap.appendChild(panel);
+
+      grid.addEventListener("click", function (ev) {
+        const cellEl = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".month-cell") : null;
+        if (!cellEl || !cellEl.dataset || !cellEl.dataset.iso) return;
+        const nextIso = cellEl.dataset.iso;
+        const allCells = grid.querySelectorAll(".month-cell");
+        for (let ci = 0; ci < allCells.length; ci++) {
+          const isSel = allCells[ci].dataset && allCells[ci].dataset.iso === nextIso;
+          allCells[ci].classList.toggle("selected", isSel);
+          if (isSel) allCells[ci].setAttribute("aria-selected", "true");
+          else allCells[ci].removeAttribute("aria-selected");
+        }
+        activeCatMap = buildCatMap();
+        renderMobileDayPanelContent(panel, nextIso, state, mobileByDate, showLunar);
+        activeCatMap = null;
+        const onSel = (state && typeof state.onSelectDate === "function")
+          ? state.onSelectDate
+          : (viewHooks && typeof viewHooks.onSelectDate === "function" ? viewHooks.onSelectDate : null);
+        if (onSel) onSel(nextIso);
+      });
+
+      container.appendChild(splitWrap);
+    }
     activeCatMap = null;
   }
 
@@ -693,6 +894,9 @@
     const dates = [];
     if (mode === "day") {
       dates.push(state.currentDate);
+    } else if (mode === "3day") {
+      const baseD = Cal.date.startOfDay(state.currentDate);
+      for (let i = 0; i < 3; i++) dates.push(Cal.date.addDays(baseD, i));
     } else {
       const s = Cal.date.startOfWeek(state.currentDate);
       for (let i = 0; i < 7; i++) dates.push(Cal.date.addDays(s, i));
@@ -1077,11 +1281,13 @@
   }
 
   function renderWeek(container, state, events) { renderTimeGrid(container, state, events, "week"); }
+  function renderThreeDay(container, state, events) { renderTimeGrid(container, state, events, "3day"); }
   function renderDay(container, state, events) { renderTimeGrid(container, state, events, "day"); }
 
   Cal.views = {
     renderMonth: renderMonth,
     renderWeek: renderWeek,
+    renderThreeDay: renderThreeDay,
     renderDay: renderDay,
     renderAgenda: renderAgenda,
     renderSearchResults: renderSearchResults,
