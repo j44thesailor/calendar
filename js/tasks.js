@@ -360,8 +360,22 @@
       delBtn.addEventListener("click", function (e) {
         e.stopPropagation();
         if (isReadOnly()) return;
+        const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
         if (Cal.store.deleteTask(t.id)) {
           if (shouldSelfRender()) render(lastContainer);
+          if (Cal.toast && typeof Cal.toast.show === "function") {
+            Cal.toast.show("Đã xóa việc \"" + t.title + "\"", {
+              type: "info",
+              timeout: 10000,
+              actionLabel: undo ? "Hoàn tác" : undefined,
+              onAction: undo ? function () {
+                if (undo()) {
+                  if (shouldSelfRender()) render(lastContainer);
+                  Cal.toast.show("Đã hoàn tác xóa việc", { type: "success" });
+                }
+              } : undefined
+            });
+          }
         }
       });
 
