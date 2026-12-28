@@ -1,5 +1,5 @@
 /* Sanctuary Calendar Service Worker (zero dependencies).
- * Integrator: keep CACHE_VERSION in sync with index.html ?v= and include all local Wave 3 scripts in PRECACHE_URLS.
+ * Keep CACHE_VERSION in sync with index.html ?v= and PRECACHE_URLS in sync with local assets.
  */
 "use strict";
 

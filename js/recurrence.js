@@ -158,7 +158,7 @@
 
     const r = ev.recurrence;
     if (!r || typeof r !== "object") return out;
-    // Âm lịch sẽ được mở rộng ở Wave 3 (3D); không dùng toán dương lịch.
+    // Bỏ qua chuỗi lặp âm lịch vì hàm này chỉ mở rộng theo dương lịch.
     if (r.calendar === "lunar") return out;
     if (r.freq !== "daily" && r.freq !== "weekly" && r.freq !== "monthly" && r.freq !== "yearly") return out;
     if (!Number.isInteger(r.interval) || r.interval < 1) return out;

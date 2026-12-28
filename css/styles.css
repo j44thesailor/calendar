@@ -2008,7 +2008,7 @@ body.focus-mode-open #status-bar {
   .mobile-only { display: unset !important; }
   .mobile-only[hidden] { display: none !important; }
 
-  /* Tắt blur thừa trên mobile để cuộn 60fps & tiết kiệm pin (L09 sạch) */
+  /* Tắt blur thừa trên mobile để cuộn 60fps và tiết kiệm pin */
   .month-grid, .tg-body, #ai-dock, #status-bar,
   .analytics-kpi-card, .heatmap-card, .category-stats-card {
     backdrop-filter: none;

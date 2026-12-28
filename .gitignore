@@ -1,0 +1,11 @@
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local temporary & AI session artifacts
+HANDOFF.md
+*.zip
+*.log
+.claude/
+.openclaude/

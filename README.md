@@ -3,7 +3,8 @@
 Ứng dụng quản lý lịch và nhịp sống hằng ngày chạy hoàn toàn trên trình duyệt bằng HTML/CSS/JS thuần — **không cần npm, không cần build**. Dữ liệu mặc định lưu trong `localStorage` của trình duyệt (local-first) và hỗ trợ đồng bộ đa thiết bị qua Google/Firestore. Giao diện tiếng Việt theo phong cách **Cozy Pixel-Modern (70/30)**: kết hợp chữ `Inter` / `JetBrains Mono` dễ đọc, bo góc pixel 2px sắc nét, bộ icon SVG `16×16` pixel thủ công và khung cảnh **Living Pixel Sanctuary** phản ứng theo mùa, ngày/đêm, thói quen và phiên tập trung.
 
 ## Tính năng
-- **5 chế độ xem lịch & Life OS**: **Tháng** (kèm thanh sự kiện nhiều ngày vắt ngang tuần), **Tuần**, **Ngày**, **Lịch trình (Agenda 60 ngày)** và **Thống kê (Analytics)**; mini-calendar điều hướng nhanh có chấm sự kiện.
+- **6 chế độ xem lịch & Life OS**: **Tháng** (kèm thanh sự kiện nhiều ngày vắt ngang tuần; trên mobile dùng **Split View** lưới chấm + danh sách ngày đang chọn), **Tuần**, **3 ngày** (tối ưu cho điện thoại), **Ngày**, **Lịch trình (Agenda 60 ngày)** và **Thống kê (Analytics)**; mini-calendar điều hướng nhanh có chấm sự kiện.
+- **Trải nghiệm Mobile chuyên biệt (`<= 768px`)**: header 1 dòng gọn, **Bottom Navigation Bar** 5 tab (`Tháng`, `3 ngày`, `Lịch trình`, `Life OS`, `AI`), nút `+` nổi (FAB), AI & Life OS dạng **Bottom Sheet** vuốt xuống để đóng, cử chỉ vuốt ngang chuyển tháng/3 ngày/ngày, và nút 1 chạm **Lưu vào lịch máy (`.ics`)** chuẩn RFC 5545 để đặt báo thức gốc trên iOS/Android.
 - **Sự kiện toàn diện**: tạo, sửa, xóa; kéo tạo/di chuyển/đổi thời lượng trên lưới Tuần/Ngày hoặc kéo đổi ngày ở Tháng (đều có **Hoàn tác**); hỗ trợ sự kiện **Cả ngày**, **vắt qua nửa đêm / nhiều ngày**, lặp lại hằng ngày / tuần (chọn thứ) / tháng / **năm** (có ngày kết thúc hoặc **theo số lần**, loại trừ từng buổi hoặc sửa từ buổi này trở đi); **phóng to/thu nhỏ trục giờ** (`Ctrl/Cmd + cuộn` hoặc nút `+/-`, lưu mức zoom theo máy).
 - **Nền Pixel Art toàn màn hình (`480×270`) + Lịch kính mờ (Frosted Glass)**: 6 khung cảnh sống vẽ bằng Canvas 2D (**Hồ 4 mùa**, **Hải đăng**, **Trạm mưa**, **Đảo nổi**, **Chùa Nhật**, **Nhà trà bên sông**) kèm ảnh/GIF/video nền riêng (IndexedDB), chuyển đổi 4 mùa, ánh sáng **Sáng / Trưa / Chiều / Đêm**, nút **Ngắm cảnh (`P`)**, tương phản chữ đạt chuẩn WCAG AA `>= 4.5:1`.
 - **Hoàn tác mọi nơi & Trạm khôi phục**: mọi thao tác xóa (sự kiện, danh mục, thói quen kèm nhật ký, mốc đếm ngược, việc cần làm, dọn dữ liệu cũ) đều có toast **Hoàn tác**; hộp dung lượng (nút đèn LED góc trái dưới) có **Trạm khôi phục** liệt kê 3 bản sao lưu gần nhất với `updatedAt` mới an toàn khi đồng bộ nhiều máy.
@@ -13,7 +14,7 @@
 - **Thói quen & Mốc đếm ngược**: check 1 chạm hằng ngày, đếm chuỗi liên tiếp (streak), tạo/sửa/xóa mốc đếm ngược tới sự kiện quan trọng.
 - **Việc cần làm (Task Inbox)**: thêm nhanh việc (30p / 60p / 90p + danh mục), kéo trực tiếp vào lưới Tuần/Ngày để đặt khung giờ (hoặc bấm nút xếp lịch nhanh trên di động), đồng bộ trạng thái hoàn thành 2 chiều giữa Task và Event.
 - **Thống kê & Heatmap 365 ngày**: biểu đồ nhiệt pixel cả năm tổng hợp từ sự kiện, thói quen và phút tập trung; biểu đồ phân bổ thời gian theo danh mục.
-- **Zen Focus Mode (`F`) & Web Audio**: màn hình tập trung toàn cảnh Pixel Sanctuary lửa trại, đồng hồ `25p` / `50p` / **Theo sự kiện**, trộn âm thanh nền tổng hợp (**Mưa / Lửa trại / Brown Noise**, tắt mặc định, không dùng file audio ngoài), ghi chú nhanh và tự động lưu phút tập trung.
+- **Zen Focus Mode (`F`) & Web Audio**: màn hình tập trung toàn cảnh Pixel Sanctuary lửa trại, đồng hồ `25p` / `50p` / **Theo sự kiện**, trộn âm thanh nền chất lượng studio (**Mưa / Lửa trại / Brown Noise** trong `assets/audio/`, tự chuyển về âm tổng hợp khi offline/lỗi) kèm trình phát **Nhạc nền** (3 bản Lo-Fi CC0, vòng lặp YouTube hoặc file MP3/MP4 cục bộ), ghi chú nhanh và tự động lưu phút tập trung.
 - **Bảng lệnh nhanh (`Ctrl+K` / `Cmd+K`)**: tìm sự kiện trực tiếp, nhảy nhanh tới ngày (`25/12`, `hôm nay`, `mai`, `tháng 9`), chuyển view, đổi Sáng/Tối, đổi mùa Sanctuary, mở Focus Mode hoặc tạo mới.
 - **Danh mục & Giao diện**: 3 danh mục mặc định + tạo/xóa danh mục tùy chỉnh; chế độ **Sáng / Tối** và 4 bảng màu nhấn theo mùa; phím tắt đầy đủ (`?` để xem).
 - **Trợ lý AI xếp lịch**: nhắn tiếng Việt tự nhiên để tạo, sửa, dời, xóa sự kiện (kể cả cả ngày, nhiều ngày, lặp hằng năm, theo số lần, danh mục tự tạo) hoặc thêm Task / Đếm ngược; hiển thị **Ghost Preview** trực tiếp trên lưới Tuần/Ngày (`Trước → Sau`) kèm cảnh báo trùng lịch; hỗ trợ **dán/tải ảnh** thời khóa biểu (`<= 4MB`) và **nhập giọng nói tiếng Việt (`vi-VN`)**.
@@ -36,6 +37,7 @@
 index.html              # Trang chính, CSP, manifest PWA, bố cục Shell + Sanctuary + Focus/CmdK
 manifest.webmanifest    # Web App Manifest để cài PWA ra màn hình chính
 sw.js                   # Service Worker viết tay cache theo ?v= (không cache Firebase/AI)
+assets/audio/           # Âm thanh nền studio & 3 bản nhạc Lo-Fi CC0 (kèm CREDITS.md)
 assets/icons/           # Bộ icon pixel PWA (SVG + PNG 192/512/maskable)
 css/styles.css          # Cozy Pixel-Modern 70/30 design system, dark/light theme, 4-season accents, responsive
 js/date.js              # Hàm ngày/giờ thuần (Cal.date)
@@ -49,7 +51,8 @@ js/calendar-views.js    # Render thuần Tháng/Tuần/Ngày/Agenda/Mini-cal, zo
 js/dialog.js            # Bẫy focus dùng chung có xếp chồng cho mọi hộp thoại/popover (Cal.dialog)
 js/pickers.js           # Ô chọn ngày/giờ/danh mục hỗ trợ bàn phím đầy đủ (Cal.pickers)
 js/event-form.js        # Logic tạo patch & kiểm tra form sự kiện thuần (Cal.eventForm)
-js/modal.js             # Hộp thoại sự kiện, nhập JSON, phím tắt, danh mục, Trạm khôi phục (Cal.modal)
+js/ics.js               # Xuất sự kiện ra file .ics chuẩn RFC 5545 (Cal.ics)
+js/modal.js             # Hộp thoại sự kiện, xuất .ics, nhập JSON, phím tắt, danh mục, Trạm khôi phục (Cal.modal)
 js/interactions.js      # Kéo-thả tạo/di chuyển/resize, wheel zoom --hh, kéo Task vào timegrid (Cal.interactions)
 js/toast.js             # Thông báo toast kèm nút Hoàn tác (Cal.toast)
 js/habits.js            # Thói quen hằng ngày, streak & mốc đếm ngược có Hoàn tác (Cal.habits)
@@ -65,12 +68,15 @@ js/sync-ui.js           # Nút tài khoản ở header + chỉ báo trạng thá
 js/pwa.js               # Đăng ký Service Worker & toast xác nhận Tải lại khi có bản mới (Cal.pwa)
 js/reminders.js         # Bộ máy nhắc trước giờ 1 timer, chống trùng đa tab (Cal.reminders)
 js/rollover.js          # Thẻ dời việc dở dang hằng ngày dùng batch() + Hoàn tác (Cal.rollover)
+js/mobile-ui.js         # Giao diện Mobile (Bottom Nav, FAB, AI/Life OS Bottom Sheet, trạng thái offline) (Cal.mobile)
 js/app.js               # Trạng thái UI, phím tắt toàn cục & điều phối các module
 js/sync.js              # ES module: nạp Firebase SDK từ CDN gstatic và gắn backend vào Cal.sync
 firestore.rules         # Quy tắc bảo mật Firestore (publish thủ công)
 tests/
-  helpers.js            # Sandbox Node vm giả lập DOM/Canvas/localStorage
-  run.js                # Bộ test tự động (296 test)
+  helpers.js            # Sandbox Node vm giả lập DOM/Canvas/localStorage và cloud giao dịch
+  lint.js               # Kiểm tra tĩnh 12 rule kiến trúc (kèm lint-allow.json & lint-fixtures/)
+  run.js                # Bộ chạy test tự động (605 test × 3 múi giờ, nạp thêm tests/cases/*.js)
+  bench.js              # Đo hiệu năng trước/sau so với tests/baseline.json
   live-ai.js            # Script test độc lập với OpenRouter thật
 AGENTS.md               # Quy trình làm việc git/kiểm thử trong repo
 ARCHITECTURE.md         # Kiến trúc chi tiết, schema & ranh giới module
@@ -84,8 +90,8 @@ Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt.
   - `events` (gồm cả `allDay`, `endDate`, `taskId`, `completed`, `recurrence`...)
   - `settings` đồng bộ: `hiddenCategories`, `customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`.
 - **Dữ liệu CHỈ LƯU CỤC BỘ trên từng máy (không bao giờ đồng bộ)**:
-  - Cài đặt AI (`calendar.v1.ai`, gồm API key)
-  - Tùy chọn hiển thị/thiết bị trong `settings`: `sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`.
+  - Cài đặt AI (`calendar.v1.ai`, gồm API key theo từng nhà cung cấp)
+  - Tùy chọn hiển thị/thiết bị (`calendar.v1.prefs`): `sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`.
 
 ### Thiết lập (làm một lần)
 1. Vào [Firebase console](https://console.firebase.google.com) → tạo project (gói Spark miễn phí). Không cần Analytics, Hosting hay Storage.
@@ -94,7 +100,7 @@ Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt.
 4. **Build → Firestore Database → Create database** (production mode).
 5. **Publish `firestore.rules`**: Firestore Database → tab **Rules** → dán toàn bộ nội dung file `firestore.rules` → **Publish** (hoặc `firebase deploy --only firestore:rules`).
 6. Điền `js/firebase-config.js` bằng cấu hình web app từ Firebase console (giá trị công khai theo thiết kế; bảo mật nằm ở `firestore.rules`). Không cần npm vì SDK được nạp từ CDN `gstatic` trong `js/sync.js`.
-7. **Bật GitHub Pages**: repo → Settings → Pages → Source: nhánh `main` (thư mục `/ (root)`). App chạy tại `https://j44thesailor.github.io/haha/`.
+7. **Bật GitHub Pages**: repo → Settings → Pages → Source: nhánh `main` (thư mục `/ (root)`). App chạy tại `https://j44thesailor.github.io/calendar/`.
 
 ### Dùng trên điện thoại
 - Mở địa chỉ GitHub Pages bằng Safari/Chrome → bấm **Đăng nhập Google**.

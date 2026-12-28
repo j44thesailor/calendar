@@ -129,11 +129,11 @@ Separate `localStorage` keys (never synced, never included in JSON export):
   - `sw.js` caches the same-origin app shell keyed by `CACHE_VERSION` (synced with `index.html` `?v=`), strictly bypassing non-GET, cross-origin, Firebase, and AI requests; updates wait until the user clicks "Tải lại" in `Cal.pwa`'s toast (`SKIP_WAITING`).
   - `Cal.reminders` schedules strictly 1 `setTimeout` for the nearest upcoming `reminderMin` event, recovers missed reminders after sleep/wake within grace window, deduplicates across tabs via `BroadcastChannel("sanctuary.reminders.v1")`, and only requests `Notification` permission when explicitly triggered by the user.
   - `Cal.rollover` displays a compact once-per-day banner (<= 2 lines, Esc-dismissible) for unfinished past scheduled tasks and moves them to today in one `Cal.store.batch()` + `undoPoint()` transaction.
-  - Every destructive action (`deleteEvent`, `deleteCategory`, `deleteHabit`, `deleteCountdown`, `deleteTask`, `purgeBefore`) provides a toast Undo via `Cal.store.undoPoint()` (`L10` clean with 0 allowlist exceptions).
+  - Every destructive action (`deleteEvent`, `deleteCategory`, `deleteHabit`, `deleteCountdown`, `deleteTask`, `purgeBefore`) provides a toast Undo via `Cal.store.undoPoint()`.
 
 ---
 
-## Subsystems (Stages 1–6)
+## Subsystems
 
 ### Cozy Pixel-Modern Hybrid (70/30) Design, Full-Screen Frosted Glass & Icons (`js/icons.js`, `css/styles.css`, `js/app.js`, `js/sync-ui.js`)
 - Typography: `Inter` (`--font-sans`) for crisp Vietnamese readability paired with tabular `JetBrains Mono` (`--font-mono` / `--font-pixel`) for timers (`MM:SS`), day numbers, `Ctrl+K`, zoom badge, and HUD metadata (never using ambiguous pixel display glyphs).
@@ -156,7 +156,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - Shared scene kit (`px*` helpers: `pxSky`, `pxDisc`, `pxCloud`, `pxCloudBank`, `pxMirror`, `pxWaves`, `pxAurora`, `pxSpruce`, `pxBare`, `pxWeather`…) sits before the scenes; `pxMirror` flips the already lit frame about one waterline.
 - Lazy G-buffer bake cache per `scene|mode|season[|phase]` (~45–60ms cold first bake, ~1ms cached switch) ensures zero browser stall across all GPUs.
 - Pure testable helpers: `getSeasonForMonth(month1to12, seasonMode)`, `getDayPhase(hourFloat)` (`dawn`/`day`/`dusk`/`night` + `nightFactor` + `windowsLit`), `computePixelActive(threshold, progress)`, `computeIceFrozen(shoreDist, noise, winterProgress)`, `normalizeSceneId(id)`.
-- Supports `scene`, `animate` (default `true` so ambient art animates smoothly even when OS window animations are disabled), `seasonMode`, `timeMode` (`auto|dawn|day|dusk|night`, harmonizing `auto` with Dark/Light UI theme across all 5 scenes), `habitDoneCount`, `focusActive`, and instant `seasonProgress` snap under `prefers-reduced-motion: reduce`.
+- Supports `scene`, `animate` (default `true` so ambient art animates smoothly even when OS window animations are disabled), `seasonMode`, `timeMode` (`auto|dawn|day|dusk|night`, harmonizing `auto` with Dark/Light UI theme across all 6 scenes), `habitDoneCount`, `focusActive`, and instant `seasonProgress` snap under `prefers-reduced-motion: reduce`.
 
 ### Vietnamese Lunar Calendar (`js/lunar.js`)
 - Offline Ho Ngoc Duc astronomical calculation (`TIMEZONE = 7` GMT+7) supporting leap months.
@@ -184,7 +184,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 ### Command Palette (`js/cmdk.js`)
 - Global `Ctrl+K` / `Cmd+K` and `#btn-cmdk` trigger opening `#cmdk-overlay`.
 - `Cal.cmdk.init(hooks)` accepts decoupled callbacks (`onNavigate`, `onSwitchView`, `onToggleTheme`, `onNewEvent`, `onAddTask`, `onOpenFocus`, `onSetSeason`, `onSetScene`, `getState`).
-- Supports live event search (`-90..+365` days), `parseQuickDate` (`"25/12"`, `"2026-12-25"`, `"hôm nay"`, `"mai"`, `"tháng 9"`), view switching, theme toggle, Focus Mode, scene switching (`lakeside`/`lighthouse`/`rain`/`island`/`temple`), season selection, and keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Esc`).
+- Supports live event search (`-90..+365` days), `parseQuickDate` (`"25/12"`, `"2026-12-25"`, `"hôm nay"`, `"mai"`, `"tháng 9"`), view switching, theme toggle, Focus Mode, scene switching (`lakeside`/`lighthouse`/`rain`/`island`/`temple`/`teahouse`), season selection, and keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Esc`).
 
 ### Multi-Day Spanning, Timeline Zoom & Ghost Preview (`js/calendar-views.js` + `js/interactions.js`)
 - **Timeline Zoom**: `Cal.views.getHourHeight()` / `setHourHeight(px)` (clamped `36..84`, live `Cal.views.HOUR_HEIGHT` getter). `Ctrl/Cmd + Wheel` on `.tg-body` adjusts `hourHeight` by `±6px` anchored to cursor time and persists via `Cal.store.setSettings({ hourHeight })`; header zoom controls provide `+/-` step buttons.
@@ -215,7 +215,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 ## Performance & Runtime Optimizations
 - **Store, Device Prefs & Sync cache (`js/store.js`, `js/sync-core.js`, `js/ai.js`)**: device-local preferences live in `calendar.v1.prefs` and emit `notify("pref")`, completely skipping `calendar.v1` serialization and `Cal.sync.signature()`/`getSyncPayload()`. `Cal.store.batch(fn)` batches multi-op mutations (such as AI `applyOps()`) into 1 snapshot, 1 `save()`, 1 `bumpSyncRevision()`, and 1 `notify()`. `sync-core.js` caches local payload/signature/hash by `Cal.store.getSyncRevision()`. `getSyncPayloadSize()` caches live byte counts by `syncRevision`, with `O(1)` cached category ID lookups and `structuredClone` snapshots.
 - **Render, Zoom & Search caches (`js/date.js`, `js/lunar.js`, `js/recurrence.js`, `js/calendar-views.js`, `js/interactions.js`, `js/cmdk.js`, `js/app.js`, `js/habits.js`, `js/tasks.js`)**: timeline layout uses CSS `--hh` so `Ctrl/Cmd + Wheel` zoom updates `--hh` directly with 0 synchronous `renderAll()` and 200ms debounced save; `app.js` coalesces multiple non-pref notifications per animation frame (`rAF`), applies lightweight pref updates without full re-renders, and preserves focus, in-progress form typing, and scroll position; `habits.js`/`tasks.js` avoid double renders; `cmdk.js` pre-filters raw master events with a normalized string cache keyed by `id`/`updatedAt` before expanding matches; `recurrence.js` uses UTC day math + ISO string comparisons; shared `Intl.DateTimeFormat("vi-VN")` and bounded `Cal.lunar` caches.
-- **Canvas, CSS & Media (`js/pixel-world.js`, `js/audio.js`, `js/focus.js`, `css/styles.css`, `index.html`)**: automatic `document.visibilitychange` `rAF` pause/resume, bounded LRU G-buffer bake cache (`DEFERRED_CACHE_MAX = 6`), Web Audio `AudioContext.suspend()` after 3s idle silence, cached IndexedDB connections (`sanctuary.media.v1`, `sanctuary.music.v1`), curated 14-selector Cozy Frosted Glass blur budget (removing per-item blur from `.agenda-item` while guaranteeing `>= 4.5:1` WCAG AA contrast in both themes and all 5 scenes), `contain: layout style` on `.tg-daycol`, and a single combined Google Fonts request (`Inter` + `JetBrains Mono`).
+- **Canvas, CSS & Media (`js/pixel-world.js`, `js/audio.js`, `js/focus.js`, `css/styles.css`, `index.html`)**: automatic `document.visibilitychange` `rAF` pause/resume, bounded LRU G-buffer bake cache (`DEFERRED_CACHE_MAX = 6`), Web Audio `AudioContext.suspend()` after 3s idle silence, cached IndexedDB connections (`sanctuary.media.v1`, `sanctuary.music.v1`), curated 14-selector Cozy Frosted Glass blur budget (removing per-item blur from `.agenda-item` while guaranteeing `>= 4.5:1` WCAG AA contrast in both themes and all 6 scenes), `contain: layout style` on `.tg-daycol`, and a single combined Google Fonts request (`Inter` + `JetBrains Mono`).
 
 ## Testing
 - Run `node tests/run.js --tz=all` (no npm, no browser required): **605 passing tests** in each of 3 time zones (`Asia/Ho_Chi_Minh`, `America/New_York`, `America/Santiago`), 0 fail, 0 known-failing. Use `--only=<text>` while iterating. Do not set `TZ=` in Git Bash: it is ignored there.

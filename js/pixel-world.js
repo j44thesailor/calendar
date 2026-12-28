@@ -126,7 +126,7 @@
   }
 
   // =========================================================================
-  // CPU DEFERRED 2D PIXEL ART ENGINE (cả 5 cảnh)
+  // CPU DEFERRED 2D PIXEL ART ENGINE (6 cảnh)
   // Zero WebGL shader compile (instant ~30–55ms bake, cached, 0 browser freeze)
   // =========================================================================
 
