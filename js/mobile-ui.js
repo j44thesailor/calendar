@@ -19,6 +19,7 @@
   let detachModalDismiss = null;
   let syncUnsub = null;
   let sidebarAnchor = null;
+  let vvHandler = null;
 
   function isMobile() {
     if (typeof window === "undefined") return false;
@@ -127,6 +128,56 @@
     fab.setAttribute("aria-hidden", hide ? "true" : "false");
   }
 
+  function syncAiViewportOffset() {
+    const dock = document.getElementById("ai-dock");
+    if (!dock || !dock.style) return;
+    if (!aiSheetOpen || typeof window === "undefined" || !window.visualViewport) {
+      dock.style.bottom = "";
+      dock.classList.remove("kb-open");
+      return;
+    }
+    const vv = window.visualViewport;
+    if (typeof vv.scale === "number" && vv.scale > 1.01) {
+      dock.style.bottom = "";
+      dock.classList.remove("kb-open");
+      return;
+    }
+    const offset = Math.max(0, Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0)));
+    if (offset > 60) {
+      dock.style.bottom = offset + "px";
+      dock.classList.add("kb-open");
+    } else {
+      dock.style.bottom = "";
+      dock.classList.remove("kb-open");
+    }
+  }
+
+  function attachViewportSync() {
+    if (vvHandler || typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    if (typeof vv.addEventListener !== "function") return;
+    vvHandler = syncAiViewportOffset;
+    vv.addEventListener("resize", vvHandler);
+    vv.addEventListener("scroll", vvHandler);
+    syncAiViewportOffset();
+  }
+
+  function detachViewportSync() {
+    if (vvHandler && typeof window !== "undefined" && window.visualViewport) {
+      const vv = window.visualViewport;
+      if (typeof vv.removeEventListener === "function") {
+        vv.removeEventListener("resize", vvHandler);
+        vv.removeEventListener("scroll", vvHandler);
+      }
+    }
+    vvHandler = null;
+    const dock = document.getElementById("ai-dock");
+    if (dock) {
+      if (dock.style) dock.style.bottom = "";
+      dock.classList.remove("kb-open");
+    }
+  }
+
   function openAiSheet() {
     if (lifeOsSheetOpen) closeLifeOsSheet();
     const dock = document.getElementById("ai-dock");
@@ -137,6 +188,7 @@
     setBackdropVisible(true);
     setActiveTab("ai");
     bindEscape();
+    attachViewportSync();
     releaseCurrentTrap();
     if (Cal.dialog && typeof Cal.dialog.trap === "function") {
       releaseTrap = Cal.dialog.trap(dock);
@@ -150,10 +202,11 @@
   function closeAiSheet() {
     if (!aiSheetOpen) return false;
     aiSheetOpen = false;
+    detachViewportSync();
     const dock = document.getElementById("ai-dock");
     if (dock) {
       dock.classList.remove("sheet-open");
-      if (dock.style) { dock.style.transform = ""; dock.style.transition = ""; }
+      if (dock.style) { dock.style.transform = ""; dock.style.transition = ""; dock.style.bottom = ""; }
     }
     if (document.body) document.body.classList.remove("mobile-ai-sheet-open");
     if (!lifeOsSheetOpen) {
@@ -366,6 +419,7 @@
   function destroy() {
     if (aiSheetOpen) closeAiSheet();
     if (lifeOsSheetOpen) closeLifeOsSheet();
+    detachViewportSync();
     restoreLifeOsToSidebar();
     unbindEscape();
     releaseCurrentTrap();

@@ -171,4 +171,51 @@ module.exports = function (t) {
     assertEqual(env.Cal.store.getSettings().view, "3day", "view 3day lưu trong prefs");
     assertEqual(env.document.getElementById("view-container").querySelectorAll(".tg-daycol").length, 3, "app render 3 cột ở view 3day");
   });
+
+  test("4A: mobile CSS gỡ stacking context trên #app-body/#main và Cal.mobile nâng AI sheet theo visualViewport", function () {
+    const css = fs.readFileSync(path.join(ROOT, "css", "styles.css"), "utf8");
+    const mobileIdx = css.indexOf("@media (max-width: 768px)");
+    assert(mobileIdx !== -1, "có khối @media (max-width: 768px)");
+    const mobileCss = css.slice(mobileIdx);
+    assert(/#app-body\s*\{[^}]*z-index\s*:\s*auto/.test(mobileCss), "mobile CSS đặt #app-body z-index: auto");
+    assert(/#main\s*\{[^}]*z-index\s*:\s*auto/.test(mobileCss), "mobile CSS đặt #main z-index: auto");
+
+    const env = fresh(EMPTY);
+    env.window.innerWidth = 390;
+    env.window.innerHeight = 844;
+    const vvListeners = { resize: [], scroll: [] };
+    const vv = {
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener: function (type, fn) { if (vvListeners[type]) vvListeners[type].push(fn); },
+      removeEventListener: function (type, fn) {
+        if (!vvListeners[type]) return;
+        vvListeners[type] = vvListeners[type].filter(function (f) { return f !== fn; });
+      }
+    };
+    env.window.visualViewport = vv;
+    setupMobileDom(env);
+
+    env.Cal.mobile.init({ getView: function () { return "month"; } });
+    env.Cal.mobile.openAiSheet();
+    const dock = env.document.getElementById("ai-dock");
+    assertEqual(vvListeners.resize.length, 1, "gắn listener resize visualViewport khi mở AI sheet");
+    assertEqual(dock.style.bottom, "", "chưa mở bàn phím thì bottom giữ mặc định");
+
+    // Giả lập bàn phím ảo iOS cao 300px
+    vv.height = 544;
+    vvListeners.resize.forEach(function (fn) { fn(); });
+    assertEqual(dock.style.bottom, "300px", "nâng #ai-dock lên trên bàn phím ảo 300px");
+    assert(dock.classList.contains("kb-open"), "gắn .kb-open khi bàn phím mở");
+
+    // Đóng AI sheet -> reset bottom và gỡ sạch listener
+    env.Cal.mobile.closeAiSheet();
+    assertEqual(dock.style.bottom, "", "reset style.bottom khi đóng AI sheet");
+    assert(!dock.classList.contains("kb-open"), "gỡ .kb-open khi đóng AI sheet");
+    assertEqual(vvListeners.resize.length, 0, "đã gỡ listener resize visualViewport");
+    assertEqual(vvListeners.scroll.length, 0, "đã gỡ listener scroll visualViewport");
+
+    env.Cal.mobile.destroy();
+  });
 };

@@ -2018,6 +2018,7 @@ body.focus-mode-open #status-bar {
 
   /* Header mobile gọn 1 dòng (~48px + safe-area-inset-top) */
   #app-header {
+    z-index: 20;
     width: 100%;
     max-width: 100%;
     flex-wrap: nowrap;
@@ -2084,7 +2085,9 @@ body.focus-mode-open #status-bar {
   #btn-signout { min-height: 44px; }
   .form-field input, .form-field select, .form-field textarea { font-size: 16px; }
 
-  #main { padding-bottom: var(--mobile-nav-h); }
+  /* Gỡ stacking context trên #app-body/#main ở mobile để sidebar và AI sheet nổi trên Bottom Nav và backdrop */
+  #app-body { z-index: auto; }
+  #main { z-index: auto; padding-bottom: var(--mobile-nav-h); }
   #view-container { padding: 6px 6px 8px; }
   #status-bar { display: none; }
 
@@ -2420,7 +2423,7 @@ body.focus-mode-open #status-bar {
     max-height: 82dvh;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
-    background: var(--glass-modal);
+    background: var(--surface);
     border-top: 1px solid var(--border-strong);
     transform: translateY(105%);
     pointer-events: none;
@@ -2431,8 +2434,32 @@ body.focus-mode-open #status-bar {
   #ai-dock.sheet-open {
     transform: translateY(0);
     pointer-events: auto;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.38);
   }
-  #ai-input { min-height: 40px; font-size: 16px; }
+  #ai-dock.kb-open {
+    padding-bottom: 10px;
+  }
+  #ai-dock .ai-panel {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 48dvh;
+  }
+  #ai-dock .ai-form {
+    flex-wrap: wrap;
+    gap: 8px 6px;
+  }
+  #ai-dock .ai-spark { display: none; }
+  #ai-input {
+    order: 0;
+    flex: 1 0 100%;
+    width: 100%;
+    min-height: 42px;
+    font-size: 16px;
+  }
+  #ai-image-btn { order: 1; }
+  #ai-mic-btn { order: 2; }
+  #ai-settings { order: 3; }
+  #ai-send { order: 5; margin-left: auto; min-width: 72px; }
 
   .mobile-bottom-sheet {
     position: fixed;
@@ -2443,14 +2470,17 @@ body.focus-mode-open #status-bar {
     max-height: 82dvh;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
-    background: var(--glass-modal);
+    background: var(--surface);
     border-top: 1px solid var(--border-strong);
     display: flex !important;
     flex-direction: column;
     transform: translateY(105%);
     transition: transform 0.24s ease;
   }
-  .mobile-bottom-sheet.open { transform: translateY(0); }
+  .mobile-bottom-sheet.open {
+    transform: translateY(0);
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.38);
+  }
   .mobile-sheet-body {
     flex: 1 1 auto;
     min-height: 0;
