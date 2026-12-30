@@ -226,4 +226,115 @@ module.exports = function (t) {
     assertEqual(aiCd.group, "Sinh nhật", "AI giữ group");
     assertEqual(aiCd.repeatYearly, true, "AI giữ repeatYearly");
   });
+
+  test("4E: Sửa 5 lỗi UI từ QA (Mobile Month Split-View, Hôm nay không trùng nền, Restore Station chỉ ở Cleanup, sticky all-day, Esc search)", function () {
+    const css = fs.readFileSync(path.join(ROOT, "css", "styles.css"), "utf8");
+    const mobileCss = css.slice(css.indexOf("@media (max-width: 768px)"));
+
+    // 1. Mobile Month Split-View không còn bị min-height: 100% ép .mobile-day-panel về 0px
+    assert(/\.month-grid-mobile\s*\{[^}]*min-height\s*:\s*0/.test(mobileCss), ".month-grid-mobile đặt min-height: 0");
+    assert(/\.month-grid-mobile\s*\{[^}]*grid-template-rows\s*:\s*auto repeat\(6, minmax\(46px, auto\)\)/.test(mobileCss), ".month-grid-mobile đặt hàng 46px");
+
+    // 2. Ô Hôm nay không được chọn đặt background: transparent để không trùng màu chữ var(--accent)
+    assert(/\.month-grid-mobile\s+\.month-cell\.today:not\(\.selected\)\s+\.month-daynum\s*\{[^}]*background\s*:\s*transparent/.test(mobileCss), "ô Hôm nay mobile đặt background: transparent");
+
+    // 3. Hàng Cả ngày và tiêu đề gộp trong .tg-sticky-head, không còn cứng top: 38px
+    assert(css.indexOf(".tg-sticky-head") !== -1, "CSS có .tg-sticky-head");
+    assert(!/\.tg-allday-row\s*\{[^}]*top\s*:\s*38px/.test(css), "bỏ top: 38px cứng trên .tg-allday-row");
+
+    const env = fresh(EMPTY);
+    const { Cal, document } = env;
+    Cal.store.createEvent({ title: "Nghỉ lễ", date: "2026-12-31", allDay: true, categoryId: "personal" });
+    const box = document.createElement("div");
+    Cal.views.renderWeek(box, { currentDate: Cal.date.parseISODate("2026-12-31"), hiddenCategories: [], isMobile: false }, Cal.store.eventsInRange("2026-12-28", "2027-01-03"));
+    const sticky = box.querySelector(".tg-sticky-head");
+    assert(sticky && sticky.querySelector(".tg-header") && sticky.querySelector(".tg-allday-row"), "renderWeek bọc .tg-header và .tg-allday-row trong .tg-sticky-head");
+
+    // 4. Trạm khôi phục chỉ xuất hiện ở openStorageCleanup, không gắn nhầm vào openNew / openQuick / openAddCategory
+    const root = document.createElement("div");
+    root.id = "modal-root";
+    root.classList.add("hidden");
+    document.body.appendChild(root);
+
+    Cal.modal.openNew({ date: "2026-12-31", start: "09:00", end: "10:00" });
+    assertEqual(root.querySelector(".restore-station"), null, "openNew không gắn Trạm khôi phục");
+    Cal.modal.close();
+
+    Cal.modal.openQuick({ date: "2026-12-31", start: "09:00", end: "10:00", anchorRect: { left: 0, right: 10, top: 0, bottom: 10 }, dateLabel: "31/12" });
+    assertEqual(root.querySelector(".restore-station"), null, "openQuick không gắn Trạm khôi phục");
+    Cal.modal.close();
+
+    Cal.modal.openStorageCleanup();
+    assert(root.querySelector(".restore-station"), "openStorageCleanup vẫn có Trạm khôi phục");
+    Cal.modal.close();
+
+    // 5. Mobile search đóng gọn khi bấm Escape
+    env.window.innerWidth = 390;
+    const hdr = document.getElementById("app-header");
+    const searchBtn = document.createElement("button");
+    searchBtn.id = "btn-mobile-search";
+    const searchInput = document.createElement("input");
+    searchInput.id = "search-input";
+    hdr.appendChild(searchBtn);
+    hdr.appendChild(searchInput);
+    document.body.appendChild(hdr);
+    Cal.mobile.init({ getView: function () { return "month"; } });
+    searchBtn.dispatchEvent({ type: "click" });
+    assert(hdr.classList.contains("mobile-search-open"), "đã mở tìm kiếm mobile");
+    searchInput.value = "Review";
+    searchInput.dispatchEvent({ type: "keydown", key: "Escape", preventDefault: function () {} });
+    assert(!hdr.classList.contains("mobile-search-open"), "Esc đóng tìm kiếm mobile");
+    assertEqual(searchInput.value, "", "Esc xóa từ khóa tìm kiếm mobile");
+    Cal.mobile.destroy();
+  });
+
+  test("4E: AI hỗ trợ tạo Thói quen (habits) kèm Hoàn tác, biết ngữ cảnh App và tăng tốc Gemini kèm fallback HTTP 400", async function () {
+    const env = fresh(EMPTY);
+    const { Cal, sandbox } = env;
+
+    // 1. Prompt chứa ngữ cảnh thói quen & nhóm Sự Kiện sẵn có, phân biệt rõ 5 tính năng
+    Cal.store.addHabit({ title: "Chạy bộ", color: "#5fe3a1" });
+    Cal.store.addCountdown({ title: "Tuyết", targetDate: "2001-05-12", group: "Gia đình", repeatYearly: true });
+    const ctx = Cal.ai.buildContext(new Date(2026, 11, 31, 8, 0));
+    assert(ctx.prompt.indexOf("Chạy bộ") !== -1, "prompt liệt kê thói quen hiện có");
+    assert(ctx.prompt.indexOf("Gia đình") !== -1, "prompt liệt kê nhóm Sự Kiện hiện có");
+    assert(ctx.prompt.indexOf("NEVER put habits into tasks") !== -1, "prompt cấm nhầm Thói quen sang To-Do");
+
+    // 2. normalizeResponse + applyOps + Undo cho habits
+    const parsed = Cal.ai.normalizeResponse(JSON.stringify({
+      reply: "Đã tạo thói quen đọc sách hằng ngày.",
+      habits: [{ title: "  Đọc sách 30 phút  ", color: "#6ea8ff" }]
+    }));
+    assertEqual(parsed.habits.length, 1, "chuẩn hóa 1 thói quen");
+    assertEqual(parsed.tasks.length, 0, "không đẩy vào tasks");
+    assertEqual(parsed.total, 1, "total tính cả habits");
+
+    const out = Cal.ai.applyOps(parsed);
+    assertEqual(out.habitsCreated, 1, "applyOps tạo 1 thói quen");
+    assert(Cal.store.getHabits().some(function (h) { return h.title === "Đọc sách 30 phút"; }), "store lưu thói quen mới");
+    assert(out.backupKey && Cal.store.restoreBackup(out.backupKey), "Hoàn tác khôi phục được thói quen vừa tạo");
+    assert(!Cal.store.getHabits().some(function (h) { return h.title === "Đọc sách 30 phút"; }), "đã hoàn tác sạch thói quen mới");
+
+    // 3. Gemini chat gửi reasoning_effort='low' + response_format json_object và tự fallback khi gặp HTTP 400
+    const sentBodies = [];
+    sandbox.fetch = function (_url, init) {
+      const body = JSON.parse(init.body);
+      sentBodies.push(body);
+      if (sentBodies.length === 1) {
+        return Promise.resolve({ ok: false, status: 400, json: function () { return Promise.resolve({ error: { message: "unsupported reasoning_effort" } }); } });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: function () { return Promise.resolve({ choices: [{ message: { content: '{"reply":"ok"}' } }] }); }
+      });
+    };
+    const reply = await Cal.ai.chat({ provider: "gemini", apiKey: "test-key" }, [{ role: "user", content: "hi" }]);
+    assertEqual(reply, '{"reply":"ok"}', "fallback HTTP 400 thành công");
+    assertEqual(sentBodies.length, 2, "gọi 2 lần: 1 lần fast Gemini, 1 lần fallback");
+    assertEqual(sentBodies[0].reasoning_effort, "low", "lần đầu gửi reasoning_effort: low");
+    assertEqual(sentBodies[0].response_format.type, "json_object", "lần đầu gửi response_format json_object");
+    assertEqual(sentBodies[1].reasoning_effort, undefined, "lần fallback bỏ reasoning_effort");
+    assertEqual(sentBodies[1].response_format, undefined, "lần fallback bỏ response_format");
+  });
 };

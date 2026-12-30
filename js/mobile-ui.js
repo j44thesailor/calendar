@@ -21,6 +21,7 @@
   let sidebarAnchor = null;
   let aiDockOrigin = null;
   let vvHandler = null;
+  let searchKeyHandler = null;
 
   function isMobile() {
     if (typeof window === "undefined") return false;
@@ -375,6 +376,22 @@
       });
     }
 
+    function closeMobileSearch() {
+      const hdr = document.getElementById("app-header");
+      const input = document.getElementById("search-input");
+      const btn = document.getElementById("btn-mobile-search");
+      if (hdr) hdr.classList.remove("mobile-search-open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+      if (input) {
+        if (input.value) {
+          input.value = "";
+          if (typeof Event === "function") input.dispatchEvent(new Event("input", { bubbles: true }));
+          else input.dispatchEvent({ type: "input" });
+        }
+        if (typeof input.blur === "function") input.blur();
+      }
+    }
+
     const searchBtn = document.getElementById("btn-mobile-search");
     if (searchBtn) {
       searchBtn.addEventListener("click", function () {
@@ -382,18 +399,26 @@
         const input = document.getElementById("search-input");
         if (!hdr) return;
         const open = !hdr.classList.contains("mobile-search-open");
-        hdr.classList.toggle("mobile-search-open", open);
-        searchBtn.setAttribute("aria-expanded", open ? "true" : "false");
-        if (open && input && typeof input.focus === "function") {
-          input.focus();
-        } else if (!open && input) {
-          if (input.value) {
-            input.value = "";
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          if (typeof input.blur === "function") input.blur();
+        if (open) {
+          hdr.classList.add("mobile-search-open");
+          searchBtn.setAttribute("aria-expanded", "true");
+          if (input && typeof input.focus === "function") input.focus();
+        } else {
+          closeMobileSearch();
         }
       });
+    }
+
+    const searchInput = document.getElementById("search-input");
+    if (searchInput && typeof searchInput.addEventListener === "function") {
+      searchKeyHandler = function (e) {
+        if (e.key !== "Escape") return;
+        const hdr = document.getElementById("app-header");
+        if (!hdr || !hdr.classList.contains("mobile-search-open")) return;
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        closeMobileSearch();
+      };
+      searchInput.addEventListener("keydown", searchKeyHandler);
     }
 
     const periodTitle = document.getElementById("period-title");
@@ -458,6 +483,13 @@
     if (detachLifeOsDismiss) { detachLifeOsDismiss(); detachLifeOsDismiss = null; }
     if (detachModalDismiss) { detachModalDismiss(); detachModalDismiss = null; }
     if (typeof syncUnsub === "function") { syncUnsub(); syncUnsub = null; }
+    if (searchKeyHandler && typeof document !== "undefined") {
+      const sInp = document.getElementById("search-input");
+      if (sInp && typeof sInp.removeEventListener === "function") {
+        sInp.removeEventListener("keydown", searchKeyHandler);
+      }
+      searchKeyHandler = null;
+    }
     if (mql && mqlHandler) {
       if (typeof mql.removeEventListener === "function") mql.removeEventListener("change", mqlHandler);
       else if (typeof mql.removeListener === "function") mql.removeListener(mqlHandler);

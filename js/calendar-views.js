@@ -963,7 +963,10 @@
     zoomOutBtn.addEventListener("click", function () { applyZoom(-6); });
     zoomInBtn.addEventListener("click", function () { applyZoom(6); });
 
-    // header row cuộn cùng các cột, dính đầu khung nhìn theo chiều dọc
+    // nhóm tiêu đề ngày + hàng Cả ngày trong 1 khối sticky duy nhất để không bao giờ che cắt nhau
+    const stickyHead = document.createElement("div");
+    stickyHead.className = "tg-sticky-head";
+
     const header = document.createElement("div");
     header.className = "tg-header";
     const corner = document.createElement("div"); corner.className = "tg-corner"; header.appendChild(corner);
@@ -991,9 +994,9 @@
       }
       header.appendChild(h);
     });
-    body.appendChild(header);
+    stickyHead.appendChild(header);
 
-    // hàng sự kiện Cả ngày (All-day) dính ngay dưới header nếu có
+    // hàng sự kiện Cả ngày (All-day) gắn ngay dưới header trong cùng khối sticky
     if (allDayEvents.length > 0) {
       const adRow = document.createElement("div");
       adRow.className = "tg-allday-row";
@@ -1025,8 +1028,9 @@
         });
         adRow.appendChild(cell);
       });
-      body.appendChild(adRow);
+      stickyHead.appendChild(adRow);
     }
+    body.appendChild(stickyHead);
 
     // hàng lưới: cột giờ + các cột ngày
     const grid = document.createElement("div");

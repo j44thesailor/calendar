@@ -1220,7 +1220,6 @@
     });
 
     box.appendChild(form);
-    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     titleInput.focus();
@@ -1339,7 +1338,6 @@
     });
 
     box.appendChild(form);
-    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     positionQuickPopover(box, anchorRect);
@@ -1558,7 +1556,6 @@
     });
 
     box.appendChild(form);
-    box.appendChild(buildRestoreStationSection());
     root.appendChild(shell.backdrop);
     root.appendChild(box);
     nameInput.focus();

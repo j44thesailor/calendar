@@ -1111,13 +1111,16 @@ body.focus-mode-open #status-bar {
   background: var(--glass-item);
   text-align: center;
 }
+.tg-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex-shrink: 0;
+}
 .tg-header {
   display: flex;
   border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
   background: var(--glass-modal);
-  z-index: 3;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 .tg-corner { width: 60px; flex-shrink: 0; }
@@ -1250,7 +1253,7 @@ body.focus-mode-open #status-bar {
 /* ===== All-day Bar ===== */
 .allday-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--text); cursor: pointer; user-select: none; }
 .allday-toggle input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
-.tg-allday-row { display: flex; border-bottom: 1px solid var(--border); background: var(--glass-modal); position: sticky; top: 38px; z-index: 2; }
+.tg-allday-row { display: flex; border-bottom: 1px solid var(--border); background: var(--glass-modal); }
 .tg-allday-corner { width: 60px; flex-shrink: 0; font-size: 10.5px; font-weight: 600; color: var(--muted); display: flex; align-items: center; justify-content: center; padding: 6px 4px; }
 .tg-allday-col { flex: 1; min-width: 0; border-left: 1px solid var(--border); padding: 4px; display: flex; flex-direction: column; gap: 3px; }
 .tg-allday-event { display: flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--text); padding: 2px 6px; border-radius: 3px; border-left: 3px solid var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -2025,7 +2028,7 @@ body.focus-mode-open #status-bar {
 
 /* ===== AI Dock, Image Preview & Voice Mic ===== */
 #ai-dock { border-top: 1px solid var(--border); background: var(--glass-dock); backdrop-filter: blur(var(--glass-blur)) saturate(1.15); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.15); padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-.ai-panel { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--glass-modal); padding: 10px 12px; }
+.ai-panel { max-height: min(56vh, 460px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--glass-modal); padding: 10px 12px; }
 .ai-panel.hidden { display: none; }
 .ai-image-preview {
   display: inline-flex;
@@ -2247,6 +2250,8 @@ body.focus-mode-open #status-bar {
   .month-grid-mobile {
     flex: 0 0 auto;
     height: auto;
+    min-height: 0;
+    grid-template-rows: auto repeat(6, minmax(46px, auto));
     border-radius: var(--radius);
     background: var(--glass-item);
   }
@@ -2283,6 +2288,7 @@ body.focus-mode-open #status-bar {
     font-weight: 700;
   }
   .month-grid-mobile .month-cell.today:not(.selected) .month-daynum {
+    background: transparent;
     box-shadow: inset 0 0 0 1.5px var(--accent);
     color: var(--accent);
     font-weight: 700;
@@ -2391,6 +2397,7 @@ body.focus-mode-open #status-bar {
   .mobile-day-empty-add { min-height: 40px; padding: 8px 14px; font-size: 13px; }
 
   /* 3-Day View vừa khít chiều ngang điện thoại, không cần cuộn ngang */
+  .timegrid-3day .tg-sticky-head,
   .timegrid-3day .tg-header,
   .timegrid-3day .tg-grid,
   .timegrid-3day .tg-allday-row {
@@ -2451,8 +2458,8 @@ body.focus-mode-open #status-bar {
   .sidebar-backdrop.open { opacity: 1; pointer-events: auto; }
 
   .timegrid-week .tg-daycol, .timegrid-week .tg-dayhead, .timegrid-week .tg-allday-col { min-width: 88px; }
-  .timegrid-week .tg-header, .timegrid-week .tg-grid, .timegrid-week .tg-allday-row { min-width: calc(60px + 7 * 88px); }
-  .timegrid-day .tg-daycol, .timegrid-day .tg-dayhead, .timegrid-day .tg-header, .timegrid-day .tg-grid { min-width: 0; }
+  .timegrid-week .tg-sticky-head, .timegrid-week .tg-header, .timegrid-week .tg-grid, .timegrid-week .tg-allday-row { min-width: calc(60px + 7 * 88px); }
+  .timegrid-day .tg-daycol, .timegrid-day .tg-dayhead, .timegrid-day .tg-sticky-head, .timegrid-day .tg-header, .timegrid-day .tg-grid { min-width: 0; }
   .tg-timecol { position: sticky; left: 0; z-index: 4; background: var(--panel); border-right: 1px solid var(--border); }
   .tg-corner, .tg-allday-corner { position: sticky; left: 0; z-index: 4; background: var(--surface); }
 

@@ -153,14 +153,16 @@
     const evN = evList.length;
     const upN = (result.updates || []).length;
     const delN = (result.deletes || []).length;
+    const habN = (result.habits || []).length;
     const taskN = (result.tasks || []).length;
     const cdN = (result.countdowns || []).length;
-    if (upN === 0 && delN === 0 && taskN === 0 && cdN === 0) {
+    if (upN === 0 && delN === 0 && habN === 0 && taskN === 0 && cdN === 0) {
       const allPoint = evN > 0 && evList.every(function (e) { return e && e.pointInTime === true; });
       return allPoint ? ("Thêm " + evN + " nhắc hẹn") : ("Thêm " + evN + " lịch hẹn");
     }
-    if (evN === 0 && upN === 0 && delN === 0 && cdN === 0) return "Thêm " + taskN + " mục To-Do";
-    if (evN === 0 && upN === 0 && delN === 0 && taskN === 0) return "Thêm " + cdN + " sự kiện";
+    if (evN === 0 && upN === 0 && delN === 0 && taskN === 0 && cdN === 0) return "Thêm " + habN + " thói quen";
+    if (evN === 0 && upN === 0 && delN === 0 && habN === 0 && cdN === 0) return "Thêm " + taskN + " mục To-Do";
+    if (evN === 0 && upN === 0 && delN === 0 && habN === 0 && taskN === 0) return "Thêm " + cdN + " sự kiện";
     return "Áp dụng " + result.total + " thay đổi";
   }
 
@@ -201,6 +203,14 @@
       r.main.appendChild(el("div", "ai-event-title", "🗑 " + op.title));
       r.main.appendChild(el("div", "ai-event-when", whenText(op.before, false)));
       if (op.recurring) r.main.appendChild(el("div", "ai-scope", "Xóa: " + SCOPE_LABEL[op.scope]));
+      list.appendChild(r.li);
+    });
+
+    (result.habits || []).forEach(function (h) {
+      const r = row("new", h.color || "#5fe3a1");
+      r.li.classList.add("ai-habit-item");
+      r.main.appendChild(el("div", "ai-event-title", "🔥 Thói quen: " + h.title));
+      r.main.appendChild(el("div", "ai-event-when", "Thói quen hằng ngày (theo dõi chuỗi streak)"));
       list.appendChild(r.li);
     });
 
@@ -333,7 +343,7 @@
     box.appendChild(urlError);
     box.appendChild(field("Model", model));
     box.appendChild(field("API key", key));
-    box.appendChild(el("div", "ai-note", "Key chỉ lưu trong trình duyệt này (không nằm trong file xuất JSON) và gửi thẳng tới nhà cung cấp. Mỗi nhà cung cấp (hoặc máy chủ tùy chỉnh) có key riêng. Dùng key cá nhân/free, đừng dùng key nhạy cảm."));
+    box.appendChild(el("div", "ai-note", "Key chỉ lưu trong trình duyệt này (không nằm trong file xuất JSON) và gửi thẳng tới nhà cung cấp. Mẹo tốc độ: với Google Gemini, có thể đổi Model sang gemini-flash-lite-latest để phản hồi nhanh hơn nữa."));
 
     const actions = el("div", "ai-actions");
     const save = el("button", "btn btn-primary", "Lưu"); save.type = "submit";
@@ -570,6 +580,7 @@
     if (o.created) parts.push("thêm " + o.created + " lịch hẹn");
     if (o.updated) parts.push("sửa " + o.updated);
     if (o.deleted) parts.push("xóa " + o.deleted);
+    if (o.habitsCreated) parts.push("thêm " + o.habitsCreated + " thói quen");
     if (o.tasksCreated) parts.push("thêm " + o.tasksCreated + " mục To-Do");
     if (o.countdownsCreated) parts.push("thêm " + o.countdownsCreated + " sự kiện");
     return parts.join(", ");
@@ -581,7 +592,7 @@
     const out = Cal.ai.applyOps(pending);
     history = [];
     hidePanel();
-    const done = out.created + out.updated + out.deleted + (out.tasksCreated || 0) + (out.countdownsCreated || 0);
+    const done = out.created + out.updated + out.deleted + (out.habitsCreated || 0) + (out.tasksCreated || 0) + (out.countdownsCreated || 0);
     if (done === 0) {
       const quota = Cal.store.lastSaveReason() === "quota";
       Cal.toast.show(quota ? "Không lưu được: bộ nhớ trình duyệt đã đầy." : "Không áp dụng được thay đổi nào.", { type: "error" });

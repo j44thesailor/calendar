@@ -3,7 +3,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "20261231c";
+const CACHE_VERSION = "20261231d";
 const CACHE_PREFIX = "sanctuary-cache-";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
