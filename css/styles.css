@@ -2361,6 +2361,11 @@ body.focus-mode-open #status-bar {
   body.peek-world .mobile-fab {
     display: none !important;
   }
+  body.mobile-ai-sheet-open .mobile-bottom-nav,
+  body.mobile-lifeos-sheet-open .mobile-bottom-nav {
+    visibility: hidden;
+    pointer-events: none;
+  }
 
   /* Nút + nổi (FAB) góc dưới phải */
   .mobile-fab {

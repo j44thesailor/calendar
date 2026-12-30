@@ -162,9 +162,23 @@
       }
     }
 
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      function onVisibilityChange() {
+        if (document.visibilityState === "visible" && registration && typeof registration.update === "function") {
+          try { Promise.resolve(registration.update()).catch(function () {}); } catch (_) {}
+        }
+      }
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      if (typeof document.removeEventListener === "function") {
+        addCleanup(function () {
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+        });
+      }
+    }
+
     const swUrl = opts.swUrl || "./sw.js";
     const ready = Promise.resolve().then(function () {
-      return swContainer.register(swUrl);
+      return swContainer.register(swUrl, { updateViaCache: "none" });
     }).then(function (reg) {
       if (!initialized) return null;
       watchRegistration(reg);

@@ -19,6 +19,7 @@
   let detachModalDismiss = null;
   let syncUnsub = null;
   let sidebarAnchor = null;
+  let aiDockOrigin = null;
   let vvHandler = null;
 
   function isMobile() {
@@ -178,10 +179,38 @@
     }
   }
 
+  function moveAiDockToBody(dock) {
+    if (!dock || typeof document === "undefined" || !document.body || dock.parentNode === document.body) return;
+    aiDockOrigin = { parent: dock.parentNode, nextSibling: dock.nextSibling || null };
+    const lifeSheet = document.getElementById("mobile-lifeos-sheet");
+    if (lifeSheet && lifeSheet.parentNode === document.body && typeof document.body.insertBefore === "function") {
+      document.body.insertBefore(dock, lifeSheet);
+    } else if (typeof document.body.appendChild === "function") {
+      document.body.appendChild(dock);
+    }
+  }
+
+  function restoreAiDockToOrigin() {
+    const dock = document.getElementById("ai-dock");
+    if (!dock || !aiDockOrigin || !aiDockOrigin.parent) return;
+    const origin = aiDockOrigin;
+    aiDockOrigin = null;
+    if (dock.parentNode === origin.parent) return;
+    if (origin.nextSibling && origin.nextSibling.parentNode === origin.parent && typeof origin.parent.insertBefore === "function") {
+      origin.parent.insertBefore(dock, origin.nextSibling);
+    } else if (typeof origin.parent.appendChild === "function") {
+      origin.parent.appendChild(dock);
+    }
+  }
+
   function openAiSheet() {
     if (lifeOsSheetOpen) closeLifeOsSheet();
     const dock = document.getElementById("ai-dock");
     if (!dock) return false;
+    if (isMobile()) {
+      moveAiDockToBody(dock);
+      if (typeof dock.offsetWidth === "number") void dock.offsetWidth;
+    }
     aiSheetOpen = true;
     dock.classList.add("sheet-open");
     if (document.body) document.body.classList.add("mobile-ai-sheet-open");
@@ -208,6 +237,7 @@
       dock.classList.remove("sheet-open");
       if (dock.style) { dock.style.transform = ""; dock.style.transition = ""; dock.style.bottom = ""; }
     }
+    restoreAiDockToOrigin();
     if (document.body) document.body.classList.remove("mobile-ai-sheet-open");
     if (!lifeOsSheetOpen) {
       setBackdropVisible(false);
@@ -420,6 +450,7 @@
     if (aiSheetOpen) closeAiSheet();
     if (lifeOsSheetOpen) closeLifeOsSheet();
     detachViewportSync();
+    restoreAiDockToOrigin();
     restoreLifeOsToSidebar();
     unbindEscape();
     releaseCurrentTrap();

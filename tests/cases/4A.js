@@ -216,6 +216,17 @@ module.exports = function (t) {
     assertEqual(vvListeners.resize.length, 0, "đã gỡ listener resize visualViewport");
     assertEqual(vvListeners.scroll.length, 0, "đã gỡ listener scroll visualViewport");
 
+    // Khi #ai-dock nằm trong #main, mở AI sheet trên mobile sẽ chuyển thẳng ra document.body và trả lại #main khi đóng
+    const main = env.document.createElement("main");
+    main.id = "main";
+    env.document.body.appendChild(main);
+    main.appendChild(dock);
+    assertEqual(dock.parentNode, main, "#ai-dock bắt đầu trong #main");
+    env.Cal.mobile.openAiSheet();
+    assertEqual(dock.parentNode, env.document.body, "khi mở trên mobile #ai-dock được đưa trực tiếp ra document.body");
+    env.Cal.mobile.closeAiSheet();
+    assertEqual(dock.parentNode, main, "khi đóng #ai-dock được trả lại đúng #main");
+
     env.Cal.mobile.destroy();
   });
 };
