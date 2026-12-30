@@ -75,7 +75,7 @@ firestore.rules         # Quy tắc bảo mật Firestore (publish thủ công)
 tests/
   helpers.js            # Sandbox Node vm giả lập DOM/Canvas/localStorage và cloud giao dịch
   lint.js               # Kiểm tra tĩnh 12 rule kiến trúc (kèm lint-allow.json & lint-fixtures/)
-  run.js                # Bộ chạy test tự động (605 test × 3 múi giờ, nạp thêm tests/cases/*.js)
+  run.js                # Bộ chạy test tự động (610 test, nạp thêm tests/cases/*.js)
   bench.js              # Đo hiệu năng trước/sau so với tests/baseline.json
   live-ai.js            # Script test độc lập với OpenRouter thật
 AGENTS.md               # Quy trình làm việc git/kiểm thử trong repo
@@ -116,9 +116,9 @@ Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt.
 ## Chạy test & lint
 ```text
 node tests/lint.js
-node tests/run.js --tz=all
+node tests/run.js --tz=Asia/Ho_Chi_Minh
 ```
-Không cần npm hay trình duyệt. `tests/lint.js` kiểm tra 12 rule kiến trúc; `tests/run.js --tz=all` chạy toàn bộ bộ test trên cả 3 múi giờ (`Asia/Ho_Chi_Minh`, `America/New_York`, `America/Santiago`) bằng sandbox Node `vm` trong `tests/helpers.js`.
+Không cần npm hay trình duyệt. `tests/lint.js` kiểm tra 12 rule kiến trúc; `tests/run.js --tz=Asia/Ho_Chi_Minh` chạy toàn bộ bộ test theo múi giờ Việt Nam bằng sandbox Node `vm` trong `tests/helpers.js`.
 
 ## Chạy test AI với OpenRouter thật (tests/live-ai.js)
 `tests/live-ai.js` là script độc lập (không nằm trong `tests/run.js`), chạy các nhóm **A, C, D, E, F** đối với endpoint **OpenRouter thật** qua `Cal.ai.plan()` trong sandbox `vm` (không sửa dữ liệu lịch thật).

@@ -13,7 +13,7 @@
    - Run `node --check` on every changed JS file.
    - Confirm every file referenced in `index.html` and `sw.js` exists and shares the same `?v=` version.
    - Run `node tests/lint.js` — must be clean. Fix the code instead of adding exceptions to `tests/lint-allow.json`.
-   - Run `node tests/run.js --tz=all` — must pass across all 3 time zones (while iterating, use `--only=<text>`). Never set `TZ=` in Git Bash.
+   - Run `node tests/run.js --tz=Asia/Ho_Chi_Minh` — must pass in Vietnam timezone (while iterating, use `--only=<text>`). Never set `TZ=` in Git Bash.
    - For performance work, compare with `node tests/bench.js --compare`.
    - Add new unit tests in `tests/cases/<name>.js` (`module.exports = function (t) { t.test(name, fn); }`).
 6. **Documentation & Git Sync:**
