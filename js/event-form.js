@@ -97,7 +97,7 @@
 
   function shiftEndTimeOnStartChange(start, oldStart, oldEnd, date, endDate, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
-    if (o.userEditedEnd || o.allDay) return null;
+    if (o.userEditedEnd || o.allDay || o.pointInTime) return null;
     const sMin = Cal.date.parseTime(start);
     if (sMin === null) return null;
     const origSpan = computeSpanDays(date, endDate);
@@ -265,22 +265,39 @@
       errors.push({ field: "title", message: "Tiêu đề tối đa " + MAX_TITLE_LENGTH + " ký tự" });
     }
 
-    const dates = resolveDates(state, master, effectiveScope, occDate, errors);
-    const isAllDay = state.allDay === true;
+    const isPoint = state.pointInTime === true;
+    const isAllDay = !isPoint && state.allDay === true;
+    const dates = resolveDates(isPoint ? Object.assign({}, state, { endDate: null }) : state, master, effectiveScope, occDate, errors);
     const start = isAllDay ? "00:00" : (typeof state.start === "string" ? state.start : "");
-    const end = isAllDay ? "23:59" : (typeof state.end === "string" ? state.end : "");
+    const end = isAllDay ? "23:59" : (isPoint ? start : (typeof state.end === "string" ? state.end : ""));
 
     if (!isAllDay) {
       const sMin = Cal.date.parseTime(start);
       const eMin = Cal.date.parseTime(end);
       if (sMin === null) {
-        errors.push({ field: "start", message: "Giờ bắt đầu không hợp lệ" });
+        errors.push({ field: "start", message: isPoint ? "Giờ nhắc không hợp lệ" : "Giờ bắt đầu không hợp lệ" });
       }
-      if (eMin === null) {
-        errors.push({ field: "end", message: "Giờ kết thúc không hợp lệ" });
+      if (!isPoint) {
+        if (eMin === null) {
+          errors.push({ field: "end", message: "Giờ kết thúc không hợp lệ" });
+        }
+        if (sMin !== null && eMin !== null && !dates.isMultiDay && eMin <= sMin) {
+          errors.push({ field: "end", message: "Giờ kết thúc phải sau giờ bắt đầu" });
+        }
       }
-      if (sMin !== null && eMin !== null && !dates.isMultiDay && eMin <= sMin) {
-        errors.push({ field: "end", message: "Giờ kết thúc phải sau giờ bắt đầu" });
+    }
+
+    let reminderMin;
+    if (state.reminderMin !== undefined) {
+      if (state.reminderMin === null || state.reminderMin === "") {
+        reminderMin = null;
+      } else {
+        const rm = parsePositiveInt(state.reminderMin);
+        if (!Number.isInteger(rm) || rm < 0 || rm > 10080) {
+          errors.push({ field: "reminderMin", message: "Thời gian nhắc không hợp lệ" });
+        } else {
+          reminderMin = rm;
+        }
       }
     }
 
@@ -305,23 +322,30 @@
     else action = "update";
 
     const categoryId = state.categoryId || (master && master.categoryId) || "work";
+    const patch = {
+      title: title,
+      date: dates.date,
+      endDate: isPoint ? null : dates.endDate,
+      allDay: isAllDay,
+      start: start,
+      end: end,
+      categoryId: categoryId,
+      description: description,
+      recurrence: recurrence
+    };
+    if (state.pointInTime !== undefined || (master && master.pointInTime === true)) {
+      patch.pointInTime = isPoint;
+    }
+    if (reminderMin !== undefined) {
+      patch.reminderMin = reminderMin;
+    }
 
     return {
       ok: true,
       action: action,
       scope: effectiveScope,
       occDate: occDate || (effectiveScope === "single" || effectiveScope === "future" ? dates.date : null),
-      patch: {
-        title: title,
-        date: dates.date,
-        endDate: dates.endDate,
-        allDay: isAllDay,
-        start: start,
-        end: end,
-        categoryId: categoryId,
-        description: description,
-        recurrence: recurrence
-      }
+      patch: patch
     };
   }
 

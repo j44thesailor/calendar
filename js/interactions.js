@@ -165,7 +165,7 @@
     const startMin = Cal.date.parseTime(ev.start), endMin = Cal.date.parseTime(ev.end);
     if (startMin === null || endMin === null) return null;
     const days = ev.endDate ? Math.max(0, dayDiff(ev.date, ev.endDate)) : 0;
-    return { date: (ev.recurrence && occDate) || ev.date, days: days, startMin: startMin, endMin: endMin, total: days * DAY + endMin - startMin };
+    return { date: (ev.recurrence && occDate) || ev.date, days: days, startMin: startMin, endMin: endMin, total: days * DAY + endMin - startMin, isPoint: ev.pointInTime === true };
   }
 
   // Đoạn của sự kiện nằm trong ngày segDate; thiếu segDate thì lấy ngày thứ fallbackDay.
@@ -486,6 +486,7 @@
       originalDate: colEl.dataset.iso,
       seg: seg,
       multiDay: span.days > 0,
+      isPoint: span.isPoint === true,
       duration: span.total,
       origin: origin,
       grabOffsetMin: getMinutesFromY(colEl, e.clientY) - origin,
@@ -615,7 +616,10 @@
 
     let currentMin = Cal.date.snapMinutes(getMinutesFromY(targetCol, e.clientY) - dragState.grabOffsetMin, SNAP_STEP);
     // Sự kiện một ngày bị chặn trong ngày; sự kiện qua đêm được trượt qua nửa đêm.
-    if (!dragState.multiDay) currentMin = Math.max(0, Math.min(DAY - dragState.duration, currentMin));
+    if (!dragState.multiDay) {
+      const maxStart = dragState.isPoint ? (DAY - 15) : (DAY - dragState.duration);
+      currentMin = Math.max(0, Math.min(maxStart, currentMin));
+    }
 
     dragState.currentMin = currentMin;
     dragState.date = targetCol.dataset.iso;
@@ -639,7 +643,9 @@
     }
     const timeEl = dragState.eventEl.querySelector(".tg-event-time");
     if (timeEl) {
-      timeEl.textContent = wrapHHmm(currentMin) + " \u2013 " + (dragState.multiDay ? wrapHHmm(endMin) : toEndHHmm(endMin));
+      timeEl.textContent = dragState.isPoint
+        ? wrapHHmm(currentMin)
+        : (wrapHHmm(currentMin) + " \u2013 " + (dragState.multiDay ? wrapHHmm(endMin) : toEndHHmm(endMin)));
     }
   }
 
@@ -786,15 +792,19 @@
         endDate: shiftISO(span.date, Math.floor(end / DAY)),
         end: wrapHHmm(end)
       };
+    } else if (ev && ev.pointInTime === true) {
+      const startStr = Cal.date.minutesToHHmm(Math.max(0, Math.min(DAY - 1, params.startMin)));
+      patch = { date: params.date, start: startStr, endDate: null, end: startStr, pointInTime: true };
     } else {
       patch = { date: params.date, start: Cal.date.minutesToHHmm(params.startMin), endDate: null, end: toEndHHmm(params.endMin) };
     }
-    return applyTimes(params.eventId, params.occDate, patch, "Đã di chuyển sự kiện", "Không thể di chuyển sự kiện");
+    return applyTimes(params.eventId, params.occDate, patch, "Đã di chuyển lịch hẹn", "Không thể di chuyển lịch hẹn");
   }
 
   // Chỉ đổi giờ kết thúc. segDate: ngày của đoạn đang kéo (bỏ trống = đoạn cuối); đoạn khác bị từ chối.
   function commitResize(params) {
     const ev = findEvent(params.eventId);
+    if (ev && ev.pointInTime === true) return false;
     const span = ev ? spanOf(ev, params.occDate) : null;
     if (span && !segmentOf(span, params.segDate, span.days).isLast) return false;
     return applyTimes(params.eventId, params.occDate, { end: toEndHHmm(params.endMin) }, "Đã đổi thời lượng sự kiện", "Không thể đổi thời lượng sự kiện");

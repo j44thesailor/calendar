@@ -4,11 +4,16 @@
 
   const PALETTE = ["#5fe3a1", "#6ea8ff", "#ffb86b", "#f472b6", "#8b7bff", "#f59e0b", "#ef4444"];
 
+  const DEFAULT_GROUP = "Misc";
   let moduleHooks = {};
   let editingHabitId = null;
   let editingCountdownId = null;
   let addHabitOpen = false;
   let addCountdownOpen = false;
+  let addCountdownGroup = "";
+  let addGroupOpen = false;
+  let customGroups = [];
+  let collapsedGroups = Object.create(null);
   let lastHabitsContainer = null;
   let lastCountdownsContainer = null;
 
@@ -70,6 +75,69 @@
     return parts[2] + "/" + parts[1] + "/" + parts[0];
   }
 
+  function formatDateShortYY(iso) {
+    if (typeof iso !== "string") return "";
+    const parts = iso.split("-");
+    if (parts.length !== 3) return iso;
+    return parts[2] + "/" + parts[1] + "/" + parts[0].slice(-2);
+  }
+
+  function isLeapYear(y) {
+    return (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0);
+  }
+
+  function nextYearlyDate(targetDate, todayISO) {
+    const targetD = Cal.date.parseISODate(targetDate);
+    if (!targetD) return targetDate;
+    const todayD = todayISO ? Cal.date.parseISODate(todayISO) : Cal.date.startOfDay(new Date());
+    if (!todayD) return targetDate;
+    const month = targetD.getMonth() + 1;
+    const day = targetD.getDate();
+    const baseISO = Cal.date.toISODate(todayD);
+    function buildForYear(y) {
+      const clampedDay = (month === 2 && day === 29 && !isLeapYear(y)) ? 28 : day;
+      return y + "-" + Cal.date.pad(month) + "-" + Cal.date.pad(clampedDay);
+    }
+    const thisYear = buildForYear(todayD.getFullYear());
+    return thisYear >= baseISO ? thisYear : buildForYear(todayD.getFullYear() + 1);
+  }
+
+  function normalizeGroupName(raw) {
+    if (typeof raw !== "string") return "";
+    return raw.replace(/\s+/g, " ").trim().slice(0, 32);
+  }
+
+  function effectiveGroupName(c) {
+    const g = c && normalizeGroupName(c.group);
+    return g || DEFAULT_GROUP;
+  }
+
+  function collectGroupNames(countdowns) {
+    const seen = Object.create(null);
+    const out = [];
+    function push(name) {
+      const clean = normalizeGroupName(name);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = clean;
+      out.push(clean);
+    }
+    (countdowns || []).forEach(function (c) { push(effectiveGroupName(c)); });
+    customGroups.forEach(push);
+    out.sort(function (a, b) {
+      const aMisc = a.toLowerCase() === DEFAULT_GROUP.toLowerCase();
+      const bMisc = b.toLowerCase() === DEFAULT_GROUP.toLowerCase();
+      if (aMisc !== bMisc) return aMisc ? 1 : -1;
+      return a.localeCompare(b, "vi");
+    });
+    return out;
+  }
+
+  function looksLikeBirthdayGroup(name) {
+    return /sinh\s*nh[aậ]t|birthday|bday/i.test(String(name || ""));
+  }
+
   function computeStreak(habitId, habitLogs, todayISO) {
     if (!habitId || !habitLogs || typeof habitLogs !== "object") return 0;
     const baseDate = todayISO ? Cal.date.parseISODate(todayISO) : Cal.date.startOfDay(new Date());
@@ -93,8 +161,9 @@
     return streak;
   }
 
-  function formatDaysLeft(targetDate, todayISO) {
-    const targetD = Cal.date.parseISODate(targetDate);
+  function formatDaysLeft(targetDate, todayISO, opts) {
+    const effectiveISO = (opts && opts.repeatYearly === true) ? nextYearlyDate(targetDate, todayISO) : targetDate;
+    const targetD = Cal.date.parseISODate(effectiveISO);
     if (!targetD) return "";
     const todayD = todayISO ? Cal.date.parseISODate(todayISO) : Cal.date.startOfDay(new Date());
     if (!todayD) return "";
@@ -186,10 +255,37 @@
         addCountdownBtn.addEventListener("click", function () {
           if (isReadOnly()) return;
           addCountdownOpen = !addCountdownOpen;
-          if (addCountdownOpen) editingCountdownId = null;
+          if (addCountdownOpen) {
+            editingCountdownId = null;
+            addGroupOpen = false;
+            addCountdownGroup = "";
+          }
           render(lastHabitsContainer, lastCountdownsContainer, moduleHooks);
           if (addCountdownOpen) {
             const inp = document.getElementById("countdown-add-title");
+            if (inp && typeof inp.focus === "function") inp.focus();
+          }
+        });
+      }
+    }
+
+    const addGroupBtn = document.getElementById("btn-add-countdown-group");
+    if (addGroupBtn) {
+      addGroupBtn.disabled = ro;
+      addGroupBtn.setAttribute("aria-disabled", String(ro));
+      addGroupBtn.setAttribute("aria-expanded", String(addGroupOpen && !ro));
+      if (!addGroupBtn.dataset.calBound) {
+        addGroupBtn.dataset.calBound = "1";
+        addGroupBtn.addEventListener("click", function () {
+          if (isReadOnly()) return;
+          addGroupOpen = !addGroupOpen;
+          if (addGroupOpen) {
+            addCountdownOpen = false;
+            editingCountdownId = null;
+          }
+          render(lastHabitsContainer, lastCountdownsContainer, moduleHooks);
+          if (addGroupOpen) {
+            const inp = document.getElementById("countdown-group-add-input");
             if (inp && typeof inp.focus === "function") inp.focus();
           }
         });
@@ -330,17 +426,28 @@
   }
 
   function captureCountdownDraftAndFocus(countdownsEl) {
-    const out = { addDraft: null, editDraft: null, focus: null };
+    const out = { addDraft: null, editDraft: null, groupDraft: null, focus: null };
     if (!countdownsEl) return out;
+    if (addGroupOpen) {
+      const grpForm = countdownsEl.querySelector("#countdown-group-add-form");
+      if (grpForm) {
+        const grpInp = grpForm.querySelector("#countdown-group-add-input");
+        out.groupDraft = grpInp ? grpInp.value : "";
+      }
+    }
     if (addCountdownOpen) {
       const addForm = countdownsEl.querySelector("#countdown-add-form");
       if (addForm) {
         const titleEl = addForm.querySelector("#countdown-add-title");
         const dateEl = addForm.querySelector("#countdown-add-date");
+        const groupEl = addForm.querySelector("#countdown-add-group");
+        const yearlyEl = addForm.querySelector("#countdown-add-yearly");
         const colorEl = addForm.querySelector(".inline-color-input");
         out.addDraft = {
           title: titleEl ? titleEl.value : "",
           targetDate: dateEl ? dateEl.value : "",
+          group: groupEl ? groupEl.value : "",
+          repeatYearly: yearlyEl ? !!yearlyEl.checked : false,
           color: colorEl ? colorEl.value : "#8b7bff"
         };
       }
@@ -348,12 +455,16 @@
     if (editingCountdownId) {
       const editForm = countdownsEl.querySelector(".countdown-edit-form");
       if (editForm) {
-        const titleEl = editForm.querySelector("input[type='text']");
+        const titleEl = editForm.querySelector("input[data-field='title']");
         const dateEl = editForm.querySelector("input[type='date']");
+        const groupEl = editForm.querySelector("input[data-field='group']");
+        const yearlyEl = editForm.querySelector("input[type='checkbox']");
         const colorEl = editForm.querySelector(".inline-color-input");
         out.editDraft = {
           title: titleEl ? titleEl.value : null,
           targetDate: dateEl ? dateEl.value : null,
+          group: groupEl ? groupEl.value : null,
+          repeatYearly: yearlyEl ? !!yearlyEl.checked : null,
           color: colorEl ? colorEl.value : null
         };
       }
@@ -361,12 +472,13 @@
     if (typeof document !== "undefined" && document.activeElement && countdownsEl.contains(document.activeElement)) {
       const active = document.activeElement;
       const sel = captureSelection(active);
-      if (active.id === "countdown-add-title" || active.id === "countdown-add-date") {
+      if (active.id === "countdown-add-title" || active.id === "countdown-add-date" || active.id === "countdown-add-group" || active.id === "countdown-group-add-input") {
         out.focus = { kind: "id", id: active.id, sel: sel };
       } else if (active.closest && active.closest("#countdown-add-form")) {
         if (hasClass(active, "inline-color-input")) out.focus = { kind: "addColor" };
       } else if (active.closest && active.closest(".countdown-edit-form")) {
-        if (active.type === "text") out.focus = { kind: "editTitle", sel: sel };
+        if (active.dataset && active.dataset.field === "title") out.focus = { kind: "editTitle", sel: sel };
+        else if (active.dataset && active.dataset.field === "group") out.focus = { kind: "editGroup", sel: sel };
         else if (active.type === "date") out.focus = { kind: "editDate" };
         else if (hasClass(active, "inline-color-input")) out.focus = { kind: "editColor" };
       } else if (active.closest) {
@@ -392,12 +504,14 @@
     } else if (focus.kind === "addColor") {
       const f = countdownsEl.querySelector("#countdown-add-form");
       if (f) restoreFocus(f.querySelector(".inline-color-input"), null);
-    } else if (focus.kind === "editTitle" || focus.kind === "editDate" || focus.kind === "editColor") {
+    } else if (focus.kind === "editTitle" || focus.kind === "editGroup" || focus.kind === "editDate" || focus.kind === "editColor") {
       const f = countdownsEl.querySelector(".countdown-edit-form");
       if (f) {
         const target = focus.kind === "editTitle"
-          ? f.querySelector("input[type='text']")
-          : (focus.kind === "editDate" ? f.querySelector("input[type='date']") : f.querySelector(".inline-color-input"));
+          ? f.querySelector("input[data-field='title']")
+          : (focus.kind === "editGroup"
+            ? f.querySelector("input[data-field='group']")
+            : (focus.kind === "editDate" ? f.querySelector("input[type='date']") : f.querySelector(".inline-color-input")));
         restoreFocus(target, focus.sel);
       }
     } else if (focus.kind === "cdBtn") {
@@ -485,7 +599,108 @@
     return form;
   }
 
-  function buildCountdownAddForm(hooks, draft) {
+  function buildGroupAddForm(hooks, draftValue) {
+    const form = document.createElement("form");
+    form.id = "countdown-group-add-form";
+    form.className = "inline-add-form";
+
+    const nameInput = document.createElement("input");
+    nameInput.id = "countdown-group-add-input";
+    nameInput.type = "text";
+    nameInput.maxLength = 32;
+    nameInput.required = true;
+    nameInput.placeholder = "Tên mục mới (vd: Sinh nhật, Misc)…";
+    nameInput.setAttribute("aria-label", "Tên mục sự kiện mới");
+    if (typeof draftValue === "string") nameInput.value = draftValue;
+    form.appendChild(nameInput);
+
+    const actions = document.createElement("div");
+    actions.className = "inline-form-actions";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "submit";
+    saveBtn.className = "btn btn-primary btn-xs";
+    saveBtn.textContent = "Tạo mục";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-xs";
+    cancelBtn.textContent = "Hủy";
+    cancelBtn.addEventListener("click", function () {
+      addGroupOpen = false;
+      render(lastHabitsContainer, lastCountdownsContainer, hooks);
+    });
+
+    actions.appendChild(saveBtn);
+    actions.appendChild(cancelBtn);
+    form.appendChild(actions);
+
+    form.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        addGroupOpen = false;
+        render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      }
+    });
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (isReadOnly()) return;
+      const name = normalizeGroupName(nameInput.value);
+      if (!name) {
+        if (typeof nameInput.focus === "function") nameInput.focus();
+        return;
+      }
+      const exists = customGroups.some(function (g) { return g.toLowerCase() === name.toLowerCase(); });
+      if (!exists) customGroups.push(name);
+      delete collapsedGroups[name.toLowerCase()];
+      addGroupOpen = false;
+      addCountdownGroup = name;
+      addCountdownOpen = true;
+      render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      const inp = document.getElementById("countdown-add-title");
+      if (inp && typeof inp.focus === "function") inp.focus();
+    });
+
+    return form;
+  }
+
+  function buildGroupSuggestions(targetInput, existingGroups, onPick) {
+    const defaults = ["Sinh nhật", "Misc"];
+    const list = [];
+    const seen = Object.create(null);
+    defaults.concat(existingGroups || []).forEach(function (g) {
+      const clean = normalizeGroupName(g);
+      if (!clean) return;
+      const k = clean.toLowerCase();
+      if (seen[k]) return;
+      seen[k] = true;
+      list.push(clean);
+    });
+    const row = document.createElement("div");
+    row.className = "countdown-group-chips";
+    list.forEach(function (g) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "countdown-group-chip";
+      if (normalizeGroupName(targetInput.value).toLowerCase() === g.toLowerCase()) {
+        chip.classList.add("active");
+      }
+      chip.textContent = g;
+      chip.addEventListener("click", function () {
+        targetInput.value = g;
+        const all = row.querySelectorAll(".countdown-group-chip");
+        for (let i = 0; i < all.length; i++) {
+          all[i].classList.toggle("active", all[i] === chip);
+        }
+        if (typeof onPick === "function") onPick(g);
+      });
+      row.appendChild(chip);
+    });
+    return row;
+  }
+
+  function buildCountdownAddForm(hooks, draft, existingGroups) {
     const form = document.createElement("form");
     form.id = "countdown-add-form";
     form.className = "inline-add-form";
@@ -495,8 +710,8 @@
     titleInput.type = "text";
     titleInput.maxLength = 60;
     titleInput.required = true;
-    titleInput.placeholder = "Tên sự kiện đếm ngược…";
-    titleInput.setAttribute("aria-label", "Tên sự kiện đếm ngược");
+    titleInput.placeholder = "Tên sự kiện (vd: Sinh nhật An, Thi giữa kỳ)…";
+    titleInput.setAttribute("aria-label", "Tên sự kiện");
     if (draft && typeof draft.title === "string") titleInput.value = draft.title;
     form.appendChild(titleInput);
 
@@ -505,10 +720,43 @@
     dateInput.type = "date";
     dateInput.required = true;
     dateInput.value = (draft && draft.targetDate) ? draft.targetDate : Cal.date.toISODate(Cal.date.addDays(new Date(), 7));
-    dateInput.setAttribute("aria-label", "Ngày mục tiêu");
+    dateInput.setAttribute("aria-label", "Ngày sự kiện");
     form.appendChild(dateInput);
 
-    const picker = createColorPicker((draft && draft.color) || "#8b7bff", "Màu đếm ngược");
+    const initialGroup = (draft && typeof draft.group === "string") ? draft.group : addCountdownGroup;
+    const groupInput = document.createElement("input");
+    groupInput.id = "countdown-add-group";
+    groupInput.type = "text";
+    groupInput.maxLength = 32;
+    groupInput.placeholder = "Mục (vd: Sinh nhật, Misc)";
+    groupInput.setAttribute("aria-label", "Mục sự kiện");
+    groupInput.value = initialGroup || "";
+    form.appendChild(groupInput);
+
+    let yearlyTouched = !!(draft && draft.repeatYearly !== undefined);
+    const yearlyLabel = document.createElement("label");
+    yearlyLabel.className = "countdown-yearly-toggle";
+    const yearlyCb = document.createElement("input");
+    yearlyCb.id = "countdown-add-yearly";
+    yearlyCb.type = "checkbox";
+    yearlyCb.checked = (draft && typeof draft.repeatYearly === "boolean")
+      ? draft.repeatYearly
+      : looksLikeBirthdayGroup(initialGroup);
+    yearlyCb.addEventListener("change", function () { yearlyTouched = true; });
+    const yearlyTxt = document.createElement("span");
+    yearlyTxt.textContent = "Lặp hằng năm (vd: Sinh nhật)";
+    yearlyLabel.appendChild(yearlyCb);
+    yearlyLabel.appendChild(yearlyTxt);
+
+    form.appendChild(buildGroupSuggestions(groupInput, existingGroups, function (picked) {
+      if (!yearlyTouched) yearlyCb.checked = looksLikeBirthdayGroup(picked);
+    }));
+    groupInput.addEventListener("input", function () {
+      if (!yearlyTouched) yearlyCb.checked = looksLikeBirthdayGroup(groupInput.value);
+    });
+    form.appendChild(yearlyLabel);
+
+    const picker = createColorPicker((draft && draft.color) || "#8b7bff", "Màu sự kiện");
     form.appendChild(picker.el);
 
     const actions = document.createElement("div");
@@ -525,6 +773,7 @@
     cancelBtn.textContent = "Hủy";
     cancelBtn.addEventListener("click", function () {
       addCountdownOpen = false;
+      addCountdownGroup = "";
       render(lastHabitsContainer, lastCountdownsContainer, hooks);
     });
 
@@ -536,6 +785,7 @@
       if (e.key === "Escape") {
         e.preventDefault();
         addCountdownOpen = false;
+        addCountdownGroup = "";
         render(lastHabitsContainer, lastCountdownsContainer, hooks);
       }
     });
@@ -545,18 +795,28 @@
       if (isReadOnly()) return;
       const title = titleInput.value.trim();
       const targetDate = dateInput.value;
+      const group = normalizeGroupName(groupInput.value);
       if (!title || !Cal.date.parseISODate(targetDate)) {
         if (!title && typeof titleInput.focus === "function") titleInput.focus();
         else if (typeof dateInput.focus === "function") dateInput.focus();
         return;
       }
-      const created = Cal.store.addCountdown({ title: title, targetDate: targetDate, color: picker.getValue() });
+      const payload = {
+        title: title,
+        targetDate: targetDate,
+        color: picker.getValue()
+      };
+      if (group && group.toLowerCase() !== DEFAULT_GROUP.toLowerCase()) payload.group = group;
+      if (yearlyCb.checked) payload.repeatYearly = true;
+      const created = Cal.store.addCountdown(payload);
       if (!created) {
         const reason = Cal.store.lastSaveReason && Cal.store.lastSaveReason();
-        showToast(reason === "quota" ? "Bộ nhớ trình duyệt đã đầy" : "Không thể thêm mốc đếm ngược", "error");
+        showToast(reason === "quota" ? "Bộ nhớ trình duyệt đã đầy" : "Không thể thêm sự kiện", "error");
         return;
       }
+      if (group) delete collapsedGroups[group.toLowerCase()];
       addCountdownOpen = false;
+      addCountdownGroup = "";
       if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
     });
 
@@ -777,6 +1037,233 @@
     restoreHabitFocus(habitsEl, preserved.focus);
   }
 
+  function renderCountdownCard(c, todayISO, ro, preserved, hooks, existingGroups) {
+    const isYearly = c.repeatYearly === true;
+    const effectiveISO = isYearly ? nextYearlyDate(c.targetDate, todayISO) : c.targetDate;
+    const targetD = Cal.date.parseISODate(effectiveISO);
+    const todayD = Cal.date.parseISODate(todayISO);
+    const diff = (targetD && todayD) ? Cal.date.daysBetween(todayD, targetD) : 0;
+
+    const card = document.createElement("div");
+    card.className = "countdown-card";
+    if (diff === 0) card.classList.add("is-today");
+    else if (diff < 0) card.classList.add("is-past");
+    card.dataset.countdownId = c.id;
+    setCssVar(card, "--countdown-color", c.color);
+
+    const mainRow = document.createElement("div");
+    mainRow.className = "countdown-row";
+
+    const accent = document.createElement("span");
+    accent.className = "countdown-accent";
+    accent.style.backgroundColor = c.color;
+    accent.setAttribute("aria-hidden", "true");
+
+    const info = document.createElement("div");
+    info.className = "countdown-info";
+
+    const line = document.createElement("div");
+    line.className = "countdown-line";
+
+    const dateEl = document.createElement("span");
+    dateEl.className = "countdown-date";
+    dateEl.textContent = formatDateShortYY(c.targetDate);
+    dateEl.title = formatDateDisplay(c.targetDate);
+
+    const sepEl = document.createElement("span");
+    sepEl.className = "countdown-sep";
+    sepEl.textContent = " - ";
+    sepEl.setAttribute("aria-hidden", "true");
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "countdown-title";
+    titleEl.textContent = c.title;
+
+    line.appendChild(dateEl);
+    line.appendChild(sepEl);
+    line.appendChild(titleEl);
+
+    const meta = document.createElement("div");
+    meta.className = "countdown-meta";
+
+    const badge = document.createElement("span");
+    badge.className = "countdown-badge";
+    badge.textContent = formatDaysLeft(c.targetDate, todayISO, isYearly ? { repeatYearly: true } : null);
+    meta.appendChild(badge);
+
+    if (isYearly) {
+      const yearlyTag = document.createElement("span");
+      yearlyTag.className = "countdown-yearly-tag";
+      yearlyTag.textContent = "↻ Hằng năm";
+      yearlyTag.title = "Tự động đếm tới ngày này hằng năm";
+      meta.appendChild(yearlyTag);
+    }
+
+    info.appendChild(line);
+    info.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "countdown-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "countdown-edit-btn icon-btn-xs";
+    editBtn.disabled = ro;
+    editBtn.title = "Sửa sự kiện";
+    editBtn.setAttribute("aria-label", "Sửa " + c.title);
+    appendIcon(editBtn, "edit", "✎", { size: 12 });
+    editBtn.addEventListener("click", function () {
+      if (isReadOnly()) return;
+      editingCountdownId = editingCountdownId === c.id ? null : c.id;
+      addCountdownOpen = false;
+      addGroupOpen = false;
+      render(lastHabitsContainer, lastCountdownsContainer, hooks);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "countdown-del-btn icon-btn-xs";
+    delBtn.disabled = ro;
+    delBtn.title = "Xóa sự kiện";
+    delBtn.setAttribute("aria-label", "Xóa " + c.title);
+    appendIcon(delBtn, "trash", "×", { size: 12 });
+    delBtn.addEventListener("click", function () {
+      if (isReadOnly()) return;
+      const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
+      if (Cal.store.deleteCountdown(c.id)) {
+        if (editingCountdownId === c.id) editingCountdownId = null;
+        if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+        if (Cal.toast && typeof Cal.toast.show === "function") {
+          Cal.toast.show("Đã xóa sự kiện \"" + c.title + "\"", {
+            type: "info",
+            timeout: 10000,
+            actionLabel: undo ? "Hoàn tác" : undefined,
+            onAction: undo ? function () {
+              if (undo()) {
+                if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+                Cal.toast.show("Đã hoàn tác xóa sự kiện", { type: "success" });
+              }
+            } : undefined
+          });
+        }
+      }
+    });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    mainRow.appendChild(accent);
+    mainRow.appendChild(info);
+    mainRow.appendChild(actions);
+    card.appendChild(mainRow);
+
+    if (editingCountdownId === c.id && !ro) {
+      const editForm = document.createElement("form");
+      editForm.className = "countdown-edit-form inline-edit-form";
+
+      const editTitle = document.createElement("input");
+      editTitle.type = "text";
+      editTitle.dataset.field = "title";
+      editTitle.maxLength = 60;
+      editTitle.required = true;
+      editTitle.value = (preserved.editDraft && preserved.editDraft.title !== null) ? preserved.editDraft.title : c.title;
+      editTitle.setAttribute("aria-label", "Sửa tên sự kiện");
+      editForm.appendChild(editTitle);
+
+      const editDate = document.createElement("input");
+      editDate.type = "date";
+      editDate.required = true;
+      editDate.value = (preserved.editDraft && preserved.editDraft.targetDate !== null) ? preserved.editDraft.targetDate : c.targetDate;
+      editDate.setAttribute("aria-label", "Sửa ngày sự kiện");
+      editForm.appendChild(editDate);
+
+      const editGroup = document.createElement("input");
+      editGroup.type = "text";
+      editGroup.dataset.field = "group";
+      editGroup.maxLength = 32;
+      editGroup.placeholder = "Mục (vd: Sinh nhật, Misc)";
+      editGroup.setAttribute("aria-label", "Sửa mục sự kiện");
+      editGroup.value = (preserved.editDraft && preserved.editDraft.group !== null) ? preserved.editDraft.group : (c.group || "");
+      editForm.appendChild(editGroup);
+      editForm.appendChild(buildGroupSuggestions(editGroup, existingGroups));
+
+      const editYearlyLabel = document.createElement("label");
+      editYearlyLabel.className = "countdown-yearly-toggle";
+      const editYearlyCb = document.createElement("input");
+      editYearlyCb.type = "checkbox";
+      editYearlyCb.checked = (preserved.editDraft && preserved.editDraft.repeatYearly !== null)
+        ? preserved.editDraft.repeatYearly
+        : isYearly;
+      const editYearlyTxt = document.createElement("span");
+      editYearlyTxt.textContent = "Lặp hằng năm";
+      editYearlyLabel.appendChild(editYearlyCb);
+      editYearlyLabel.appendChild(editYearlyTxt);
+      editForm.appendChild(editYearlyLabel);
+
+      const picker = createColorPicker((preserved.editDraft && preserved.editDraft.color) || c.color, "Sửa màu sự kiện");
+      editForm.appendChild(picker.el);
+
+      const editActions = document.createElement("div");
+      editActions.className = "inline-form-actions";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "submit";
+      saveBtn.className = "btn btn-primary btn-xs";
+      saveBtn.textContent = "Lưu";
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-xs";
+      cancelBtn.textContent = "Hủy";
+      cancelBtn.addEventListener("click", function () {
+        editingCountdownId = null;
+        render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      });
+
+      editActions.appendChild(saveBtn);
+      editActions.appendChild(cancelBtn);
+      editForm.appendChild(editActions);
+
+      editForm.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          editingCountdownId = null;
+          render(lastHabitsContainer, lastCountdownsContainer, hooks);
+        }
+      });
+
+      editForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (isReadOnly()) return;
+        const nextTitle = editTitle.value.trim();
+        const nextDate = editDate.value;
+        const nextGroup = normalizeGroupName(editGroup.value);
+        if (!nextTitle || !Cal.date.parseISODate(nextDate)) {
+          if (!nextTitle && typeof editTitle.focus === "function") editTitle.focus();
+          else if (typeof editDate.focus === "function") editDate.focus();
+          return;
+        }
+        const updated = Cal.store.updateCountdown(c.id, {
+          title: nextTitle,
+          targetDate: nextDate,
+          group: (nextGroup && nextGroup.toLowerCase() !== DEFAULT_GROUP.toLowerCase()) ? nextGroup : "",
+          repeatYearly: !!editYearlyCb.checked,
+          color: picker.getValue()
+        });
+        if (!updated) {
+          showToast("Không thể cập nhật sự kiện", "error");
+          return;
+        }
+        editingCountdownId = null;
+        if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
+      });
+
+      card.appendChild(editForm);
+    }
+
+    return card;
+  }
+
   function renderCountdowns(countdownsEl, hooks) {
     if (!countdownsEl) return;
     const preserved = captureCountdownDraftAndFocus(countdownsEl);
@@ -784,200 +1271,129 @@
     const ro = isReadOnly();
     if (ro) {
       addCountdownOpen = false;
+      addGroupOpen = false;
       editingCountdownId = null;
-    }
-
-    if (addCountdownOpen && !ro) {
-      countdownsEl.appendChild(buildCountdownAddForm(hooks, preserved.addDraft));
     }
 
     const countdowns = Cal.store && typeof Cal.store.getCountdowns === "function" ? Cal.store.getCountdowns() : [];
     const todayISO = todayStr();
+    const groups = collectGroupNames(countdowns);
 
-    if (countdowns.length === 0 && !addCountdownOpen) {
+    if (addGroupOpen && !ro) {
+      countdownsEl.appendChild(buildGroupAddForm(hooks, preserved.groupDraft));
+    }
+    if (addCountdownOpen && !ro) {
+      countdownsEl.appendChild(buildCountdownAddForm(hooks, preserved.addDraft, groups));
+    }
+
+    if (countdowns.length === 0 && customGroups.length === 0 && !addCountdownOpen && !addGroupOpen) {
       const empty = document.createElement("div");
       empty.className = "sidebar-empty";
-      empty.textContent = "Chưa có mốc đếm ngược";
+      empty.textContent = "Chưa có sự kiện nào";
       countdownsEl.appendChild(empty);
       restoreCountdownFocus(countdownsEl, preserved.focus);
       return;
     }
 
+    const byGroup = Object.create(null);
+    groups.forEach(function (g) { byGroup[g.toLowerCase()] = { name: g, items: [] }; });
     countdowns.forEach(function (c) {
-      const targetD = Cal.date.parseISODate(c.targetDate);
-      const todayD = Cal.date.parseISODate(todayISO);
-      const diff = (targetD && todayD) ? Cal.date.daysBetween(todayD, targetD) : 0;
+      const g = effectiveGroupName(c);
+      const key = g.toLowerCase();
+      if (!byGroup[key]) byGroup[key] = { name: g, items: [] };
+      byGroup[key].items.push(c);
+    });
 
-      const card = document.createElement("div");
-      card.className = "countdown-card";
-      if (diff === 0) card.classList.add("is-today");
-      else if (diff < 0) card.classList.add("is-past");
-      card.dataset.countdownId = c.id;
-      setCssVar(card, "--countdown-color", c.color);
+    const todayD = Cal.date.parseISODate(todayISO);
+    function sortWeight(c) {
+      const eff = c.repeatYearly === true ? nextYearlyDate(c.targetDate, todayISO) : c.targetDate;
+      const d = Cal.date.parseISODate(eff);
+      const diff = (d && todayD) ? Cal.date.daysBetween(todayD, d) : 0;
+      return diff >= 0 ? diff : (1000000 - diff);
+    }
 
-      const mainRow = document.createElement("div");
-      mainRow.className = "countdown-row";
+    groups.forEach(function (gName) {
+      const key = gName.toLowerCase();
+      const bucket = byGroup[key];
+      if (!bucket) return;
+      bucket.items.sort(function (a, b) { return sortWeight(a) - sortWeight(b); });
 
-      const accent = document.createElement("span");
-      accent.className = "countdown-accent";
-      accent.style.backgroundColor = c.color;
-      accent.setAttribute("aria-hidden", "true");
+      const groupWrap = document.createElement("div");
+      const isCollapsed = collapsedGroups[key] === true;
+      groupWrap.className = "countdown-group";
+      if (isCollapsed) groupWrap.classList.add("collapsed");
+      groupWrap.dataset.group = bucket.name;
 
-      const info = document.createElement("div");
-      info.className = "countdown-info";
+      const head = document.createElement("div");
+      head.className = "countdown-group-head";
 
-      const titleEl = document.createElement("div");
-      titleEl.className = "countdown-title";
-      titleEl.textContent = c.title;
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "countdown-group-toggle";
+      toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
 
-      const meta = document.createElement("div");
-      meta.className = "countdown-meta";
+      const caret = document.createElement("span");
+      caret.className = "countdown-group-caret";
+      caret.textContent = isCollapsed ? "▸" : "▾";
+      caret.setAttribute("aria-hidden", "true");
 
-      const dateEl = document.createElement("span");
-      dateEl.className = "countdown-date";
-      dateEl.textContent = formatDateDisplay(c.targetDate);
+      const nameEl = document.createElement("span");
+      nameEl.className = "countdown-group-name";
+      nameEl.textContent = bucket.name;
 
-      const badge = document.createElement("span");
-      badge.className = "countdown-badge";
-      badge.textContent = formatDaysLeft(c.targetDate, todayISO);
+      const countEl = document.createElement("span");
+      countEl.className = "countdown-group-count";
+      countEl.textContent = String(bucket.items.length);
 
-      meta.appendChild(dateEl);
-      meta.appendChild(badge);
-      info.appendChild(titleEl);
-      info.appendChild(meta);
-
-      const actions = document.createElement("div");
-      actions.className = "countdown-actions";
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "countdown-edit-btn icon-btn-xs";
-      editBtn.disabled = ro;
-      editBtn.title = "Sửa đếm ngược";
-      editBtn.setAttribute("aria-label", "Sửa " + c.title);
-      appendIcon(editBtn, "edit", "✎", { size: 12 });
-      editBtn.addEventListener("click", function () {
-        if (isReadOnly()) return;
-        editingCountdownId = editingCountdownId === c.id ? null : c.id;
-        addCountdownOpen = false;
+      toggleBtn.appendChild(caret);
+      toggleBtn.appendChild(nameEl);
+      toggleBtn.appendChild(countEl);
+      toggleBtn.addEventListener("click", function () {
+        collapsedGroups[key] = !collapsedGroups[key];
         render(lastHabitsContainer, lastCountdownsContainer, hooks);
       });
+      head.appendChild(toggleBtn);
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "countdown-del-btn icon-btn-xs";
-      delBtn.disabled = ro;
-      delBtn.title = "Xóa đếm ngược";
-      delBtn.setAttribute("aria-label", "Xóa " + c.title);
-      appendIcon(delBtn, "trash", "×", { size: 12 });
-      delBtn.addEventListener("click", function () {
-        if (isReadOnly()) return;
-        const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
-        if (Cal.store.deleteCountdown(c.id)) {
-          if (editingCountdownId === c.id) editingCountdownId = null;
-          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
-          if (Cal.toast && typeof Cal.toast.show === "function") {
-            Cal.toast.show("Đã xóa đếm ngược \"" + c.title + "\"", {
-              type: "info",
-              timeout: 10000,
-              actionLabel: undo ? "Hoàn tác" : undefined,
-              onAction: undo ? function () {
-                if (undo()) {
-                  if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
-                  Cal.toast.show("Đã hoàn tác xóa đếm ngược", { type: "success" });
-                }
-              } : undefined
-            });
-          }
-        }
-      });
-
-      actions.appendChild(editBtn);
-      actions.appendChild(delBtn);
-
-      mainRow.appendChild(accent);
-      mainRow.appendChild(info);
-      mainRow.appendChild(actions);
-      card.appendChild(mainRow);
-
-      if (editingCountdownId === c.id && !ro) {
-        const editForm = document.createElement("form");
-        editForm.className = "countdown-edit-form inline-edit-form";
-
-        const editTitle = document.createElement("input");
-        editTitle.type = "text";
-        editTitle.maxLength = 60;
-        editTitle.required = true;
-        editTitle.value = (preserved.editDraft && preserved.editDraft.title !== null) ? preserved.editDraft.title : c.title;
-        editTitle.setAttribute("aria-label", "Sửa tên đếm ngược");
-        editForm.appendChild(editTitle);
-
-        const editDate = document.createElement("input");
-        editDate.type = "date";
-        editDate.required = true;
-        editDate.value = (preserved.editDraft && preserved.editDraft.targetDate !== null) ? preserved.editDraft.targetDate : c.targetDate;
-        editDate.setAttribute("aria-label", "Sửa ngày mục tiêu");
-        editForm.appendChild(editDate);
-
-        const picker = createColorPicker((preserved.editDraft && preserved.editDraft.color) || c.color, "Sửa màu đếm ngược");
-        editForm.appendChild(picker.el);
-
-        const editActions = document.createElement("div");
-        editActions.className = "inline-form-actions";
-
-        const saveBtn = document.createElement("button");
-        saveBtn.type = "submit";
-        saveBtn.className = "btn btn-primary btn-xs";
-        saveBtn.textContent = "Lưu";
-
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn btn-xs";
-        cancelBtn.textContent = "Hủy";
-        cancelBtn.addEventListener("click", function () {
+      if (!ro) {
+        const groupAddBtn = document.createElement("button");
+        groupAddBtn.type = "button";
+        groupAddBtn.className = "countdown-group-add icon-btn-xs";
+        groupAddBtn.title = "Thêm vào mục " + bucket.name;
+        groupAddBtn.setAttribute("aria-label", "Thêm vào mục " + bucket.name);
+        appendIcon(groupAddBtn, "plus", "+", { size: 11 });
+        groupAddBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          delete collapsedGroups[key];
+          addGroupOpen = false;
           editingCountdownId = null;
+          addCountdownGroup = bucket.name;
+          addCountdownOpen = true;
           render(lastHabitsContainer, lastCountdownsContainer, hooks);
+          const inp = document.getElementById("countdown-add-title");
+          if (inp && typeof inp.focus === "function") inp.focus();
         });
-
-        editActions.appendChild(saveBtn);
-        editActions.appendChild(cancelBtn);
-        editForm.appendChild(editActions);
-
-        editForm.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            editingCountdownId = null;
-            render(lastHabitsContainer, lastCountdownsContainer, hooks);
-          }
-        });
-
-        editForm.addEventListener("submit", function (e) {
-          e.preventDefault();
-          if (isReadOnly()) return;
-          const nextTitle = editTitle.value.trim();
-          const nextDate = editDate.value;
-          if (!nextTitle || !Cal.date.parseISODate(nextDate)) {
-            if (!nextTitle && typeof editTitle.focus === "function") editTitle.focus();
-            else if (typeof editDate.focus === "function") editDate.focus();
-            return;
-          }
-          const updated = Cal.store.updateCountdown(c.id, {
-            title: nextTitle,
-            targetDate: nextDate,
-            color: picker.getValue()
-          });
-          if (!updated) {
-            showToast("Không thể cập nhật mốc đếm ngược", "error");
-            return;
-          }
-          editingCountdownId = null;
-          if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
-        });
-
-        card.appendChild(editForm);
+        head.appendChild(groupAddBtn);
       }
 
-      countdownsEl.appendChild(card);
+      groupWrap.appendChild(head);
+
+      if (!isCollapsed) {
+        const itemsWrap = document.createElement("div");
+        itemsWrap.className = "countdown-group-items";
+        if (bucket.items.length === 0) {
+          const emptyGrp = document.createElement("div");
+          emptyGrp.className = "countdown-group-empty";
+          emptyGrp.textContent = "Chưa có mục nào — bấm + để thêm";
+          itemsWrap.appendChild(emptyGrp);
+        } else {
+          bucket.items.forEach(function (c) {
+            itemsWrap.appendChild(renderCountdownCard(c, todayISO, ro, preserved, hooks, groups));
+          });
+        }
+        groupWrap.appendChild(itemsWrap);
+      }
+
+      countdownsEl.appendChild(groupWrap);
     });
 
     restoreCountdownFocus(countdownsEl, preserved.focus);
@@ -1003,6 +1419,8 @@
     init: init,
     render: render,
     computeStreak: computeStreak,
-    formatDaysLeft: formatDaysLeft
+    formatDaysLeft: formatDaysLeft,
+    nextYearlyDate: nextYearlyDate,
+    formatDateShortYY: formatDateShortYY
   };
 })();

@@ -263,7 +263,7 @@
     if (tasks.length === 0) {
       const empty = document.createElement("div");
       empty.className = "sidebar-empty";
-      empty.textContent = "Chưa có việc cần làm";
+      empty.textContent = "Chưa có việc nào trong To-Do List";
       el.appendChild(empty);
       restoreTaskFocus(el, focusState);
       return;
@@ -314,12 +314,12 @@
       catDot.title = cat.name;
       catDot.setAttribute("aria-hidden", "true");
 
-      const durBadge = document.createElement("span");
-      durBadge.className = "task-duration";
-      durBadge.textContent = t.durationMin + "p";
+      const catLabel = document.createElement("span");
+      catLabel.className = "task-cat-label";
+      catLabel.textContent = cat.name;
 
       meta.appendChild(catDot);
-      meta.appendChild(durBadge);
+      meta.appendChild(catLabel);
 
       if (t.scheduledEventId) {
         const linkedEv = evMap[t.scheduledEventId];

@@ -125,13 +125,14 @@
     if (!startD) return null;
 
     const isAllDay = ev.allDay === true;
-    const hasEndDate = typeof ev.endDate === "string" && ev.endDate > startISO && !!Cal.date.parseISODate(ev.endDate);
+    const isPoint = ev.pointInTime === true && !isAllDay;
+    const hasEndDate = !isPoint && typeof ev.endDate === "string" && ev.endDate > startISO && !!Cal.date.parseISODate(ev.endDate);
     let endISO = hasEndDate ? ev.endDate : startISO;
 
     const startTimeBasic = hhmmToBasicTime(ev.start || "00:00");
-    const endTimeBasic = hhmmToBasicTime(ev.end || "23:59");
+    const endTimeBasic = isPoint ? startTimeBasic : hhmmToBasicTime(ev.end || "23:59");
 
-    if (!isAllDay && !hasEndDate) {
+    if (!isAllDay && !isPoint && !hasEndDate) {
       const sMin = Cal.date.parseTime(ev.start || "");
       const eMin = Cal.date.parseTime(ev.end || "");
       if (sMin !== null && eMin !== null && eMin <= sMin) {

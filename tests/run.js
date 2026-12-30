@@ -1078,7 +1078,7 @@ test("modal: renderForm mounts all picker triggers in DOM", function () {
   const root = document.getElementById("modal-root");
   // 6 visible pickers (date, start, end, endDate, category, recurrence) + 2 recurrence box pickers (until, untilDate)
   const triggers = root.querySelectorAll(".picker-trigger");
-  assertEqual(triggers.length, 8, "should mount 8 picker triggers (date,start,end,endDate,category,recurrence,until,untilDate)");
+  assertEqual(triggers.length, 9, "should mount 9 picker triggers (date,start,end,endDate,reminder,category,recurrence,until,untilDate)");
   Cal.modal.close();
 });
 

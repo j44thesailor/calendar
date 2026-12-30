@@ -63,7 +63,7 @@ module.exports = function (t) {
     const holBadge = panel.querySelector(".mobile-lunar-holiday");
     assert(holBadge && holBadge.textContent.indexOf("Trung Thu") !== -1, "hiện lễ Tết Trung Thu cho 2026-09-25: " + (holBadge && holBadge.textContent));
 
-    // Chạm sang ngày trống 2026-09-26 -> cập nhật .selected, panel trống và nút '+ Thêm sự kiện ngày này'
+    // Chạm sang ngày trống 2026-09-26 -> cập nhật .selected, panel trống và nút '+ Thêm lịch ngày này'
     const emptyCell = cells.find(function (el) { return el.dataset.iso === emptyISO; });
     assert(emptyCell, "tìm thấy ô ngày trống");
     grid.dispatchEvent({ type: "click", target: emptyCell });
@@ -72,7 +72,7 @@ module.exports = function (t) {
     assert(emptyCell.classList.contains("selected"), "gắn .selected ở ô mới");
     assertEqual(panel.querySelectorAll(".mobile-day-event").length, 0, "ngày trống có 0 sự kiện");
     const addBtn = panel.querySelector(".mobile-day-empty-add");
-    assert(addBtn && addBtn.textContent === "+ Thêm sự kiện ngày này" && addBtn.dataset.addIso === emptyISO, "có nút + Thêm sự kiện ngày này");
+    assert(addBtn && addBtn.textContent === "+ Thêm lịch ngày này" && addBtn.dataset.addIso === emptyISO, "có nút + Thêm lịch ngày này");
   });
 
   test("4B: renderThreeDay hiển thị đúng 3 cột liên tiếp, đường giờ hiện tại và AI Ghost Preview", function () {

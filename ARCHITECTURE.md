@@ -92,12 +92,12 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - Unknown keys on a valid event: primitive values only, 1 KB in total. Timestamps more than 24 hours ahead are clamped to now.
 
 ### Entity Schemas & Validation Limits
-- **Event**: `{ id, title (1..120), date ("YYYY-MM-DD"), endDate? ("YYYY-MM-DD" >= date), allDay? (boolean), start ("HH:mm"), end ("HH:mm"), categoryId, description (0..2000), recurrence, taskId? (string <= 64), completed? (boolean), createdAt, updatedAt }`.
+- **Event**: `{ id, title (1..120), date ("YYYY-MM-DD"), endDate? ("YYYY-MM-DD" >= date), allDay? (boolean), pointInTime? (boolean, single-day with end === start), start ("HH:mm"), end ("HH:mm"), reminderMin? (integer 0..10080), categoryId, description (0..2000), recurrence, taskId? (string <= 64), completed? (boolean), createdAt, updatedAt }`.
   - `recurrence`: `null` or `{ freq: "daily"|"weekly"|"monthly"|"yearly", interval: 1..365, byWeekdays?: number[] (0..6, deduplicated), until?: string|null, count?: number (1..999), exdates?: string[] }`.
 - **CustomCategory**: `{ id, name (1..32), color (/^#[0-9a-fA-F]{6}$/), custom: true }`. Deleting a custom category reassigns referencing events and tasks to `"personal"`.
 - **Habit**: `{ id, title (1..60), icon (default "flame"), color (/^#[0-9a-fA-F]{6}$/), createdAt, updatedAt }`. `habitLogs` maps `"YYYY-MM-DD"` → deduplicated `string[]` of valid habit IDs (pruned on `deleteHabit` and normalization).
 - **Task**: `{ id, title (1..120), durationMin (integer 15..480, default 60), categoryId, completed (boolean), scheduledEventId (string|null), createdAt, updatedAt }`.
-- **Countdown**: `{ id, title (1..60), targetDate ("YYYY-MM-DD"), color (/^#[0-9a-fA-F]{6}$/), createdAt, updatedAt }`.
+- **Countdown (Sự Kiện)**: `{ id, title (1..60), targetDate ("YYYY-MM-DD"), color (/^#[0-9a-fA-F]{6}$/), group? (string 1..32, default display "Misc"), repeatYearly? (boolean, auto-rolls to next annual occurrence and excluded from purgeBefore), createdAt, updatedAt }`.
 - **focusMinutesByDate**: `{ [isoDate]: number }` (integer minutes `0..1440` per day).
 
 ### Bidirectional Task ↔ Event Sync (`js/store.js`)
@@ -163,13 +163,13 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - Exports `solarToLunar(dd, mm, yy)`, `fromISODate(iso)`, `formatShort(lunar)`, `formatFull(lunar)`, and `getHoliday(lunar)` (Tết Nguyên Đán, Rằm tháng Giêng, Giỗ Tổ Hùng Vương, Phật Đản, Tết Đoan Ngọ, Vu Lan, Tết Trung Thu, Ông Táo chầu trời, Mùng 1, Rằm).
 - Displayed in Month view cells (`.month-lunar`, `.lunar-special`) and Day view header when `settings.showLunar !== false`.
 
-### Habits & Countdowns (`js/habits.js`)
+### Habits & Grouped Sự Kiện / Countdowns (`js/habits.js`)
 - Sidebar `#habits-section` (`#habits-list`, `#btn-add-habit`): 1-tap completion toggle (`toggleHabitLog`), streak badge via `computeStreak(habitId, habitLogs, todayISO)` (falls back to yesterday if today is unchecked so active streaks stay visible mid-day), add/edit/delete modals, micro-SFX (`playSfx("check")`), and Pixel Sanctuary update.
-- Sidebar `#countdowns-section` (`#countdowns-list`, `#btn-add-countdown`): `.countdown-card` with colored accent bar, `DD/MM/YYYY`, `formatDaysLeft(targetDate, todayISO)` (`"Còn N ngày"`, `"Hôm nay!"`, `"Đã qua N ngày"`), and edit/delete actions.
+- Sidebar `#countdowns-section` (**SỰ KIỆN**, `#countdowns-list`, `#btn-add-countdown`, `#btn-add-countdown-group`): collapsible group folders (e.g. `Sinh nhật`, `Misc`) rendering `dd/mm/yy - Tên`, `nextYearlyDate(targetDate, todayISO)` + `formatDaysLeft(targetDate, todayISO, { repeatYearly })` for annual milestones, per-group `+` quick-add, and inline edit/delete with Undo.
 
-### Task Inbox & Drag-to-Timeblock (`js/tasks.js` + `js/interactions.js`)
-- Sidebar `#tasks-section`: quick-add `#task-quick-form` with `30`/`60`/`90` min duration pills and category selector.
-- Each `.task-item` (`draggable="true"`) exposes `data-task-id`/`data-duration`, completion checkbox, duration badge, scheduled indicator, tap-friendly `.task-schedule-btn` (for mobile/non-drag scheduling), and delete button.
+### To-Do List & Drag-to-Timeblock (`js/tasks.js` + `js/interactions.js`)
+- Sidebar `#tasks-section` (**TO-DO LIST**): duration-free quick-add `#task-quick-form` (title + category selector; defaults to `60m` internally on drag-drop so the user resizes duration directly on the timegrid).
+- Each `.task-item` (`draggable="true"`) exposes `data-task-id`/`data-duration`, completion checkbox, category label, scheduled indicator, tap-friendly `.task-schedule-btn` (for mobile/non-drag scheduling), and delete button.
 - Dragging a task onto `.tg-daycol` shows a live 15-min snapped `.tg-ghost` sized by `durationMin`. Drop clamps `startMin <= 23:45` and `endMin <= 23:59`, calls `Cal.store.scheduleTask(taskId, { date, start, end })`, plays `Cal.audio.playSfx("drop")`, and shows an Undo toast.
 
 ### Year Heatmap & Analytics (`js/analytics.js`)

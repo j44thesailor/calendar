@@ -205,6 +205,10 @@
     });
     return order.map(function (id) { return byId[id]; });
   }
+  function normalizeCountdownGroup(raw) {
+    if (typeof raw !== "string") return "";
+    return raw.replace(/\s+/g, " ").trim().slice(0, 32);
+  }
   function normalizeCountdowns(arr) {
     if (!Array.isArray(arr)) return [];
     const byId = {};
@@ -216,9 +220,13 @@
       const title = typeof c.title === "string" ? c.title.trim().slice(0, 60) : "";
       if (!id || !title || !isValidISODate(c.targetDate)) return;
       const color = isValidHexColor(c.color) ? c.color : "#8b7bff";
+      const group = normalizeCountdownGroup(c.group);
+      const repeatYearly = c.repeatYearly === true;
       const createdAt = (typeof c.createdAt === "number" && isFinite(c.createdAt)) ? clampStamp(c.createdAt) : now;
       const updatedAt = (typeof c.updatedAt === "number" && isFinite(c.updatedAt)) ? clampStamp(c.updatedAt) : now;
       const item = { id: id, title: title, targetDate: c.targetDate, color: color, createdAt: createdAt, updatedAt: updatedAt };
+      if (group) item.group = group;
+      if (repeatYearly) item.repeatYearly = true;
       if (!byId[id]) order.push(id);
       if (!byId[id] || updatedAt >= byId[id].updatedAt) byId[id] = item;
     });
@@ -302,7 +310,7 @@
   // Hợp lệ → state.events. App này chưa hiểu (vd recurrence.freq của bản mới hơn, danh mục chưa biết) → state.unknownEvents:
   // cất NGUYÊN BẢN, không hiển thị, nhưng vẫn đồng bộ, sao lưu và xuất file. Còn lại là rác, bỏ.
   const EXTRA_MAX_BYTES = 1024;
-  const EVENT_KEYS = nameSet(["id", "title", "date", "endDate", "start", "end", "allDay", "categoryId", "description", "recurrence", "taskId", "completed", "reminderMin", "createdAt", "updatedAt"]);
+  const EVENT_KEYS = nameSet(["id", "title", "date", "endDate", "start", "end", "allDay", "pointInTime", "categoryId", "description", "recurrence", "taskId", "completed", "reminderMin", "createdAt", "updatedAt"]);
   const RECURRENCE_KEYS = nameSet(["freq", "interval", "count", "until", "byWeekdays", "exdates", "calendar", "doneDates"]);
   const FORBIDDEN_KEY = /^$|^__[^]*__$/; // Firestore từ chối tên khóa rỗng và dạng __x__
   function nameSet(names) {
@@ -346,6 +354,7 @@
     };
     sweep(ev, EVENT_KEYS);
     if (ev.allDay !== undefined && typeof ev.allDay !== "boolean") delete ev.allDay;
+    if (ev.pointInTime !== undefined && typeof ev.pointInTime !== "boolean") delete ev.pointInTime;
     if (ev.recurrence && typeof ev.recurrence === "object" && !Array.isArray(ev.recurrence)) sweep(ev.recurrence, RECURRENCE_KEYS);
   }
   // Bản sao đã cắt độ dài, bù trường thiếu, kẹp thời điểm, bỏ khóa lạ quá cỡ. Chưa kiểm tra hợp lệ.
@@ -763,15 +772,24 @@ function restoreSettings(snap) {
     const startD = Cal.date.parseISODate(e.date);
     if (!startD) return false;
     const isAllDay = e.allDay === true;
+    const isPoint = e.pointInTime === true;
+    if (e.pointInTime !== undefined && typeof e.pointInTime !== "boolean") return false;
     let isMultiDay = false;
     if (e.endDate != null && e.endDate !== "") {
       const endD = Cal.date.parseISODate(e.endDate);
       if (!endD || e.endDate < e.date) return false;
       isMultiDay = e.endDate > e.date;
     }
-    if (Cal.date.parseTime(e.start) === null) return false;
-    if (Cal.date.parseTime(e.end) === null) return false;
-    if (!isAllDay && !isMultiDay && Cal.date.parseTime(e.end) <= Cal.date.parseTime(e.start)) return false;
+    if (isPoint && (isAllDay || isMultiDay)) return false;
+    const startMin = Cal.date.parseTime(e.start);
+    const endMin = Cal.date.parseTime(e.end);
+    if (startMin === null) return false;
+    if (endMin === null) return false;
+    if (isPoint) {
+      if (endMin !== startMin) return false;
+    } else if (!isAllDay && !isMultiDay && endMin <= startMin) {
+      return false;
+    }
     if (typeof e.categoryId !== "string" || !catIds[e.categoryId]) return false;
     if (typeof e.description !== "string") return false;
     if (e.description.length > 2000) return false;
@@ -1014,13 +1032,14 @@ function restoreSettings(snap) {
       normalizeRecurrenceDoneDates(rec);
     }
     const isAllDay = data.allDay === true;
-    const endDate = (data.endDate && data.endDate !== data.date) ? data.endDate : null;
+    const isPoint = data.pointInTime === true && !isAllDay;
+    const endDate = (!isPoint && data.endDate && data.endDate !== data.date) ? data.endDate : null;
     const ev = {
       id: (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : "id-" + Math.random().toString(36).slice(2),
       title: String(data.title || "").trim(),
       date: data.date,
       start: isAllDay ? (data.start || "00:00") : data.start,
-      end: isAllDay ? (data.end || "23:59") : data.end,
+      end: isAllDay ? (data.end || "23:59") : (isPoint ? data.start : data.end),
       categoryId: data.categoryId,
       description: String(data.description || ""),
       recurrence: rec,
@@ -1028,12 +1047,13 @@ function restoreSettings(snap) {
       updatedAt: Date.now()
     };
     if (isAllDay) ev.allDay = true;
+    if (isPoint) ev.pointInTime = true;
     if (endDate) ev.endDate = endDate;
     if (data.taskId !== undefined && data.taskId !== null && data.taskId !== "") {
       ev.taskId = typeof data.taskId === "string" ? data.taskId.trim() : data.taskId;
     }
     if (data.completed !== undefined) ev.completed = data.completed;
-    if (data.reminderMin !== undefined) ev.reminderMin = data.reminderMin;
+    if (data.reminderMin !== undefined && data.reminderMin !== null) ev.reminderMin = data.reminderMin;
     if (!validateEvent(ev)) return null;
     const snap = snapshotState();
     state.events.push(ev);
@@ -1053,15 +1073,20 @@ function restoreSettings(snap) {
     if (data.title !== undefined) copy.title = String(data.title).trim();
     if (data.date !== undefined) copy.date = data.date;
     if (data.allDay !== undefined) {
-      if (data.allDay) copy.allDay = true;
+      if (data.allDay) { copy.allDay = true; delete copy.pointInTime; }
       else delete copy.allDay;
     }
+    if (data.pointInTime !== undefined) {
+      if (data.pointInTime) { copy.pointInTime = true; delete copy.allDay; delete copy.endDate; }
+      else delete copy.pointInTime;
+    }
     if (data.endDate !== undefined) {
-      if (data.endDate && data.endDate !== copy.date) copy.endDate = data.endDate;
+      if (!copy.pointInTime && data.endDate && data.endDate !== copy.date) copy.endDate = data.endDate;
       else delete copy.endDate;
     }
     if (data.start !== undefined) copy.start = data.start;
     if (data.end !== undefined) copy.end = data.end;
+    if (copy.pointInTime) copy.end = copy.start;
     if (data.categoryId !== undefined) copy.categoryId = data.categoryId;
     if (data.description !== undefined) copy.description = String(data.description);
     if (data.taskId !== undefined) {
@@ -1069,7 +1094,10 @@ function restoreSettings(snap) {
       else copy.taskId = typeof data.taskId === "string" ? data.taskId.trim() : data.taskId;
     }
     if (data.completed !== undefined) copy.completed = data.completed;
-    if (data.reminderMin !== undefined) copy.reminderMin = data.reminderMin;
+    if (data.reminderMin !== undefined) {
+      if (data.reminderMin === null) delete copy.reminderMin;
+      else copy.reminderMin = data.reminderMin;
+    }
     if (data.recurrence !== undefined) {
       let rec = data.recurrence;
       if (rec && typeof rec === "object") {
@@ -1189,16 +1217,24 @@ function restoreSettings(snap) {
     if (endDate && endDate !== copy.date) copy.endDate = endDate;
     else delete copy.endDate;
     if (patch.allDay !== undefined) {
-      if (patch.allDay) copy.allDay = true;
+      if (patch.allDay) { copy.allDay = true; delete copy.pointInTime; }
       else delete copy.allDay;
+    }
+    if (patch.pointInTime !== undefined) {
+      if (patch.pointInTime) { copy.pointInTime = true; delete copy.allDay; delete copy.endDate; }
+      else delete copy.pointInTime;
     }
     if (patch.title !== undefined) copy.title = String(patch.title).trim();
     if (patch.start !== undefined) copy.start = patch.start;
     if (patch.end !== undefined) copy.end = patch.end;
+    if (copy.pointInTime) copy.end = copy.start;
     if (patch.categoryId !== undefined) copy.categoryId = patch.categoryId;
     if (patch.description !== undefined) copy.description = String(patch.description);
     if (patch.completed !== undefined) copy.completed = patch.completed;
-    if (patch.reminderMin !== undefined) copy.reminderMin = patch.reminderMin;
+    if (patch.reminderMin !== undefined) {
+      if (patch.reminderMin === null) delete copy.reminderMin;
+      else copy.reminderMin = patch.reminderMin;
+    }
     if (patch.taskId !== undefined) {
       if (patch.taskId === null || patch.taskId === "") delete copy.taskId;
       else copy.taskId = typeof patch.taskId === "string" ? patch.taskId.trim() : patch.taskId;
@@ -1707,13 +1743,14 @@ function restoreSettings(snap) {
       normalizeRecurrenceDoneDates(rec);
     }
     const isAllDay = opts.allDay === true;
-    const endDate = (opts.endDate && opts.endDate !== opts.date) ? opts.endDate : null;
+    const isPoint = opts.pointInTime === true && !isAllDay;
+    const endDate = (!isPoint && opts.endDate && opts.endDate !== opts.date) ? opts.endDate : null;
     const ev = {
       id: genId("ev"),
       title: task.title,
       date: opts.date,
       start: isAllDay ? (opts.start || "00:00") : opts.start,
-      end: isAllDay ? (opts.end || "23:59") : opts.end,
+      end: isAllDay ? (opts.end || "23:59") : (isPoint ? opts.start : opts.end),
       categoryId: categoryId,
       description: typeof opts.description === "string" ? opts.description : "",
       recurrence: rec,
@@ -1723,8 +1760,9 @@ function restoreSettings(snap) {
       updatedAt: now
     };
     if (isAllDay) ev.allDay = true;
+    if (isPoint) ev.pointInTime = true;
     if (endDate) ev.endDate = endDate;
-    if (opts.reminderMin !== undefined) ev.reminderMin = opts.reminderMin;
+    if (opts.reminderMin !== undefined && opts.reminderMin !== null) ev.reminderMin = opts.reminderMin;
     if (!validateEvent(ev)) {
       restoreState(snap);
       return null;
@@ -1791,8 +1829,12 @@ function restoreSettings(snap) {
     const title = typeof data.title === "string" ? data.title.trim().slice(0, 60) : "";
     if (!title || !isValidISODate(data.targetDate)) return null;
     const color = isValidHexColor(data.color) ? data.color : "#8b7bff";
+    const group = normalizeCountdownGroup(data.group);
+    const repeatYearly = data.repeatYearly === true;
     const now = Date.now();
     const item = { id: genId("cd"), title: title, targetDate: data.targetDate, color: color, createdAt: now, updatedAt: now };
+    if (group) item.group = group;
+    if (repeatYearly) item.repeatYearly = true;
     const snap = snapshotSettings();
     if (!Array.isArray(state.settings.countdowns)) state.settings.countdowns = [];
     state.settings.countdowns.push(item);
@@ -1821,6 +1863,15 @@ function restoreSettings(snap) {
     if (partial.color !== undefined) {
       if (!isValidHexColor(partial.color)) return null;
       copy.color = partial.color;
+    }
+    if (partial.group !== undefined) {
+      const group = normalizeCountdownGroup(partial.group);
+      if (group) copy.group = group;
+      else delete copy.group;
+    }
+    if (partial.repeatYearly !== undefined) {
+      if (partial.repeatYearly === true) copy.repeatYearly = true;
+      else delete copy.repeatYearly;
     }
     copy.updatedAt = Date.now();
     const snap = snapshotSettings();
@@ -2184,7 +2235,7 @@ function restoreSettings(snap) {
     const curCds = state.settings.countdowns || [];
     for (let i = 0; i < curCds.length; i++) {
       const cd = curCds[i];
-      if (includeCountdowns && cd.targetDate <= cutoffISO) {
+      if (includeCountdowns && !cd.repeatYearly && cd.targetDate <= cutoffISO) {
         removedCountdowns++;
       } else {
         nextCountdowns.push(Object.assign({}, cd));

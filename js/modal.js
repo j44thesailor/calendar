@@ -125,15 +125,18 @@
         errors.push({ field: "endDate", message: "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu" });
       } else isMultiDay = true;
     }
-    const isAllDay = state.allDay === true;
+    const isPoint = state.pointInTime === true;
+    const isAllDay = !isPoint && state.allDay === true;
     const start = isAllDay ? "00:00" : state.start;
-    const end = isAllDay ? "23:59" : state.end;
+    const end = isAllDay ? "23:59" : (isPoint ? start : state.end);
     if (!isAllDay) {
       const sMin = Cal.date.parseTime(start), eMin = Cal.date.parseTime(end);
-      if (sMin === null) errors.push({ field: "start", message: "Giờ bắt đầu không hợp lệ" });
-      if (eMin === null) errors.push({ field: "end", message: "Giờ kết thúc không hợp lệ" });
-      if (sMin !== null && eMin !== null && !isMultiDay && eMin <= sMin) {
-        errors.push({ field: "end", message: "Giờ kết thúc phải sau giờ bắt đầu" });
+      if (sMin === null) errors.push({ field: "start", message: isPoint ? "Giờ nhắc không hợp lệ" : "Giờ bắt đầu không hợp lệ" });
+      if (!isPoint) {
+        if (eMin === null) errors.push({ field: "end", message: "Giờ kết thúc không hợp lệ" });
+        if (sMin !== null && eMin !== null && !isMultiDay && eMin <= sMin) {
+          errors.push({ field: "end", message: "Giờ kết thúc phải sau giờ bắt đầu" });
+        }
       }
     }
     const description = typeof state.description === "string" ? state.description : "";
@@ -142,10 +145,10 @@
     if (errors.length > 0) return { ok: false, error: errors[0].message, field: errors[0].field, errors: errors };
     const action = !isEdit ? (state.taskId ? "scheduleTask" : "create")
       : (effScope === "single" ? "detachOccurrence" : (effScope === "future" ? "splitSeries" : "update"));
-    return {
-      ok: true, action: action, scope: effScope, occDate: state.occDate || null,
-      patch: { title: title, date: date, endDate: endDate, allDay: isAllDay, start: start, end: end, categoryId: state.categoryId, description: description, recurrence: recurrence }
-    };
+    const patch = { title: title, date: date, endDate: isPoint ? null : endDate, allDay: isAllDay, start: start, end: end, categoryId: state.categoryId, description: description, recurrence: recurrence };
+    if (state.pointInTime !== undefined || (master && master.pointInTime === true)) patch.pointInTime = isPoint;
+    if (state.reminderMin !== undefined) patch.reminderMin = state.reminderMin === "" ? null : state.reminderMin;
+    return { ok: true, action: action, scope: effScope, occDate: state.occDate || null, patch: patch };
   }
 
   function getEventForm() {
@@ -263,6 +266,9 @@
       date: prefill.date,
       start: prefill.start,
       end: prefill.end,
+      allDay: prefill.allDay === true,
+      pointInTime: prefill.pointInTime === true,
+      reminderMin: prefill.reminderMin !== undefined ? prefill.reminderMin : (prefill.pointInTime === true ? 0 : undefined),
       categoryId: prefill.categoryId || "work",
       description: prefill.description || "",
       taskId: prefill.taskId || null
@@ -304,7 +310,17 @@
     return (Cal.store && typeof Cal.store.getCategories === "function") ? Cal.store.getCategories() : Cal.store.CATEGORIES;
   }
 
+  function formatReminderLabel(mins) {
+    if (mins === null || mins === undefined) return "";
+    if (mins === 0) return "Nhắc đúng giờ";
+    if (mins >= 60 && mins % 60 === 0) return "Nhắc trước " + (mins / 60) + " giờ";
+    return "Nhắc trước " + mins + " phút";
+  }
+
   function formatEventMeta(ev, shownDate, ef) {
+    if (ev.pointInTime) {
+      return formatDateVN(shownDate) + " · " + ev.start + " · Nhắc hẹn";
+    }
     const hasEndDate = ev.endDate && ev.endDate > ev.date;
     const shownEndDate = hasEndDate ? ef.shiftISO(shownDate, ef.daysBetweenISO(ev.date, ev.endDate)) : null;
     if (ev.allDay) {
@@ -339,15 +355,20 @@
       actions.innerHTML = "";
       const readOnly = typeof Cal.store.isReadOnly === "function" && Cal.store.isReadOnly();
       if (!readOnly) {
-        if (ev.taskId && typeof Cal.store.toggleEventCompleted === "function") {
+        if ((ev.taskId || ev.pointInTime) && typeof Cal.store.toggleEventCompleted === "function") {
+          const isOccDone = ev.recurrence && currentOccDate && Array.isArray(ev.recurrence.doneDates)
+            ? ev.recurrence.doneDates.indexOf(currentOccDate) !== -1
+            : ev.completed === true;
           const toggleBtn = document.createElement("button");
           toggleBtn.type = "button";
-          toggleBtn.className = "btn modal-task-toggle-btn" + (ev.completed ? " completed" : "");
-          toggleBtn.setAttribute("aria-pressed", ev.completed ? "true" : "false");
-          toggleBtn.textContent = ev.completed ? "Đã hoàn thành (Bỏ đánh dấu)" : "Đánh dấu hoàn thành";
+          toggleBtn.className = "btn modal-task-toggle-btn" + (isOccDone ? " completed" : "");
+          toggleBtn.setAttribute("aria-pressed", isOccDone ? "true" : "false");
+          toggleBtn.textContent = isOccDone ? "Đã hoàn thành (Bỏ đánh dấu)" : "Đánh dấu hoàn thành";
           toggleBtn.addEventListener("click", function () {
             if (!findEvent(ev.id)) { closeGone(); return; }
-            const updated = Cal.store.toggleEventCompleted(ev.id);
+            const updated = ev.recurrence && currentOccDate
+              ? Cal.store.toggleEventCompleted(ev.id, currentOccDate)
+              : Cal.store.toggleEventCompleted(ev.id);
             if (!updated) { showSaveFailure(); return; }
             playSfx("check");
             ev = updated;
@@ -470,6 +491,13 @@
       box.appendChild(rec);
     }
 
+    if (typeof ev.reminderMin === "number" && ev.reminderMin >= 0) {
+      const remEl = document.createElement("div");
+      remEl.className = "modal-reminder";
+      remEl.textContent = "🔔 " + formatReminderLabel(ev.reminderMin);
+      box.appendChild(remEl);
+    }
+
     const cat = document.createElement("div");
     cat.className = "modal-cat";
     const c = getCats().find(function (x) { return x.id === ev.categoryId; });
@@ -555,15 +583,91 @@
     counter.style.color = remaining < 0 ? "#ff6b6b" : "var(--muted)";
   }
 
-  function buildFormDateTimeSection(form, formDraft, ef) {
+  function buildFormModeSwitch(form, initialPoint, onModeChange) {
+    let isPoint = initialPoint === true;
+    const wrap = document.createElement("div");
+    wrap.className = "modal-type-switch";
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", "Loại mục lịch");
+
+    const btns = [
+      { point: false, label: "Lịch hẹn", hint: "Có khung giờ / cả ngày" },
+      { point: true, label: "Nhắc hẹn", hint: "1 mốc giờ (vd 08:00)" }
+    ].map(function (opt) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "modal-type-btn" + (opt.point === isPoint ? " active" : "");
+      b.dataset.eventKind = opt.point ? "point" : "range";
+      b.setAttribute("aria-pressed", String(opt.point === isPoint));
+      b.title = opt.hint;
+      b.textContent = opt.label;
+      b.addEventListener("click", function () {
+        if (isPoint === opt.point) return;
+        isPoint = opt.point;
+        btns.forEach(function (x) {
+          const active = (x.dataset.eventKind === "point") === isPoint;
+          x.classList.toggle("active", active);
+          x.setAttribute("aria-pressed", String(active));
+        });
+        if (typeof onModeChange === "function") onModeChange(isPoint);
+      });
+      wrap.appendChild(b);
+      return b;
+    });
+
+    form.appendChild(wrap);
+    return {
+      isPoint: function () { return isPoint; }
+    };
+  }
+
+  function buildFormReminderSelect(form, formDraft) {
+    const initialVal = (typeof formDraft.reminderMin === "number" && formDraft.reminderMin >= 0)
+      ? String(formDraft.reminderMin)
+      : (formDraft.pointInTime === true ? "0" : "");
+    const picker = Cal.pickers.createSelect({
+      id: "modal-reminder-input",
+      name: "reminderMin",
+      options: [
+        { value: "", label: "Không nhắc" },
+        { value: "0", label: "Đúng giờ" },
+        { value: "5", label: "Trước 5 phút" },
+        { value: "15", label: "Trước 15 phút" },
+        { value: "30", label: "Trước 30 phút" },
+        { value: "60", label: "Trước 1 giờ" }
+      ],
+      value: initialVal,
+      ariaDescribedBy: "modal-reminder-error",
+      ariaRequired: false
+    });
+    let touched = false;
+    picker.addEventListener("change", function () { touched = true; });
+    form.appendChild(createPickerField("Nhắc nhở", picker, "modal-reminder-error"));
+    return {
+      picker: picker,
+      isTouched: function () { return touched; },
+      setDefaultForPoint: function (isPoint) {
+        if (touched) return;
+        picker.value = isPoint ? "0" : "";
+      },
+      readValue: function () {
+        if (picker.value === "") return null;
+        const n = parseInt(picker.value, 10);
+        return Number.isInteger(n) && n >= 0 ? n : null;
+      }
+    };
+  }
+
+  function buildFormDateTimeSection(form, formDraft, ef, isPointFn) {
+    const getPoint = typeof isPointFn === "function" ? isPointFn : function () { return false; };
     const allDayRow = document.createElement("label");
     allDayRow.className = "allday-toggle";
     const allDayCb = document.createElement("input");
     allDayCb.type = "checkbox";
     allDayCb.id = "modal-allday-input";
-    allDayCb.checked = formDraft.allDay === true;
+    allDayCb.checked = !getPoint() && formDraft.allDay === true;
     const allDayTxt = document.createElement("span");
-    allDayTxt.textContent = "Sự kiện cả ngày";
+    allDayTxt.textContent = "Lịch cả ngày";
     allDayRow.appendChild(allDayCb);
     allDayRow.appendChild(allDayTxt);
     form.appendChild(allDayRow);
@@ -584,6 +688,7 @@
       ariaDescribedBy: "modal-start-error", ariaRequired: true
     });
     const startRow = createPickerField("Bắt đầu", startPicker, "modal-start-error");
+    const startLab = startRow.querySelector("label");
     startRow.classList.add("form-row-datetime-item");
     dateTimeRow.appendChild(startRow);
 
@@ -600,7 +705,8 @@
       id: "modal-enddate-input", name: "endDate", value: formDraft.endDate || formDraft.date,
       ariaDescribedBy: "modal-enddate-error", ariaRequired: false
     });
-    form.appendChild(createPickerField("Ngày kết thúc (nếu nhiều ngày / qua đêm)", endDatePicker, "modal-enddate-error"));
+    const endDateRow = createPickerField("Ngày kết thúc (nếu nhiều ngày / qua đêm)", endDatePicker, "modal-enddate-error");
+    form.appendChild(endDateRow);
 
     // Ngày kết thúc luôn cách Ngày bắt đầu spanDays ngày, trừ khi người dùng tự chọn ngày khác.
     let spanDays = ef.computeSpanDays(formDraft.date, formDraft.endDate);
@@ -639,13 +745,27 @@
       rebaseDuration();
     });
 
-    function syncAllDayUI() {
-      const isAll = allDayCb.checked;
+    function syncTimeModeUI() {
+      const point = getPoint();
+      const isAll = !point && allDayCb.checked;
+      allDayRow.style.display = point ? "none" : "";
       startRow.style.display = isAll ? "none" : "";
-      endRow.style.display = isAll ? "none" : "";
+      endRow.style.display = (isAll || point) ? "none" : "";
+      endDateRow.style.display = point ? "none" : "";
+      dateTimeRow.classList.toggle("is-point", point);
+      if (startLab) startLab.textContent = point ? "Giờ nhắc" : "Bắt đầu";
+      if (!point) {
+        const sMin = Cal.date.parseTime(startPicker.value);
+        const eMin = Cal.date.parseTime(endPicker.value);
+        if (sMin !== null && (eMin === null || eMin <= sMin) && spanDays === 0) {
+          knownEnd = Cal.date.toTime(Math.min(sMin + 60, 23 * 60 + 59));
+          endPicker.value = knownEnd;
+          rebaseDuration();
+        }
+      }
     }
-    allDayCb.addEventListener("change", syncAllDayUI);
-    syncAllDayUI();
+    allDayCb.addEventListener("change", syncTimeModeUI);
+    syncTimeModeUI();
 
     startPicker.addEventListener("change", function () {
       const shifted = ef.shiftEndTimeOnStartChange(startPicker.value, null, null, datePicker.value, endDatePicker.value, {
@@ -653,7 +773,8 @@
         spanDays: spanDays,
         userEditedEnd: userEditedEnd,
         userEditedEndDate: userEditedEndDate,
-        allDay: allDayCb.checked
+        allDay: allDayCb.checked,
+        pointInTime: getPoint()
       });
       if (!shifted) return;
       if (shifted.endDateChanged) {
@@ -675,6 +796,7 @@
       endPicker: endPicker,
       endDatePicker: endDatePicker,
       moveToDate: moveToDate,
+      syncTimeModeUI: syncTimeModeUI,
       getSpanDays: function () { return spanDays; }
     };
   }
@@ -948,19 +1070,31 @@
 
     const h = document.createElement("h3");
     h.id = "modal-form-title";
-    h.textContent = mode === "new" ? "Sự kiện mới" : "Sửa sự kiện";
+    function formTitleText(isPoint) {
+      if (mode === "new") return isPoint ? "Nhắc hẹn mới" : "Lịch hẹn mới";
+      return isPoint ? "Sửa nhắc hẹn" : "Sửa lịch hẹn";
+    }
+    h.textContent = formTitleText(draft.pointInTime === true);
     box.appendChild(h);
 
     const form = document.createElement("form");
     form.className = "modal-form";
     form.noValidate = true;
 
+    let dt = null;
+    let remCtl = null;
+    const modeSwitch = buildFormModeSwitch(form, draft.pointInTime === true, function (nextPoint) {
+      h.textContent = formTitleText(nextPoint);
+      if (dt) dt.syncTimeModeUI();
+      if (remCtl && mode === "new") remCtl.setDefaultForPoint(nextPoint);
+    });
+
     const titleInput = document.createElement("input");
     titleInput.type = "text";
     titleInput.id = "modal-title-input";
     titleInput.name = "title";
     titleInput.value = draft.title || "";
-    titleInput.placeholder = "Thêm tiêu đề sự kiện...";
+    titleInput.placeholder = "Thêm tiêu đề lịch hẹn hoặc nhắc hẹn...";
     titleInput.maxLength = ef.MAX_TITLE_LENGTH;
     titleInput.setAttribute("aria-describedby", "modal-title-error modal-title-counter");
     titleInput.setAttribute("aria-required", "true");
@@ -968,7 +1102,8 @@
     form.querySelector(".form-field:last-child").appendChild(createCharCounter("modal-title-counter"));
     titleInput.addEventListener("input", function () { updateCharCounter(titleInput, "modal-title-counter", ef.MAX_TITLE_LENGTH); });
 
-    const dt = buildFormDateTimeSection(form, draft, ef);
+    dt = buildFormDateTimeSection(form, draft, ef, modeSwitch.isPoint);
+    remCtl = buildFormReminderSelect(form, draft);
 
     const catPicker = Cal.pickers.createSelect({
       id: "modal-category-input", name: "categoryId",
@@ -1053,7 +1188,9 @@
       const live = mode === "edit" ? findEvent(currentEventId) : null;
       if (mode === "edit" && !live) { closeGone(); return; }
 
-      const result = ef.buildEventPatch({
+      const isPoint = modeSwitch.isPoint();
+      const remVal = remCtl.readValue();
+      const patchInput = {
         mode: mode === "edit" ? "edit" : "create",
         scope: showEditScope ? editScope : null,
         masterEvent: live,
@@ -1061,14 +1198,19 @@
         taskId: mode === "new" ? draft.taskId : null,
         title: titleInput.value,
         date: dt.datePicker.value,
-        endDate: dt.endDatePicker.value,
-        allDay: dt.allDayCb.checked,
+        endDate: isPoint ? null : dt.endDatePicker.value,
+        allDay: isPoint ? false : dt.allDayCb.checked,
+        pointInTime: isPoint,
         start: dt.startPicker.value,
-        end: dt.endPicker.value,
+        end: isPoint ? dt.startPicker.value : dt.endPicker.value,
         categoryId: catPicker.value,
         description: descInput.value,
         recurrence: rec.readRecurrence()
-      });
+      };
+      if (remVal !== null || (live && live.reminderMin !== undefined && live.reminderMin !== null)) {
+        patchInput.reminderMin = remVal;
+      }
+      const result = ef.buildEventPatch(patchInput);
 
       if (!result.ok) {
         applyFormErrors(fieldMap, result.errors || [{ field: result.field, message: result.error }]);
@@ -1107,7 +1249,7 @@
 
     const h = document.createElement("h3");
     h.id = "modal-quick-title";
-    h.textContent = "Sự kiện mới";
+    h.textContent = "Lịch hẹn mới";
     box.appendChild(h);
 
     const meta = document.createElement("div");

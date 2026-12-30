@@ -155,7 +155,8 @@
   function eventAriaLabel(ev, occDate) {
     const date = occDate || ev.date;
     const d = Cal.date.parseISODate(date);
-    const label = ev.title + ", " + ev.start + " đến " + ev.end + ", " + formatDateVN(d);
+    const timePart = ev.allDay ? "cả ngày" : (ev.pointInTime ? ("nhắc hẹn lúc " + ev.start) : (ev.start + " đến " + ev.end));
+    const label = ev.title + ", " + timePart + ", " + formatDateVN(d);
     return ev.recurrence ? label + ", lặp lại" : label;
   }
 
@@ -240,7 +241,7 @@
     hint.setAttribute("role", "status");
     hint.textContent = allHidden
       ? "Đang ẩn tất cả danh mục — bấm vào danh mục ở thanh bên để hiện lại lịch."
-      : "Chưa có sự kiện nào trong khoảng này — bấm “+ Tạo sự kiện” hoặc nhắn cho trợ lý AI bên dưới.";
+      : "Chưa có lịch hẹn nào trong khoảng này — bấm “+ Tạo lịch” hoặc nhắn cho trợ lý AI bên dưới.";
     container.appendChild(hint);
   }
 
@@ -255,6 +256,7 @@
   function renderMonthEventNode(e, spanCount, state) {
     const ev = document.createElement("div");
     let cls = "month-event" + (e.allDay ? " month-event-allday" : "");
+    if (e.pointInTime) cls += " month-event-point";
     if (spanCount) cls += " month-event-span";
     if (e.completed === true) cls += " ev-completed";
     ev.className = cls;
@@ -267,7 +269,7 @@
       ev.style.position = "relative";
       ev.style.zIndex = "3";
     }
-    if (e.taskId) {
+    if (e.taskId || e.pointInTime) {
       ev.appendChild(createEventCheckBtn(e, state));
     }
     if (!e.allDay) {
@@ -380,14 +382,14 @@
       empty.className = "mobile-day-empty";
       const msg = document.createElement("p");
       msg.className = "mobile-day-empty-text";
-      msg.textContent = "Không có sự kiện nào trong ngày này.";
+      msg.textContent = "Không có lịch hẹn nào trong ngày này.";
       empty.appendChild(msg);
       if (!isRO) {
         const addBtn = document.createElement("button");
         addBtn.type = "button";
         addBtn.className = "btn btn-primary mobile-day-empty-add";
         addBtn.dataset.addIso = selectedISO;
-        addBtn.textContent = "+ Thêm sự kiện ngày này";
+        addBtn.textContent = "+ Thêm lịch ngày này";
         empty.appendChild(addBtn);
       }
       listEl.appendChild(empty);
@@ -395,7 +397,7 @@
       for (let i = 0; i < dayItems.length; i++) {
         const e = dayItems[i];
         const row = document.createElement("div");
-        row.className = "mobile-day-event" + (e.completed === true ? " ev-completed" : "");
+        row.className = "mobile-day-event" + (e.pointInTime ? " is-point" : "") + (e.completed === true ? " ev-completed" : "");
         const col = catColor(e.categoryId);
         row.style.borderLeftColor = col;
         const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
@@ -406,10 +408,10 @@
         row.dataset.date = e.occDate || e.origDate || e.date;
         if (occDate) row.dataset.occDate = occDate;
 
-        if (e.taskId) row.appendChild(createEventCheckBtn(e, state));
+        if (e.taskId || e.pointInTime) row.appendChild(createEventCheckBtn(e, state));
         const timeEl = document.createElement("span");
         timeEl.className = "mobile-day-event-time";
-        timeEl.textContent = e.allDay ? "Cả ngày" : ((e.start || "") + (e.end ? " – " + e.end : ""));
+        timeEl.textContent = e.allDay ? "Cả ngày" : (e.pointInTime ? (e.start || "") : ((e.start || "") + (e.end ? " – " + e.end : "")));
         row.appendChild(timeEl);
 
         const bodyEl = document.createElement("div");
@@ -420,7 +422,7 @@
         bodyEl.appendChild(titleEl);
         const catEl = document.createElement("div");
         catEl.className = "mobile-day-event-cat";
-        catEl.textContent = catName(e.categoryId);
+        catEl.textContent = (e.pointInTime ? "Nhắc hẹn · " : "") + catName(e.categoryId);
         catEl.style.color = col;
         bodyEl.appendChild(catEl);
         row.appendChild(bodyEl);
@@ -824,6 +826,11 @@
       if (obj.allDay === true) {
         return { startMin: 0, endMin: 60, timeText: "Cả ngày" };
       }
+      if (obj.pointInTime === true) {
+        const ps = Cal.date.parseTime(obj.start);
+        if (ps === null) return null;
+        return { startMin: ps, endMin: Math.min(24 * 60, ps + 30), timeText: obj.start + " · Nhắc hẹn", isPoint: true };
+      }
       const hasSpan = obj.endDate && obj.endDate > obj.date;
       const startStr = hasSpan ? (targetIso === obj.date ? obj.start : "00:00") : obj.start;
       const endStr = hasSpan ? (targetIso === obj.endDate ? obj.end : "23:59") : obj.end;
@@ -840,7 +847,7 @@
         if (!matches) return;
         const r = resolveDayRange(evObj, iso);
         if (!r) return;
-        createGhostBlock("tg-ghost-ai-new", r.startMin, r.endMin, "+ " + (evObj.title || "Sự kiện mới"), r.timeText, null);
+        createGhostBlock("tg-ghost-ai-new" + (r.isPoint ? " tg-ghost-ai-point" : ""), r.startMin, r.endMin, "+ " + (evObj.title || "Lịch hẹn mới"), r.timeText, null);
       });
     }
 
@@ -1059,41 +1066,54 @@
       const dayEvents = byDate[iso] || [];
       const items = dayEvents.map(function (e) {
         const s = Cal.date.parseTime(e.start);
-        const en = Cal.date.parseTime(e.end);
+        const en = e.pointInTime ? Math.min(24 * 60, s + 30) : Cal.date.parseTime(e.end);
         return { ev: e, startMin: s, endMin: en };
       });
       const info = layoutOverlaps(items);
       items.forEach(function (it) {
         const colIdx = info.itemCol.get(it);
         const total = info.itemTotalCols.get(it) || 1;
+        const isPoint = it.ev.pointInTime === true;
         const ev = document.createElement("div");
-        ev.className = "tg-event" + (it.ev.completed === true ? " ev-completed" : "");
-        ev.style.background = catColor(it.ev.categoryId) + "24";
+        ev.className = "tg-event" + (isPoint ? " tg-event-point" : "") + (it.ev.completed === true ? " ev-completed" : "");
+        ev.style.background = catColor(it.ev.categoryId) + (isPoint ? "1c" : "24");
         ev.style.borderLeftColor = catColor(it.ev.categoryId);
         ev.style.top = hhCalc(it.startMin / 60);
         const durMin = it.endMin - it.startMin;
         const durHours = durMin / 60;
         const hPx = durHours * hh;
-        ev.style.height = (durMin <= 15 && hPx < 20) ? "20px" : ("max(20px, " + hhCalc(durHours) + ")");
+        ev.style.height = isPoint
+          ? "24px"
+          : ((durMin <= 15 && hPx < 20) ? "20px" : ("max(20px, " + hhCalc(durHours) + ")"));
         ev.style.left = "calc(" + (colIdx / total * 100) + "% + 1px)";
         ev.style.width = "calc(" + (100 / total) + "% - 3px)";
         const titleRow = document.createElement("div");
         titleRow.className = "tg-event-title";
-        if (it.ev.taskId) {
+        if (it.ev.taskId || isPoint) {
           titleRow.appendChild(createEventCheckBtn(it.ev, state));
         }
-        titleRow.appendChild(document.createTextNode((it.ev.recurrence ? "↻ " : "") + it.ev.title));
-        ev.appendChild(titleRow);
-        if (hPx < 30) {
-          ev.classList.add("tg-event-short");
-          ev.setAttribute("title", it.ev.start + " \u2013 " + it.ev.end + " \u00b7 " + it.ev.title);
+        if (isPoint) {
+          const pTime = document.createElement("span");
+          pTime.className = "tg-event-time tg-point-time";
+          pTime.textContent = it.ev.start;
+          titleRow.appendChild(pTime);
+          titleRow.appendChild(document.createTextNode((it.ev.recurrence ? "↻ " : "") + it.ev.title));
+          ev.appendChild(titleRow);
+          ev.setAttribute("title", it.ev.start + " · Nhắc hẹn · " + it.ev.title);
         } else {
-          const time = document.createElement("div"); time.className = "tg-event-time"; time.textContent = it.ev.start + " \u2013 " + it.ev.end;
-          ev.appendChild(time);
+          titleRow.appendChild(document.createTextNode((it.ev.recurrence ? "↻ " : "") + it.ev.title));
+          ev.appendChild(titleRow);
+          if (hPx < 30) {
+            ev.classList.add("tg-event-short");
+            ev.setAttribute("title", it.ev.start + " \u2013 " + it.ev.end + " \u00b7 " + it.ev.title);
+          } else {
+            const time = document.createElement("div"); time.className = "tg-event-time"; time.textContent = it.ev.start + " \u2013 " + it.ev.end;
+            ev.appendChild(time);
+          }
+          const resizeHandle = document.createElement("div");
+          resizeHandle.className = "tg-resize-handle";
+          ev.appendChild(resizeHandle);
         }
-        const resizeHandle = document.createElement("div");
-        resizeHandle.className = "tg-resize-handle";
-        ev.appendChild(resizeHandle);
         const occDate = (it.ev.isOccurrence === true || it.ev.occDate) ? (it.ev.occDate || it.ev.date) : null;
         ev.setAttribute("role", "button");
         ev.setAttribute("tabindex", "0");
@@ -1168,7 +1188,7 @@
       list.className = "agenda-list";
       byDate[iso].forEach(function (e) {
         const item = document.createElement("div");
-        item.className = "agenda-item" + (e.completed === true ? " ev-completed" : "");
+        item.className = "agenda-item" + (e.pointInTime ? " agenda-item-point" : "") + (e.completed === true ? " ev-completed" : "");
         item.setAttribute("role", "button");
         item.setAttribute("tabindex", "0");
         const occDate = (e.isOccurrence === true || e.occDate) ? (e.occDate || e.date) : null;
@@ -1182,7 +1202,7 @@
 
         const time = document.createElement("span");
         time.className = "agenda-time";
-        time.textContent = e.allDay ? "Cả ngày" : (e.start + " – " + e.end);
+        time.textContent = e.allDay ? "Cả ngày" : (e.pointInTime ? (e.start + " · Nhắc hẹn") : (e.start + " – " + e.end));
 
         const main = document.createElement("div");
         main.className = "agenda-main";
@@ -1202,7 +1222,7 @@
         badge.textContent = catName(e.categoryId);
         badge.style.color = catColor(e.categoryId);
 
-        if (e.taskId) item.appendChild(createEventCheckBtn(e, state));
+        if (e.taskId || e.pointInTime) item.appendChild(createEventCheckBtn(e, state));
         item.appendChild(dot);
         item.appendChild(time);
         item.appendChild(main);
@@ -1251,7 +1271,7 @@
       time.className = "agenda-time";
       const d = Cal.date.parseISODate(e.date);
       const dateStr = d ? FMT_DATE_SHORT.format(d) : e.date;
-      time.textContent = dateStr + " · " + (e.allDay ? "Cả ngày" : (e.start + " – " + e.end));
+      time.textContent = dateStr + " · " + (e.allDay ? "Cả ngày" : (e.pointInTime ? (e.start + " · Nhắc hẹn") : (e.start + " – " + e.end)));
       const main = document.createElement("div");
       main.className = "agenda-main";
       const title = document.createElement("div");
@@ -1268,7 +1288,7 @@
       badge.className = "agenda-cat";
       badge.textContent = catName(e.categoryId);
       badge.style.color = catColor(e.categoryId);
-      if (e.taskId) item.appendChild(createEventCheckBtn(e));
+      if (e.taskId || e.pointInTime) item.appendChild(createEventCheckBtn(e));
       item.appendChild(dot);
       item.appendChild(time);
       item.appendChild(main);

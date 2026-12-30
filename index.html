@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="css/styles.css?v=20261231b" />
+  <link rel="stylesheet" href="css/styles.css?v=20261231c" />
 </head>
 <body>
   <canvas id="pixel-bg-canvas" class="pixel-bg-canvas" width="480" height="270" aria-hidden="true"></canvas>
@@ -84,9 +84,9 @@
           <button id="btn-signout" class="btn btn-full" type="button" role="menuitem">Đăng xuất</button>
         </div>
       </div>
-      <button id="btn-new-event" class="btn btn-primary btn-new-event" type="button" aria-label="Tạo sự kiện">
+      <button id="btn-new-event" class="btn btn-primary btn-new-event" type="button" aria-label="Tạo lịch mới">
         <span class="btn-new-plus" data-icon="plus" data-icon-size="14" aria-hidden="true"></span>
-        <span class="btn-new-label">Tạo sự kiện</span>
+        <span class="btn-new-label">Tạo lịch</span>
       </button>
     </div>
   </header>
@@ -149,29 +149,28 @@
         <div id="habits-list" class="habits-list"></div>
       </section>
 
-      <section id="countdowns-section" class="sidebar-section" aria-label="Mốc đếm ngược">
+      <section id="countdowns-section" class="sidebar-section" aria-label="Sự kiện và cột mốc">
         <div class="section-header">
-          <div class="section-label">ĐẾM NGƯỢC</div>
-          <button id="btn-add-countdown" class="icon-btn icon-btn-xs" type="button" title="Thêm mốc đếm ngược" aria-label="Thêm mốc đếm ngược" data-icon="plus" data-icon-size="12"></button>
+          <div class="section-label">SỰ KIỆN</div>
+          <div class="section-header-actions">
+            <button id="btn-add-countdown-group" class="btn btn-xs section-action-pill" type="button" title="Tạo mục sự kiện mới (vd: Sinh nhật, Misc)" aria-label="Tạo mục sự kiện mới">+ Mục</button>
+            <button id="btn-add-countdown" class="icon-btn icon-btn-xs" type="button" title="Thêm sự kiện mới" aria-label="Thêm sự kiện mới" data-icon="plus" data-icon-size="12"></button>
+          </div>
         </div>
         <div id="countdowns-list" class="countdowns-list"></div>
       </section>
 
-      <section id="tasks-section" class="sidebar-section" aria-label="Việc cần làm">
+      <section id="tasks-section" class="sidebar-section" aria-label="To-Do List">
         <div class="section-header">
-          <div class="section-label">VIỆC CẦN LÀM</div>
+          <div class="section-label">TO-DO LIST</div>
         </div>
         <form id="task-quick-form" class="task-quick-form">
           <div class="task-quick-row">
-            <input id="task-quick-input" name="title" type="text" maxlength="120" autocomplete="off" placeholder="Thêm việc cần làm…" aria-label="Tên việc cần làm" />
+            <input id="task-quick-input" name="title" type="text" maxlength="120" autocomplete="off" placeholder="Thêm việc vào To-Do List…" aria-label="Tên việc cần làm" />
             <button class="btn btn-primary btn-xs task-add-btn" type="submit" title="Thêm việc" aria-label="Thêm việc" data-icon="plus" data-icon-size="12"></button>
           </div>
           <div class="task-quick-meta">
-            <div class="task-duration-pills" role="group" aria-label="Thời lượng">
-              <button type="button" class="task-dur-pill" data-duration="30">30p</button>
-              <button type="button" class="task-dur-pill" data-duration="60">60p</button>
-              <button type="button" class="task-dur-pill" data-duration="90">90p</button>
-            </div>
+            <span class="task-drag-hint">Kéo vào lịch để đặt giờ</span>
             <select id="task-category-select" name="categoryId" aria-label="Danh mục công việc"></select>
           </div>
         </form>
@@ -237,12 +236,12 @@
   <section id="mobile-lifeos-sheet" class="mobile-bottom-sheet mobile-only" role="dialog" aria-modal="true" aria-label="Life OS" hidden>
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="mobile-sheet-header">
-      <span class="mobile-sheet-title">Life OS · Thói quen &amp; Việc</span>
+      <span class="mobile-sheet-title">Life OS · Thói quen, Sự Kiện &amp; To-Do</span>
       <button id="btn-close-lifeos-sheet" class="icon-btn icon-btn-xs" type="button" aria-label="Đóng bảng Life OS" data-icon="close" data-icon-size="14"></button>
     </div>
     <div id="mobile-lifeos-body" class="mobile-sheet-body"></div>
   </section>
-  <button id="mobile-fab" class="mobile-fab mobile-only" type="button" aria-label="Tạo sự kiện mới" title="Tạo sự kiện mới">
+  <button id="mobile-fab" class="mobile-fab mobile-only" type="button" aria-label="Tạo lịch mới" title="Tạo lịch mới">
     <span data-icon="plus" data-icon-size="20" aria-hidden="true"></span>
   </button>
   <nav id="mobile-bottom-nav" class="mobile-bottom-nav mobile-only" aria-label="Điều hướng chính trên di động">
@@ -269,36 +268,36 @@
   </nav>
   <div id="modal-root" class="modal-root hidden"></div>
 
-  <script defer src="js/date.js?v=20261231b"></script>
-  <script defer src="js/lunar.js?v=20261231b"></script>
-  <script defer src="js/icons.js?v=20261231b"></script>
-  <script defer src="js/recurrence.js?v=20261231b"></script>
-  <script defer src="js/store.js?v=20261231b"></script>
-  <script defer src="js/audio.js?v=20261231b"></script>
-  <script defer src="js/pixel-world.js?v=20261231b"></script>
-  <script defer src="js/calendar-views.js?v=20261231b"></script>
-  <script defer src="js/dialog.js?v=20261231b"></script>
-  <script defer src="js/pickers.js?v=20261231b"></script>
-  <script defer src="js/event-form.js?v=20261231b"></script>
-  <script defer src="js/ics.js?v=20261231b"></script>
-  <script defer src="js/modal.js?v=20261231b"></script>
-  <script defer src="js/interactions.js?v=20261231b"></script>
-  <script defer src="js/toast.js?v=20261231b"></script>
-  <script defer src="js/habits.js?v=20261231b"></script>
-  <script defer src="js/tasks.js?v=20261231b"></script>
-  <script defer src="js/analytics.js?v=20261231b"></script>
-  <script defer src="js/focus.js?v=20261231b"></script>
-  <script defer src="js/ai.js?v=20261231b"></script>
-  <script defer src="js/ai-ui.js?v=20261231b"></script>
-  <script defer src="js/cmdk.js?v=20261231b"></script>
-  <script defer src="js/firebase-config.js?v=20261231b"></script>
-  <script defer src="js/sync-core.js?v=20261231b"></script>
-  <script defer src="js/sync-ui.js?v=20261231b"></script>
-  <script defer src="js/pwa.js?v=20261231b"></script>
-  <script defer src="js/reminders.js?v=20261231b"></script>
-  <script defer src="js/rollover.js?v=20261231b"></script>
-  <script defer src="js/mobile-ui.js?v=20261231b"></script>
-  <script defer src="js/app.js?v=20261231b"></script>
-  <script type="module" src="js/sync.js?v=20261231b"></script>
+  <script defer src="js/date.js?v=20261231c"></script>
+  <script defer src="js/lunar.js?v=20261231c"></script>
+  <script defer src="js/icons.js?v=20261231c"></script>
+  <script defer src="js/recurrence.js?v=20261231c"></script>
+  <script defer src="js/store.js?v=20261231c"></script>
+  <script defer src="js/audio.js?v=20261231c"></script>
+  <script defer src="js/pixel-world.js?v=20261231c"></script>
+  <script defer src="js/calendar-views.js?v=20261231c"></script>
+  <script defer src="js/dialog.js?v=20261231c"></script>
+  <script defer src="js/pickers.js?v=20261231c"></script>
+  <script defer src="js/event-form.js?v=20261231c"></script>
+  <script defer src="js/ics.js?v=20261231c"></script>
+  <script defer src="js/modal.js?v=20261231c"></script>
+  <script defer src="js/interactions.js?v=20261231c"></script>
+  <script defer src="js/toast.js?v=20261231c"></script>
+  <script defer src="js/habits.js?v=20261231c"></script>
+  <script defer src="js/tasks.js?v=20261231c"></script>
+  <script defer src="js/analytics.js?v=20261231c"></script>
+  <script defer src="js/focus.js?v=20261231c"></script>
+  <script defer src="js/ai.js?v=20261231c"></script>
+  <script defer src="js/ai-ui.js?v=20261231c"></script>
+  <script defer src="js/cmdk.js?v=20261231c"></script>
+  <script defer src="js/firebase-config.js?v=20261231c"></script>
+  <script defer src="js/sync-core.js?v=20261231c"></script>
+  <script defer src="js/sync-ui.js?v=20261231c"></script>
+  <script defer src="js/pwa.js?v=20261231c"></script>
+  <script defer src="js/reminders.js?v=20261231c"></script>
+  <script defer src="js/rollover.js?v=20261231c"></script>
+  <script defer src="js/mobile-ui.js?v=20261231c"></script>
+  <script defer src="js/app.js?v=20261231c"></script>
+  <script type="module" src="js/sync.js?v=20261231c"></script>
 </body>
 </html>

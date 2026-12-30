@@ -116,7 +116,9 @@
 
   function whenText(o, withRec) {
     let t;
-    if (o.endDate && o.endDate > o.date) {
+    if (o.pointInTime) {
+      t = fmtDate(o.date) + " · " + o.start + " · Nhắc hẹn";
+    } else if (o.endDate && o.endDate > o.date) {
       t = o.allDay
         ? (fmtDate(o.date) + " – " + fmtDate(o.endDate) + " · Cả ngày")
         : (fmtDate(o.date) + " " + o.start + " – " + fmtDate(o.endDate) + " " + o.end);
@@ -147,14 +149,18 @@
   }
 
   function previewActionLabel(result) {
-    const evN = (result.events || []).length;
+    const evList = result.events || [];
+    const evN = evList.length;
     const upN = (result.updates || []).length;
     const delN = (result.deletes || []).length;
     const taskN = (result.tasks || []).length;
     const cdN = (result.countdowns || []).length;
-    if (upN === 0 && delN === 0 && taskN === 0 && cdN === 0) return "Thêm " + evN + " sự kiện";
-    if (evN === 0 && upN === 0 && delN === 0 && cdN === 0) return "Thêm " + taskN + " việc cần làm";
-    if (evN === 0 && upN === 0 && delN === 0 && taskN === 0) return "Thêm " + cdN + " đếm ngược";
+    if (upN === 0 && delN === 0 && taskN === 0 && cdN === 0) {
+      const allPoint = evN > 0 && evList.every(function (e) { return e && e.pointInTime === true; });
+      return allPoint ? ("Thêm " + evN + " nhắc hẹn") : ("Thêm " + evN + " lịch hẹn");
+    }
+    if (evN === 0 && upN === 0 && delN === 0 && cdN === 0) return "Thêm " + taskN + " mục To-Do";
+    if (evN === 0 && upN === 0 && delN === 0 && taskN === 0) return "Thêm " + cdN + " sự kiện";
     return "Áp dụng " + result.total + " thay đổi";
   }
 
@@ -168,7 +174,7 @@
 
     (result.events || []).forEach(function (ev, i) {
       const r = row("new", catColor(ev.categoryId));
-      r.main.appendChild(el("div", "ai-event-title", "＋ " + ev.title));
+      r.main.appendChild(el("div", "ai-event-title", (ev.pointInTime ? "🔔 " : "＋ ") + ev.title));
       r.main.appendChild(el("div", "ai-event-when", whenText(ev, true)));
       const cl = conflictLine(result.conflicts && result.conflicts[i]);
       if (cl) r.main.appendChild(cl);
@@ -201,16 +207,18 @@
     (result.tasks || []).forEach(function (t) {
       const r = row("new", catColor(t.categoryId));
       r.li.classList.add("ai-task-item");
-      r.main.appendChild(el("div", "ai-event-title", "☑ Việc cần làm: " + t.title));
-      r.main.appendChild(el("div", "ai-event-when", "Thời lượng: " + t.durationMin + " phút"));
+      r.main.appendChild(el("div", "ai-event-title", "☑ To-Do: " + t.title));
+      r.main.appendChild(el("div", "ai-event-when", "Thêm vào To-Do List"));
       list.appendChild(r.li);
     });
 
     (result.countdowns || []).forEach(function (cd) {
       const r = row("new", cd.color || "#8b7bff");
       r.li.classList.add("ai-countdown-item");
-      r.main.appendChild(el("div", "ai-event-title", "⏳ Đếm ngược: " + cd.title));
-      r.main.appendChild(el("div", "ai-event-when", "Ngày đích: " + fmtDateFull(cd.targetDate)));
+      r.main.appendChild(el("div", "ai-event-title", "★ Sự kiện: " + cd.title));
+      const metaParts = ["Ngày: " + fmtDateFull(cd.targetDate), "Mục: " + (cd.group || "Misc")];
+      if (cd.repeatYearly) metaParts.push("↻ Hằng năm");
+      r.main.appendChild(el("div", "ai-event-when", metaParts.join(" · ")));
       list.appendChild(r.li);
     });
 
@@ -559,11 +567,11 @@
 
   function summary(o) {
     const parts = [];
-    if (o.created) parts.push("thêm " + o.created + " sự kiện");
+    if (o.created) parts.push("thêm " + o.created + " lịch hẹn");
     if (o.updated) parts.push("sửa " + o.updated);
     if (o.deleted) parts.push("xóa " + o.deleted);
-    if (o.tasksCreated) parts.push("thêm " + o.tasksCreated + " việc cần làm");
-    if (o.countdownsCreated) parts.push("thêm " + o.countdownsCreated + " đếm ngược");
+    if (o.tasksCreated) parts.push("thêm " + o.tasksCreated + " mục To-Do");
+    if (o.countdownsCreated) parts.push("thêm " + o.countdownsCreated + " sự kiện");
     return parts.join(", ");
   }
 
