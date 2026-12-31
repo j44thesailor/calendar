@@ -6,8 +6,12 @@
   const PREFS_STORAGE_KEY = "calendar.v1.prefs";
   const SCHEMA_VERSION = 1;
   const MAX_READ_SCHEMA_VERSION = 2;
+  const SIDEBAR_MIN_WIDTH = 240;
+  const SIDEBAR_DEFAULT_WIDTH = 272;
+  const SIDEBAR_MAX_WIDTH = 480;
   const DEVICE_PREF_KEYS = [
     "sidebarCollapsed",
+    "sidebarWidth",
     "view",
     "theme",
     "hourHeight",
@@ -255,6 +259,9 @@
     const hourHeight = (typeof s.hourHeight === "number" && isFinite(s.hourHeight))
       ? Math.max(36, Math.min(84, Math.round(s.hourHeight)))
       : 48;
+    const sidebarWidth = (typeof s.sidebarWidth === "number" && isFinite(s.sidebarWidth))
+      ? Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(s.sidebarWidth)))
+      : SIDEBAR_DEFAULT_WIDTH;
     return {
       hiddenCategories: Array.isArray(s.hiddenCategories) ? s.hiddenCategories.filter(function (x) { return typeof x === "string"; }) : [],
       customCategories: customCategories,
@@ -264,6 +271,7 @@
       countdowns: countdowns,
       focusMinutesByDate: focusMinutesByDate,
       sidebarCollapsed: typeof s.sidebarCollapsed === "boolean" ? s.sidebarCollapsed : false,
+      sidebarWidth: sidebarWidth,
       view: VALID_VIEWS.indexOf(s.view) !== -1 ? s.view : "month",
       theme: (s.theme === "light" || s.theme === "dark") ? s.theme : "dark",
       hourHeight: hourHeight,
@@ -1350,6 +1358,14 @@ function restoreSettings(snap) {
     notify("pref");
   }
 
+  function setSidebarWidth(w) {
+    if (typeof w === "number" && isFinite(w)) {
+      state.settings.sidebarWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(w)));
+      savePrefs();
+      notify("pref");
+    }
+  }
+
   function sameStringArray(a, b) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
@@ -1361,6 +1377,12 @@ function restoreSettings(snap) {
   function applyDevicePrefsPatch(target, partial) {
     let touched = false;
     if (partial.sidebarCollapsed !== undefined) { target.sidebarCollapsed = !!partial.sidebarCollapsed; touched = true; }
+    if (partial.sidebarWidth !== undefined) {
+      if (typeof partial.sidebarWidth === "number" && isFinite(partial.sidebarWidth)) {
+        target.sidebarWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(partial.sidebarWidth)));
+      }
+      touched = true;
+    }
     if (partial.view !== undefined) {
       if (VALID_VIEWS.indexOf(partial.view) !== -1) target.view = partial.view;
       touched = true;
@@ -2467,7 +2489,7 @@ function restoreSettings(snap) {
   }
 
   // Dữ liệu được phép đẩy lên đám mây: events hợp lệ + bản ghi cất riêng (nguyên vẹn) + 7 khóa settings đồng bộ.
-  // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, view, theme, hourHeight, showLunar, soundSfx, seasonMode, pixelScene, pixelCustomBgId.
+  // Không bao giờ gồm cài đặt AI (calendar.v1.ai), sidebarCollapsed, sidebarWidth, view, theme, hourHeight, showLunar, soundSfx, seasonMode, pixelScene, pixelCustomBgId.
   function getSyncPayload() {
     return cloneDeep(buildSyncPayloadShallow());
   }
@@ -2904,6 +2926,7 @@ function restoreSettings(snap) {
     splitSeries: splitSeries,
     setHiddenCategories: setHiddenCategories,
     setSidebarCollapsed: setSidebarCollapsed,
+    setSidebarWidth: setSidebarWidth,
     setSettings: setSettings,
     getSettings: getSettings,
     getHabits: getHabits,

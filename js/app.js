@@ -31,12 +31,17 @@
     custom: "Nền tùy chỉnh"
   };
 
+  const SIDEBAR_MIN_W = 240;
+  const SIDEBAR_DEFAULT_W = 272;
+  const SIDEBAR_MAX_W = 480;
+
   const state = {
     currentDate: new Date(),
     selectedDate: null,
     view: "month", // month|week|3day|day|agenda|analytics
     hiddenCategories: [],
     sidebarCollapsed: false,
+    sidebarWidth: SIDEBAR_DEFAULT_W,
     theme: "dark",
     showLunar: true,
     seasonMode: "auto",
@@ -51,7 +56,7 @@
 
   // Lựa chọn hiển thị riêng của máy. Khi không lưu được (chỉ đọc, đầy bộ nhớ) vẫn phải có hiệu lực trong phiên này:
   // sessionPrefs[key] = { value: đang dùng, stored: giá trị trong store lúc đó }. Store đổi sang giá trị khác thì theo store.
-  const DEVICE_KEYS = ["sidebarCollapsed", "view", "theme", "showLunar", "seasonMode", "pixelScene", "pixelCustomBgId"];
+  const DEVICE_KEYS = ["sidebarCollapsed", "sidebarWidth", "view", "theme", "showLunar", "seasonMode", "pixelScene", "pixelCustomBgId"];
   let sessionPrefs = {};
   let storedHourHeight = null;
 
@@ -443,12 +448,38 @@
     });
   }
 
+  function getMaxSidebarWidth() {
+    if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 768) {
+      return Math.max(SIDEBAR_MIN_W, Math.min(SIDEBAR_MAX_W, Math.floor(window.innerWidth * 0.45)));
+    }
+    return SIDEBAR_MAX_W;
+  }
+
+  function clampSidebarWidth(raw) {
+    const num = typeof raw === "number" && isFinite(raw) ? Math.round(raw) : SIDEBAR_DEFAULT_W;
+    return Math.max(SIDEBAR_MIN_W, Math.min(getMaxSidebarWidth(), num));
+  }
+
+  function applySidebarWidth() {
+    const w = clampSidebarWidth(state.sidebarWidth);
+    const sidebar = document.getElementById("sidebar");
+    if (sidebar && sidebar.style && typeof sidebar.style.setProperty === "function") {
+      sidebar.style.setProperty("--sidebar-w", w + "px");
+    }
+    const resizer = document.getElementById("sidebar-resizer");
+    if (resizer) {
+      resizer.setAttribute("aria-valuenow", String(w));
+      resizer.setAttribute("aria-valuemax", String(getMaxSidebarWidth()));
+    }
+  }
+
   function applySidebarCollapsed() {
     const sidebar = document.getElementById("sidebar");
     if (sidebar) {
       if (state.sidebarCollapsed) sidebar.classList.add("collapsed");
       else sidebar.classList.remove("collapsed");
     }
+    applySidebarWidth();
     if (updateHeaderAria) updateHeaderAria();
   }
 
@@ -508,6 +539,9 @@
     const s = Cal.store.getSettings();
     state.hiddenCategories = (s.hiddenCategories || []).slice();
     state.sidebarCollapsed = !!s.sidebarCollapsed;
+    state.sidebarWidth = (typeof s.sidebarWidth === "number" && isFinite(s.sidebarWidth))
+      ? Math.max(SIDEBAR_MIN_W, Math.min(SIDEBAR_MAX_W, Math.round(s.sidebarWidth)))
+      : SIDEBAR_DEFAULT_W;
     state.view = VALID_VIEWS.indexOf(s.view) !== -1 ? s.view : "month";
     state.theme = s.theme === "light" ? "light" : "dark";
     state.showLunar = s.showLunar !== false;
@@ -528,6 +562,7 @@
     applyTheme();
     syncLunarToggleBtn();
     applySeasonState();
+    applySidebarWidth();
   }
 
   function refreshFromStore() { syncFromStore(); setActiveViewButton(); renderAll(); }
@@ -541,6 +576,7 @@
     Cal.store.setSettings({
       hiddenCategories: state.hiddenCategories,
       sidebarCollapsed: state.sidebarCollapsed,
+      sidebarWidth: state.sidebarWidth,
       view: state.view,
       theme: state.theme,
       showLunar: state.showLunar,
@@ -816,11 +852,12 @@
 
     syncSanctuaryWorld();
 
-    // sidebar collapsed
+    // sidebar collapsed & width
     if (sidebar) {
       if (state.sidebarCollapsed) sidebar.classList.add("collapsed");
       else sidebar.classList.remove("collapsed");
     }
+    applySidebarWidth();
 
     // category checkboxes
     const cbContainer = document.getElementById("category-filters");
@@ -856,6 +893,8 @@
       const name = document.createElement("span");
       name.className = "cat-name";
       name.textContent = c.name;
+      name.title = c.name;
+      name.setAttribute("data-full-text", c.name);
       const cnt = document.createElement("span");
       cnt.className = "cat-count";
       cnt.textContent = count;
@@ -1011,6 +1050,244 @@
     return min;
   }
 
+  function initSidebarResizer(sidebarEl, narrowMedia) {
+    const resizer = document.getElementById("sidebar-resizer");
+    if (!resizer || !sidebarEl) return;
+
+    let dragging = false;
+    let startX = 0;
+    let startW = SIDEBAR_DEFAULT_W;
+
+    function onPointerMove(e) {
+      if (!dragging) return;
+      const clientX = typeof e.clientX === "number" ? e.clientX : startX;
+      state.sidebarWidth = clampSidebarWidth(startW + (clientX - startX));
+      applySidebarWidth();
+    }
+
+    function stopResize() {
+      if (!dragging) return;
+      dragging = false;
+      sidebarEl.classList.remove("resizing");
+      resizer.classList.remove("active");
+      if (document.body) document.body.classList.remove("sidebar-resizing");
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", stopResize);
+      window.removeEventListener("pointercancel", stopResize);
+      saveSettings();
+    }
+
+    resizer.addEventListener("pointerdown", function (e) {
+      if (narrowMedia && narrowMedia.matches) return;
+      if (state.sidebarCollapsed) return;
+      if (typeof e.button === "number" && e.button !== 0) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      dragging = true;
+      startX = typeof e.clientX === "number" ? e.clientX : 0;
+      const rect = typeof sidebarEl.getBoundingClientRect === "function" ? sidebarEl.getBoundingClientRect() : null;
+      startW = (rect && rect.width >= SIDEBAR_MIN_W) ? rect.width : clampSidebarWidth(state.sidebarWidth);
+      sidebarEl.classList.add("resizing");
+      resizer.classList.add("active");
+      if (document.body) document.body.classList.add("sidebar-resizing");
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", stopResize);
+      window.addEventListener("pointercancel", stopResize);
+    });
+
+    resizer.addEventListener("dblclick", function (e) {
+      if (narrowMedia && narrowMedia.matches) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      state.sidebarWidth = SIDEBAR_DEFAULT_W;
+      applySidebarWidth();
+      saveSettings();
+    });
+
+    resizer.addEventListener("keydown", function (e) {
+      if (narrowMedia && narrowMedia.matches) return;
+      if (state.sidebarCollapsed) return;
+      let next = null;
+      if (e.key === "ArrowLeft") next = clampSidebarWidth(state.sidebarWidth - 16);
+      else if (e.key === "ArrowRight") next = clampSidebarWidth(state.sidebarWidth + 16);
+      else if (e.key === "Home") next = SIDEBAR_MIN_W;
+      else if (e.key === "End") next = getMaxSidebarWidth();
+      else if (e.key === "Enter" || e.key === "0") next = SIDEBAR_DEFAULT_W;
+      if (next === null) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      state.sidebarWidth = next;
+      applySidebarWidth();
+      saveSettings();
+    });
+  }
+
+  function initSidebarFullTextTooltip() {
+    if (typeof document === "undefined" || !document.body) return;
+    const hosts = [
+      document.getElementById("sidebar"),
+      document.getElementById("mobile-lifeos-body")
+    ].filter(Boolean);
+    if (!hosts.length) return;
+
+    let tipEl = document.getElementById("sidebar-fulltext-tip");
+    let activeEl = null;
+    let activeScope = null;
+    let suppressedEl = null;
+    let suppressedTitle = "";
+    let showTimer = null;
+
+    function ensureTip() {
+      if (!tipEl) {
+        tipEl = document.createElement("div");
+        tipEl.id = "sidebar-fulltext-tip";
+        tipEl.setAttribute("class", "sidebar-fulltext-tip hidden");
+        tipEl.setAttribute("role", "tooltip");
+        document.body.appendChild(tipEl);
+      }
+      return tipEl;
+    }
+
+    function restoreSuppressedTitle() {
+      if (!suppressedEl) return;
+      if (suppressedTitle) {
+        suppressedEl.title = suppressedTitle;
+        if (typeof suppressedEl.setAttribute === "function") {
+          suppressedEl.setAttribute("title", suppressedTitle);
+        }
+      }
+      suppressedEl = null;
+      suppressedTitle = "";
+    }
+
+    function hideTip() {
+      if (showTimer !== null) {
+        clearTimeout(showTimer);
+        showTimer = null;
+      }
+      activeEl = null;
+      activeScope = null;
+      restoreSuppressedTitle();
+      if (tipEl) tipEl.classList.add("hidden");
+    }
+
+    function isTruncated(el) {
+      if (!el || el.isConnected === false) return false;
+      if (el.closest && el.closest(".expanded")) return false;
+      return typeof el.scrollWidth === "number" && typeof el.clientWidth === "number" && el.scrollWidth > el.clientWidth + 1;
+    }
+
+    function resolveTarget(rawTarget) {
+      if (!rawTarget || typeof rawTarget.closest !== "function") return null;
+      const direct = rawTarget.closest("[data-full-text]");
+      if (direct) {
+        return { el: direct, scope: direct };
+      }
+      const cardTrigger = rawTarget.closest(".task-body, .countdown-info");
+      if (cardTrigger && typeof cardTrigger.querySelector === "function") {
+        const inner = cardTrigger.querySelector("[data-full-text]");
+        if (inner) return { el: inner, scope: cardTrigger };
+      }
+      return null;
+    }
+
+    function showTip(el, scope) {
+      if (showTimer !== null) {
+        clearTimeout(showTimer);
+        showTimer = null;
+      }
+      if (document.body && (document.body.classList.contains("peek-world") || document.body.classList.contains("focus-mode-open"))) {
+        hideTip();
+        return;
+      }
+      if (!isTruncated(el)) {
+        hideTip();
+        return;
+      }
+      const fullText = typeof el.getAttribute === "function" ? el.getAttribute("data-full-text") : "";
+      if (!fullText) {
+        hideTip();
+        return;
+      }
+      if (suppressedEl && suppressedEl !== el) restoreSuppressedTitle();
+      if (suppressedEl !== el) {
+        suppressedTitle = el.title || (typeof el.getAttribute === "function" ? el.getAttribute("title") : "") || "";
+        suppressedEl = el;
+        el.title = "";
+        if (typeof el.removeAttribute === "function") el.removeAttribute("title");
+      }
+      activeEl = el;
+      activeScope = scope || el;
+
+      const tip = ensureTip();
+      tip.textContent = fullText;
+      tip.classList.remove("hidden");
+
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { left: 12, top: 12, right: 200, bottom: 30, width: 188, height: 18 };
+      const tipRect = typeof tip.getBoundingClientRect === "function" ? tip.getBoundingClientRect() : { width: 240, height: 32 };
+      const vw = (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) ? window.innerWidth : 1024;
+      const vh = (typeof window !== "undefined" && typeof window.innerHeight === "number" && window.innerHeight > 0) ? window.innerHeight : 768;
+      const tipW = Math.max(tipRect.width || 0, 120);
+      const tipH = Math.max(tipRect.height || 0, 28);
+      const margin = 8;
+
+      let left = Math.round(rect.left);
+      if (left + tipW > vw - margin) left = Math.max(margin, Math.round(vw - tipW - margin));
+      if (left < margin) left = margin;
+
+      let top = Math.round(rect.bottom + 6);
+      if (top + tipH > vh - margin) {
+        const above = Math.round(rect.top - tipH - 6);
+        top = above >= margin ? above : Math.max(margin, Math.round(vh - tipH - margin));
+      }
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    }
+
+    hosts.forEach(function (host) {
+      host.addEventListener("pointerover", function (e) {
+        if (e && e.pointerType === "touch") return;
+        const found = resolveTarget(e && e.target);
+        if (!found || !isTruncated(found.el)) {
+          if (activeScope && (!e || !e.target || !activeScope.contains(e.target))) hideTip();
+          return;
+        }
+        if (found.el === activeEl && tipEl && !tipEl.classList.contains("hidden")) return;
+        const immediate = Boolean(tipEl && !tipEl.classList.contains("hidden"));
+        if (showTimer !== null) {
+          clearTimeout(showTimer);
+          showTimer = null;
+        }
+        activeEl = found.el;
+        activeScope = found.scope;
+        if (immediate) {
+          showTip(found.el, found.scope);
+        } else {
+          showTimer = setTimeout(function () {
+            showTimer = null;
+            showTip(found.el, found.scope);
+          }, 160);
+        }
+      });
+
+      host.addEventListener("pointerout", function (e) {
+        if (!activeScope) return;
+        const rel = e && e.relatedTarget;
+        if (rel && activeScope.contains(rel)) return;
+        hideTip();
+      });
+
+      host.addEventListener("focusin", function (e) {
+        const found = resolveTarget(e && e.target);
+        if (found && isTruncated(found.el)) showTip(found.el, found.scope);
+        else hideTip();
+      });
+
+      host.addEventListener("focusout", hideTip);
+      host.addEventListener("pointerdown", hideTip);
+      host.addEventListener("click", hideTip);
+      host.addEventListener("dragstart", hideTip);
+      host.addEventListener("scroll", hideTip);
+    });
+  }
+
   function init() {
     renderIconSlots();
     syncFromStore();
@@ -1020,6 +1297,9 @@
     const sidebarEl = document.getElementById("sidebar");
     const backdropEl = document.getElementById("sidebar-backdrop");
     const narrowMedia = window.matchMedia("(max-width: 768px)");
+
+    initSidebarResizer(sidebarEl, narrowMedia);
+    initSidebarFullTextTooltip();
 
     function closeSidebarDrawer() {
       sidebarEl.classList.remove("open");

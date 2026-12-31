@@ -4,10 +4,24 @@
 
   let moduleHooks = {};
   let activeDragPayload = null;
+  let suppressClickForTask = null;
   let selectedDuration = 60;
   let lastContainer = null;
   let lastCatSelectEl = null;
   let lastCatSelectSig = null;
+  const expandedTaskIds = new Set();
+
+  function toggleTaskExpanded(taskId, itemEl, bodyEl, fullTitle) {
+    const next = !expandedTaskIds.has(taskId);
+    if (next) expandedTaskIds.add(taskId);
+    else expandedTaskIds.delete(taskId);
+    if (itemEl && itemEl.classList) itemEl.classList.toggle("expanded", next);
+    if (bodyEl) {
+      bodyEl.setAttribute("aria-expanded", String(next));
+      bodyEl.setAttribute("aria-label", (next ? "Thu gọn: " : "Xem đầy đủ: ") + fullTitle);
+    }
+    return next;
+  }
 
   function hasClass(el, cls) {
     if (!el) return false;
@@ -32,7 +46,8 @@
       if (allItems[i] === item) { idx = i; break; }
     }
     let btnCls = ".task-check-btn";
-    if (hasClass(active, "task-schedule-btn")) btnCls = ".task-schedule-btn";
+    if (hasClass(active, "task-body")) btnCls = ".task-body";
+    else if (hasClass(active, "task-schedule-btn")) btnCls = ".task-schedule-btn";
     else if (hasClass(active, "task-del-btn")) btnCls = ".task-del-btn";
     return { taskId: item.dataset && item.dataset.taskId, btnCls: btnCls, index: idx };
   }
@@ -271,10 +286,12 @@
 
     tasks.forEach(function (t) {
       const cat = catMap[t.categoryId] || { id: t.categoryId, name: "Cá nhân", color: "#5fe3a1" };
+      const isExpanded = expandedTaskIds.has(t.id);
       const item = document.createElement("div");
-      item.className = "task-item";
+      item.setAttribute("class", "task-item");
       if (t.completed) item.classList.add("completed");
       if (t.scheduledEventId) item.classList.add("scheduled");
+      if (isExpanded) item.classList.add("expanded");
       item.setAttribute("draggable", ro ? "false" : "true");
       item.dataset.taskId = t.id;
       item.dataset.duration = String(t.durationMin);
@@ -300,10 +317,31 @@
 
       const body = document.createElement("div");
       body.className = "task-body";
+      body.setAttribute("role", "button");
+      body.setAttribute("tabindex", "0");
+      body.setAttribute("aria-expanded", String(isExpanded));
+      body.setAttribute("aria-label", (isExpanded ? "Thu gọn: " : "Xem đầy đủ: ") + t.title);
+      body.addEventListener("click", function (e) {
+        if (suppressClickForTask === t.id) {
+          suppressClickForTask = null;
+          return;
+        }
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        toggleTaskExpanded(t.id, item, body, t.title);
+      });
+      body.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          toggleTaskExpanded(t.id, item, body, t.title);
+        }
+      });
 
       const titleEl = document.createElement("div");
       titleEl.className = "task-title";
       titleEl.textContent = t.title;
+      titleEl.title = t.title;
+      titleEl.setAttribute("data-full-text", t.title);
 
       const meta = document.createElement("div");
       meta.className = "task-meta";
@@ -317,6 +355,8 @@
       const catLabel = document.createElement("span");
       catLabel.className = "task-cat-label";
       catLabel.textContent = cat.name;
+      catLabel.title = cat.name;
+      catLabel.setAttribute("data-full-text", cat.name);
 
       meta.appendChild(catDot);
       meta.appendChild(catLabel);
@@ -362,6 +402,7 @@
         if (isReadOnly()) return;
         const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
         if (Cal.store.deleteTask(t.id)) {
+          expandedTaskIds.delete(t.id);
           if (shouldSelfRender()) render(lastContainer);
           if (Cal.toast && typeof Cal.toast.show === "function") {
             Cal.toast.show("Đã xóa việc \"" + t.title + "\"", {
@@ -386,11 +427,16 @@
       item.appendChild(body);
       item.appendChild(actions);
 
+      item.addEventListener("pointerdown", function () {
+        suppressClickForTask = null;
+      });
+
       item.addEventListener("dragstart", function (e) {
         if (isReadOnly()) {
           e.preventDefault();
           return;
         }
+        suppressClickForTask = t.id;
         const payload = {
           taskId: t.id,
           durationMin: t.durationMin,
@@ -410,6 +456,7 @@
 
       item.addEventListener("dragend", function () {
         item.classList.remove("dragging");
+        suppressClickForTask = null;
         clearActiveDragPayload();
       });
 

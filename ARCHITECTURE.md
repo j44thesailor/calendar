@@ -67,6 +67,7 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 
     // --- DEVICE-LOCAL FIELDS (NEVER in getSyncPayload()) ---
     sidebarCollapsed: boolean,                         // default false
+    sidebarWidth: number,                              // integer 240..480, default 272
     view: "month" | "week" | "3day" | "day" | "agenda" | "analytics", // default "month"
     theme: "dark" | "light",                           // default "dark"
     hourHeight: number,                                // integer 36..84, default 48
@@ -80,7 +81,7 @@ All non-Firebase scripts use an IIFE pattern attaching to `window.Cal = window.C
 }
 ```
 Separate `localStorage` keys (never synced, never included in JSON export):
-- `calendar.v1.prefs`: device-local UI preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`). Pref-only mutations write only `calendar.v1.prefs`, do not bump `syncRevision`, and emit `notify("pref")`.
+- `calendar.v1.prefs`: device-local UI preferences (`sidebarCollapsed`, `sidebarWidth`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`). Pref-only mutations write only `calendar.v1.prefs`, do not bump `syncRevision`, and emit `notify("pref")`.
 - `calendar.v1.ai`: `{ provider, baseUrl, model, keys: { [slot]: apiKey }, apiKey }`. One key per provider; `custom` is split further by server (`"custom|" + origin`), so a key is never sent to another host. `getAIKey(provider, baseUrl)` reads a slot; top-level `apiKey` mirrors the current slot for tabs still running an older app.
 - `calendar.v1.sync`: `{ uid, lastRemoteMs, dirty, pristineSeed }`
 - `calendar.v1.sync.base`: common ancestor of the last sync `{ uid, events|habits|tasks|countdowns: {id: updatedAt}, customCategories, habitLogs, focusMinutesByDate, hiddenCategories?, pending? }`. A failed write deletes it: a missing base only merges too much, a stale one would look like deletions.
@@ -109,13 +110,13 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 
 ### Cloud Sync & `firestore.rules` Compatibility (`js/store.js` & `js/sync-core.js`)
 - **Firestore contract**: single document per user `users/{uid}/calendar/state` strictly matching `firestore.rules` top-level keys `['events', 'settings', 'schemaVersion', 'updatedAt']` (`events is list`, `settings is map`, `schemaVersion is int && >= 1`, `updatedAt == request.time`).
-- **`Cal.store.getSyncPayload()`**: emits `{ schemaVersion, events, settings: { hiddenCategories, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate } }`. Never emits `calendar.v1.ai` or device-local fields (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`).
+- **`Cal.store.getSyncPayload()`**: emits `{ schemaVersion, events, settings: { hiddenCategories, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate } }`. Never emits `calendar.v1.ai` or device-local fields (`sidebarCollapsed`, `sidebarWidth`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`).
 - **`Cal.store.applyRemoteState(remote)`**:
   1. Checks `readOnly`, schema validity, and `remote.schemaVersion <= SCHEMA_VERSION`.
   2. Normalizes `remote.settings.customCategories` **before** running `sanitizeRecords(remote.events)` and `cleanHidden(...)` so events referencing remote custom categories pass `validateEvent()`.
   3. Backward-compatible with older clients: if a Life OS field (`customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`) is `undefined` in `remote.settings`, the local value is preserved; if present (`!== undefined`, including `[]`/`{}`), it is normalized and applied.
   4. Runs under `snapshotState()` / `save()` rollback protection and calls `notify("remote")` (ignored by `sync-core` to prevent echo loops).
-- **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`).
+- **`Cal.store.restoreBackup(key)`**: restores `events` and all 7 synced `settings` fields cleanly while preserving device-local preferences (`sidebarCollapsed`, `sidebarWidth`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`).
 - **`Cal.sync.signature(payload)`**: canonicalizes `{ events, hidden, customCategories, habits, habitLogs, tasks, countdowns, focusMinutesByDate }`. Changing device-local settings never alters `signature` and never triggers a cloud push.
 - **Three-way merge (`merge3(base, local, remote)`, `js/sync-core.js`)**: `base` is the common ancestor stored in `calendar.v1.sync.base`; it replaces tombstones.
   - Records (`events`, `habits`, `tasks`, `countdowns`), merged by raw `id`: in base and missing on one side → deleted if the other side did not change it, kept if it did. Changed on both sides → newer `updatedAt` wins (tie → cloud) and a toast reports the number of conflicts.
@@ -166,6 +167,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 ### Habits & Grouped Sự Kiện / Countdowns (`js/habits.js`)
 - Sidebar `#habits-section` (`#habits-list`, `#btn-add-habit`): 1-tap completion toggle (`toggleHabitLog`), streak badge via `computeStreak(habitId, habitLogs, todayISO)` (falls back to yesterday if today is unchecked so active streaks stay visible mid-day), add/edit/delete modals, micro-SFX (`playSfx("check")`), and Pixel Sanctuary update.
 - Sidebar `#countdowns-section` (**SỰ KIỆN**, `#countdowns-list`, `#btn-add-countdown`, `#btn-add-countdown-group`): collapsible group folders (e.g. `Sinh nhật`, `Misc`) rendering `dd/mm/yy - Tên`, `nextYearlyDate(targetDate, todayISO)` + `formatDaysLeft(targetDate, todayISO, { repeatYearly })` for annual milestones, per-group `+` quick-add, and inline edit/delete with Undo.
+- Truncated sidebar text viewing (`js/tasks.js`, `js/habits.js`, `js/app.js`): clicking/tapping or pressing `Enter`/`Space` on `.task-body`, `.habit-title`, or `.countdown-info` toggles inline `.expanded` multi-line wrapping; hovering or focusing any truncated `[data-full-text]` label in `#sidebar`/`#mobile-lifeos-body` opens a non-clipped floating tooltip (`#sidebar-fulltext-tip`, zero `backdrop-filter`) when `scrollWidth > clientWidth`; desktop `#sidebar-resizer` drags `--sidebar-w` between `240px..480px` (double-click resets to `272px`, persisted locally in `sidebarWidth`).
 
 ### To-Do List & Drag-to-Timeblock (`js/tasks.js` + `js/interactions.js`)
 - Sidebar `#tasks-section` (**TO-DO LIST**): duration-free quick-add `#task-quick-form` (title + category selector; defaults to `60m` internally on drag-drop so the user resizes duration directly on the timegrid).
@@ -218,7 +220,7 @@ Separate `localStorage` keys (never synced, never included in JSON export):
 - **Canvas, CSS & Media (`js/pixel-world.js`, `js/audio.js`, `js/focus.js`, `css/styles.css`, `index.html`)**: automatic `document.visibilitychange` `rAF` pause/resume, bounded LRU G-buffer bake cache (`DEFERRED_CACHE_MAX = 6`), Web Audio `AudioContext.suspend()` after 3s idle silence, cached IndexedDB connections (`sanctuary.media.v1`, `sanctuary.music.v1`), curated 14-selector Cozy Frosted Glass blur budget (removing per-item blur from `.agenda-item` while guaranteeing `>= 4.5:1` WCAG AA contrast in both themes and all 6 scenes), `contain: layout style` on `.tg-daycol`, and a single combined Google Fonts request (`Inter` + `JetBrains Mono`).
 
 ## Testing
-- Run `node tests/run.js --tz=Asia/Ho_Chi_Minh` (no npm, no browser required): **610 passing tests** in `Asia/Ho_Chi_Minh` (0 fail, 0 known-failing; `--tz=all` remains available if multi-TZ testing is ever needed). Use `--only=<text>` while iterating. Do not set `TZ=` in Git Bash: it is ignored there.
+- Run `node tests/run.js --tz=Asia/Ho_Chi_Minh` (no npm, no browser required): **618 passing tests** in `Asia/Ho_Chi_Minh` (0 fail, 0 known-failing; `--tz=all` remains available if multi-TZ testing is ever needed). Use `--only=<text>` while iterating. Do not set `TZ=` in Git Bash: it is ignored there.
 - `tests/cases/*.js` holds tests per task (`module.exports = function (t) { ... }`), loaded by `tests/run.js`. `test.knownFailing` marks a reproduced bug that is not fixed yet.
 - `node tests/lint.js` enforces the project rules; exceptions live in `tests/lint-allow.json`, and an exception that no longer matches is itself an error. `node tests/bench.js --compare` compares performance with `tests/baseline.json`.
 - `createCloud()` and `syncDevice()` in `tests/helpers.js` simulate Firestore transactions (conflicts, retries, offline) for multi-device tests. The real adapter `js/sync.js` and `firestore.rules` are not covered and need a manual check.

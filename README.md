@@ -12,7 +12,7 @@
 - **Nhắc lịch trước giờ & Dời việc dở dang**: bộ máy nhắc lịch (`js/reminders.js`) dùng 1 timer duy nhất cho mốc gần nhất, chống nhắc trùng giữa nhiều tab, chỉ nhắc khi app đang mở và chỉ xin quyền `Notification` khi người dùng chủ động bật; thẻ **Dời việc dở dang** hỏi 1 lần/ngày cho việc hôm qua chưa xong (`Dời sang hôm nay` trong 1 lượt ghi + Hoàn tác, `Để lại`, `Bỏ`, đóng bằng `Esc`).
 - **Lịch Âm Việt Nam (offline)**: tính theo thuật toán Hồ Ngọc Đức (GMT+7), hiển thị ngày âm, Mùng 1, Rằm và các ngày lễ (Tết Nguyên Đán, Giỗ Tổ Hùng Vương, Tết Trung Thu...) ngay trên view Tháng và Ngày (bật/tắt nhanh trên thanh công cụ).
 - **Thói quen & Sự Kiện gom nhóm**: check 1 chạm hằng ngày, đếm chuỗi liên tiếp (streak); mục **Sự Kiện** chia thư mục thu gọn theo nhóm (`Sinh nhật`, `Misc`…), hiển thị `dd/mm/yy - Tên` kèm đếm ngày và tùy chọn **Lặp hằng năm** tự tính tới năm tiếp theo.
-- **To-Do List**: thêm nhanh việc không cần chọn trước khoảng thời gian, kéo trực tiếp vào lưới Tuần/Ngày để tạo khung giờ (rồi kéo mép chỉnh thời lượng trực tiếp trên lịch) hoặc bấm nút xếp lịch nhanh trên di động, đồng bộ trạng thái hoàn thành 2 chiều.
+- **To-Do List**: thêm nhanh việc không cần chọn trước khoảng thời gian, kéo trực tiếp vào lưới Tuần/Ngày để tạo khung giờ (rồi kéo mép chỉnh thời lượng trực tiếp trên lịch) hoặc bấm nút xếp lịch nhanh trên di động, đồng bộ trạng thái hoàn thành 2 chiều; hỗ trợ bấm/chạm mở rộng tên dài tại chỗ, tooltip nổi khi chữ bị rút gọn và kéo mép phải thanh bên (`240–480px`, nháy đúp đặt lại mặc định).
 - **Thống kê & Heatmap 365 ngày**: biểu đồ nhiệt pixel cả năm tổng hợp từ sự kiện, thói quen và phút tập trung; biểu đồ phân bổ thời gian theo danh mục.
 - **Zen Focus Mode (`F`) & Web Audio**: màn hình tập trung toàn cảnh Pixel Sanctuary lửa trại, đồng hồ `25p` / `50p` / **Theo sự kiện**, trộn âm thanh nền chất lượng studio (**Mưa / Lửa trại / Brown Noise** trong `assets/audio/`, tự chuyển về âm tổng hợp khi offline/lỗi) kèm trình phát **Nhạc nền** (3 bản Lo-Fi CC0, vòng lặp YouTube hoặc file MP3/MP4 cục bộ), ghi chú nhanh và tự động lưu phút tập trung.
 - **Bảng lệnh nhanh (`Ctrl+K` / `Cmd+K`)**: tìm sự kiện trực tiếp, nhảy nhanh tới ngày (`25/12`, `hôm nay`, `mai`, `tháng 9`), chuyển view, đổi Sáng/Tối, đổi mùa Sanctuary, mở Focus Mode hoặc tạo mới.
@@ -75,7 +75,7 @@ firestore.rules         # Quy tắc bảo mật Firestore (publish thủ công)
 tests/
   helpers.js            # Sandbox Node vm giả lập DOM/Canvas/localStorage và cloud giao dịch
   lint.js               # Kiểm tra tĩnh 12 rule kiến trúc (kèm lint-allow.json & lint-fixtures/)
-  run.js                # Bộ chạy test tự động (610 test, nạp thêm tests/cases/*.js)
+  run.js                # Bộ chạy test tự động (618 test, nạp thêm tests/cases/*.js)
   bench.js              # Đo hiệu năng trước/sau so với tests/baseline.json
   live-ai.js            # Script test độc lập với OpenRouter thật
 AGENTS.md               # Quy trình làm việc git/kiểm thử trong repo
@@ -91,7 +91,7 @@ Mặc định mọi dữ liệu nằm trong `localStorage` của trình duyệt.
   - `settings` đồng bộ: `hiddenCategories`, `customCategories`, `habits`, `habitLogs`, `tasks`, `countdowns`, `focusMinutesByDate`.
 - **Dữ liệu CHỈ LƯU CỤC BỘ trên từng máy (không bao giờ đồng bộ)**:
   - Cài đặt AI (`calendar.v1.ai`, gồm API key theo từng nhà cung cấp)
-  - Tùy chọn hiển thị/thiết bị (`calendar.v1.prefs`): `sidebarCollapsed`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`.
+  - Tùy chọn hiển thị/thiết bị (`calendar.v1.prefs`): `sidebarCollapsed`, `sidebarWidth`, `view`, `theme`, `hourHeight`, `showLunar`, `soundSfx`, `seasonMode`, `pixelScene`, `pixelCustomBgId`.
 
 ### Thiết lập (làm một lần)
 1. Vào [Firebase console](https://console.firebase.google.com) → tạo project (gói Spark miễn phí). Không cần Analytics, Hosting hay Storage.

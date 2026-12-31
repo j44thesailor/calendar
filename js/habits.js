@@ -14,8 +14,22 @@
   let addGroupOpen = false;
   let customGroups = [];
   let collapsedGroups = Object.create(null);
+  const expandedHabitIds = new Set();
+  const expandedCountdownIds = new Set();
   let lastHabitsContainer = null;
   let lastCountdownsContainer = null;
+
+  function toggleExpandedSet(set, id, cardEl, triggerEl, fullTitle) {
+    const next = !set.has(id);
+    if (next) set.add(id);
+    else set.delete(id);
+    if (cardEl && cardEl.classList) cardEl.classList.toggle("expanded", next);
+    if (triggerEl) {
+      triggerEl.setAttribute("aria-expanded", String(next));
+      triggerEl.setAttribute("aria-label", (next ? "Thu gọn: " : "Xem đầy đủ: ") + fullTitle);
+    }
+    return next;
+  }
 
   function clearEl(el) {
     if (!el) return;
@@ -376,7 +390,8 @@
             if (allItems[i] === item) { idx = i; break; }
           }
           let btnCls = ".habit-check-btn";
-          if (hasClass(active, "habit-edit-btn")) btnCls = ".habit-edit-btn";
+          if (hasClass(active, "habit-title")) btnCls = ".habit-title";
+          else if (hasClass(active, "habit-edit-btn")) btnCls = ".habit-edit-btn";
           else if (hasClass(active, "habit-del-btn")) btnCls = ".habit-del-btn";
           out.focus = { kind: "habitBtn", habitId: item.dataset && item.dataset.habitId, btnCls: btnCls, index: idx };
         }
@@ -489,7 +504,9 @@
           for (let i = 0; i < allCards.length; i++) {
             if (allCards[i] === card) { idx = i; break; }
           }
-          const btnCls = hasClass(active, "countdown-del-btn") ? ".countdown-del-btn" : ".countdown-edit-btn";
+          let btnCls = ".countdown-edit-btn";
+          if (hasClass(active, "countdown-info")) btnCls = ".countdown-info";
+          else if (hasClass(active, "countdown-del-btn")) btnCls = ".countdown-del-btn";
           out.focus = { kind: "cdBtn", countdownId: card.dataset && card.dataset.countdownId, btnCls: btnCls, index: idx };
         }
       }
@@ -854,9 +871,12 @@
     habits.forEach(function (h) {
       const checked = todayCheckedList.indexOf(h.id) !== -1;
       const streak = computeStreak(h.id, logs, todayISO);
+      const isExpanded = expandedHabitIds.has(h.id);
 
       const item = document.createElement("div");
-      item.className = "habit-item" + (checked ? " checked" : "");
+      item.setAttribute("class", "habit-item");
+      if (checked) item.classList.add("checked");
+      if (isExpanded) item.classList.add("expanded");
       item.dataset.habitId = h.id;
       setCssVar(item, "--habit-color", h.color);
 
@@ -893,6 +913,23 @@
       const titleEl = document.createElement("span");
       titleEl.className = "habit-title";
       titleEl.textContent = h.title;
+      titleEl.title = h.title;
+      titleEl.setAttribute("data-full-text", h.title);
+      titleEl.setAttribute("role", "button");
+      titleEl.setAttribute("tabindex", "0");
+      titleEl.setAttribute("aria-expanded", String(isExpanded));
+      titleEl.setAttribute("aria-label", (isExpanded ? "Thu gọn: " : "Xem đầy đủ: ") + h.title);
+      titleEl.addEventListener("click", function (e) {
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        toggleExpandedSet(expandedHabitIds, h.id, item, titleEl, h.title);
+      });
+      titleEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          toggleExpandedSet(expandedHabitIds, h.id, item, titleEl, h.title);
+        }
+      });
 
       const streakEl = document.createElement("span");
       streakEl.className = "habit-streak" + (streak > 0 ? " active" : "");
@@ -932,6 +969,7 @@
         if (isReadOnly()) return;
         const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
         if (Cal.store.deleteHabit(h.id)) {
+          expandedHabitIds.delete(h.id);
           if (editingHabitId === h.id) editingHabitId = null;
           if (hooks && typeof hooks.onHabitChange === "function") {
             hooks.onHabitChange(false, h);
@@ -1044,10 +1082,12 @@
     const todayD = Cal.date.parseISODate(todayISO);
     const diff = (targetD && todayD) ? Cal.date.daysBetween(todayD, targetD) : 0;
 
+    const isExpanded = expandedCountdownIds.has(c.id);
     const card = document.createElement("div");
-    card.className = "countdown-card";
+    card.setAttribute("class", "countdown-card");
     if (diff === 0) card.classList.add("is-today");
     else if (diff < 0) card.classList.add("is-past");
+    if (isExpanded) card.classList.add("expanded");
     card.dataset.countdownId = c.id;
     setCssVar(card, "--countdown-color", c.color);
 
@@ -1061,6 +1101,21 @@
 
     const info = document.createElement("div");
     info.className = "countdown-info";
+    info.setAttribute("role", "button");
+    info.setAttribute("tabindex", "0");
+    info.setAttribute("aria-expanded", String(isExpanded));
+    info.setAttribute("aria-label", (isExpanded ? "Thu gọn: " : "Xem đầy đủ: ") + c.title);
+    info.addEventListener("click", function (e) {
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      toggleExpandedSet(expandedCountdownIds, c.id, card, info, c.title);
+    });
+    info.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        toggleExpandedSet(expandedCountdownIds, c.id, card, info, c.title);
+      }
+    });
 
     const line = document.createElement("div");
     line.className = "countdown-line";
@@ -1078,6 +1133,8 @@
     const titleEl = document.createElement("span");
     titleEl.className = "countdown-title";
     titleEl.textContent = c.title;
+    titleEl.title = c.title;
+    titleEl.setAttribute("data-full-text", c.title);
 
     line.appendChild(dateEl);
     line.appendChild(sepEl);
@@ -1131,6 +1188,7 @@
       if (isReadOnly()) return;
       const undo = typeof Cal.store.undoPoint === "function" ? Cal.store.undoPoint() : null;
       if (Cal.store.deleteCountdown(c.id)) {
+        expandedCountdownIds.delete(c.id);
         if (editingCountdownId === c.id) editingCountdownId = null;
         if (shouldSelfRender(hooks)) render(lastHabitsContainer, lastCountdownsContainer, hooks);
         if (Cal.toast && typeof Cal.toast.show === "function") {
@@ -1340,6 +1398,8 @@
       const nameEl = document.createElement("span");
       nameEl.className = "countdown-group-name";
       nameEl.textContent = bucket.name;
+      nameEl.title = bucket.name;
+      nameEl.setAttribute("data-full-text", bucket.name);
 
       const countEl = document.createElement("span");
       countEl.className = "countdown-group-count";
